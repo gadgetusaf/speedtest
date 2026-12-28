@@ -20,7 +20,7 @@ Options go after the image name, such as `speedtest -tests-per-hour=60`:
 | `-max-tests` | 10 | Tests at the same time. More than the server's connection can carry gives everyone low results. |
 | `-tests-per-hour` | 30 | Tests per visitor (IPv4 address or IPv6 /64) per hour. Also allows only 3 at once each. |
 | `-daily-gb` | no limit | Stops starting tests after this much data in a UTC day. Restarting resets the count. |
-| `-trust-proxy` | off | Reads visitors' addresses from `X-Forwarded-For`. Needed behind a proxy, unsafe without one. |
+| `-trust-proxy` | on | Reads visitors' addresses from `X-Forwarded-For`. Use `-trust-proxy=false` if visitors connect without a proxy, or they can fake their address and dodge the limits. |
 | `-metrics-addr` | off | Serves `/metrics` on another port, such as `:9090`. Never publish that port. |
 | `-operator`, `-contact`, `-hosting` | empty | Fill in the privacy policy at `/privacy`. |
 
@@ -35,7 +35,12 @@ Before putting it on the internet:
 - The site needs HTTPS for sharing and copying links. The proxy that provides it
   must use HTTP/1.1 towards browsers, because HTTP/2 squeezes the test's five
   connections into one. It must also pass data on as it arrives, not store it first.
-- Check that visitors have different addresses inside the container. Docker
+- Let visitors reach the server only through that proxy, which must add their
+  address to `X-Forwarded-For`. If it runs on the same machine, publish the port
+  with `-p 127.0.0.1:8080:8080`. Only the last address is read, so a second proxy
+  in front, such as Cloudflare, would be mistaken for the visitor.
+- The proxy must accept 4 MiB uploads (nginx allows 1 MB unless told otherwise).
+- Without a proxy, check that visitors have different addresses inside the container. Docker
   Desktop hides them, and so can IPv6; then everyone shares one hourly limit. On
   Linux, `--network host` avoids this and is also fastest.
 

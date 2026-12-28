@@ -25,7 +25,7 @@ func main() {
 	flag.IntVar(&c.MaxTests, "max-tests", 10, "tests at the same time; 0 for no limit")
 	flag.IntVar(&c.PerHour, "tests-per-hour", 30, "tests per visitor per hour; 0 for no limit")
 	dailyGB := flag.Float64("daily-gb", 0, "stop starting tests after this much data in a UTC day, in GB; 0 for no limit")
-	flag.BoolVar(&c.TrustProxy, "trust-proxy", false, "take visitors' addresses from X-Forwarded-For; only behind a proxy that sets it")
+	flag.BoolVar(&c.TrustProxy, "trust-proxy", true, "take visitors' addresses from X-Forwarded-For; turn off if visitors can connect without a proxy")
 	flag.StringVar(&c.Operator, "operator", "", "who runs this site, for the privacy policy")
 	flag.StringVar(&c.Contact, "contact", "", "email or https:// address, for the privacy policy")
 	flag.StringVar(&c.Hosting, "hosting", "", "hosting company and country, for the privacy policy")
