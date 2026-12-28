@@ -5,7 +5,7 @@ Results can be named, compared with your internet plan, repeated on a timer,
 shared as a link or image, exported and backed up. A guided check tells slow Wi-Fi
 from a slow provider, a drop monitor catches short outages, and a printable report
 shows when the connection is slow. It can be installed as an app and opens offline
-to saved tests. [docs/wave-7.md](docs/wave-7.md) has the latest plan.
+to saved tests. [docs/wave-8.md](docs/wave-8.md) has the latest plan.
 
     npm install
     npm start            # http://127.0.0.1:8080
@@ -115,6 +115,29 @@ format. Worth an alert:
 
 The speed test's own logs never contain visitors' addresses. The privacy policy promises that.
 
+## Problem finder
+
+A separate program for a computer at home that is always on. It checks the router, the
+provider, the internet and name lookups, and says which one failed. For now it has
+to be built from the code:
+
+    cd server
+    go build -o finder ./cmd/finder
+    ./finder check       # each step once, now
+    ./finder run         # watch until stopped with Ctrl+C
+    ./finder report      # what it found
+    ./finder export      # the same as a file
+
+- Use a cable if you can: over Wi-Fi it can't tell bad Wi-Fi from a broken router.
+- If the computer sends its internet traffic through a VPN, the provider is hidden and
+  the finder says so.
+- `-site=https://speedtest.example.com/healthz` also watches your own site.
+- It pings Cloudflare, Google and Quad9, which see your address, and looks up made-up names
+  under `example.com`. It uses about 15 MB a day, opens no port and sends results nowhere.
+- Results stay in your user's settings folder for 90 days; `-dir` changes where.
+- Linux may need `sudo sysctl -w net.ipv4.ping_group_range="0 2147483647"` first; the
+  finder says so if it does. It only looks at IPv4.
+
 ## Development
 
 Needs Go 1.27+ and Node 24+. `accuracy` also needs iperf3 and Chrome
@@ -135,6 +158,8 @@ in the terminal. Anyone on the same network can reach it while it runs.
 - `engine/`: measurement engine, runs in a Web Worker
 - `server/`: Go server; the built page is embedded in its binary
 - `.github/workflows/check.yml`: tests every push; from `main`, also publishes the image
+- `server/cmd/finder/`: the problem finder; `scripts/finder-net.sh` tests it on a small
+  simulated network in Docker
 - `server/cmd/throttle/`: proxy that imitates a slower link, dev only
 - `server/cmd/h2proxy/`: HTTPS proxy that speaks HTTP/2, dev only
 - `web/`: the page (Svelte, built with Vite)

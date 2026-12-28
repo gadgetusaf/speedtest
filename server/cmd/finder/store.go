@@ -1,0 +1,253 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"cmp"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"time"
+)
+
+const keepFor = 90 * 24 * time.Hour
+
+// store keeps the results in one folder: a log that is only added to, which is
+// easy on SD cards, and a small file with the hour and outage under way.
+type store struct {
+	dir string
+	// shown is where to print what happens.
+	shown  func(string)
+	pruned time.Time
+	broken bool // saving failed, and that has been said
+}
+
+const (
+	logName = "results.jsonl"
+	nowName = "now.json"
+)
+
+// entry is one line of the log, with one of these set.
+type entry struct {
+	ID     string  `json:"id,omitempty"`
+	Outage *outage `json:"outage,omitempty"`
+	Hour   *hour   `json:"hour,omitempty"`
+}
+
+// results is everything known, oldest first. It is also the export format.
+type results struct {
+	App     string `json:"app"`
+	Version int    `json:"version"`
+	// ID stays the same, so that a newer export replaces an older one.
+	ID      string   `json:"id"`
+	Made    ms       `json:"made"`
+	Outages []outage `json:"outages"`
+	Hours   []hour   `json:"hours"`
+}
+
+func defaultDir() (string, error) {
+	base, err := os.UserConfigDir()
+	return filepath.Join(base, "speedtest-finder"), err
+}
+
+// load reads the log. A line cut short by a power cut is skipped.
+func load(dir string, now time.Time) (results, error) {
+	r := results{App: "speedtest-finder", Version: 1, Made: at(now), Outages: []outage{}, Hours: []hour{}}
+	b, err := os.ReadFile(filepath.Join(dir, logName))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return r, err
+	}
+	add := func(e entry) {
+		if e.ID != "" {
+			r.ID = e.ID
+		}
+		if o := e.Outage; o != nil && o.Start > 0 && o.End >= o.Start {
+			r.Outages = append(r.Outages, *o)
+		}
+		if h := e.Hour; h != nil && h.At > 0 && h.Rounds > 0 {
+			r.Hours = append(r.Hours, *h)
+		}
+	}
+	lines := bufio.NewScanner(bytes.NewReader(b))
+	for lines.Scan() {
+		var e entry
+		if json.Unmarshal(lines.Bytes(), &e) == nil {
+			add(e)
+		}
+	}
+	// What was going on when it was last saved. It may be in the log by now.
+	var last struct {
+		Outage *outage `json:"outage"`
+		Hour   *hour   `json:"hour"`
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, nowName)); err == nil && json.Unmarshal(b, &last) == nil {
+		add(entry{Outage: last.Outage, Hour: last.Hour})
+	}
+	r.tidy(now)
+	return r, lines.Err()
+}
+
+// tidy sorts, drops what is old and joins parts of the same hour.
+func (r *results) tidy(now time.Time) {
+	oldest := at(now.Add(-keepFor))
+	byStart := map[ms]outage{}
+	for _, o := range r.Outages {
+		// Name lookups or the site can fail at the same moment as something else.
+		if have, ok := byStart[o.Start]; o.End >= oldest && (!ok || o.End > have.End) {
+			byStart[o.Start] = o
+		}
+	}
+	r.Outages = slices.SortedFunc(maps.Values(byStart), func(a, b outage) int { return cmp.Compare(a.Start, b.Start) })
+	hours := map[ms]hour{}
+	for _, h := range r.Hours {
+		if h.At < oldest-ms(time.Hour.Milliseconds()) {
+			continue
+		}
+		if a, ok := hours[h.At]; ok {
+			h = join(a, h)
+		}
+		hours[h.At] = h
+	}
+	r.Hours = slices.SortedFunc(maps.Values(hours), func(a, b hour) int { return cmp.Compare(a.At, b.At) })
+	if r.Outages == nil {
+		r.Outages = []outage{}
+	}
+	if r.Hours == nil {
+		r.Hours = []hour{}
+	}
+}
+
+func join(a, b hour) hour {
+	mean := func(x, y float64) float64 {
+		if x == 0 || y == 0 {
+			return x + y
+		}
+		return (x*float64(a.Rounds) + y*float64(b.Rounds)) / float64(a.Rounds+b.Rounds)
+	}
+	return hour{
+		At: a.At, Watched: a.Watched + b.Watched, Rounds: a.Rounds + b.Rounds, Lost: a.Lost + b.Lost,
+		Router: a.Router + b.Router, Provider: a.Provider + b.Provider, VPN: a.VPN + b.VPN,
+		RouterPing: mean(a.RouterPing, b.RouterPing), InternetPing: mean(a.InternetPing, b.InternetPing),
+	}
+}
+
+// openStore prepares the folder. Only one finder may use it at a time.
+func openStore(dir string, shown func(string)) (*store, func(), error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, nil, err
+	}
+	unlock, err := lock(filepath.Join(dir, "lock"))
+	if err != nil {
+		return nil, nil, fmt.Errorf("is another finder already running? Couldn't lock %s: %w", dir, err)
+	}
+	s := &store{dir: dir, shown: shown}
+	if err := s.prune(time.Now()); err != nil {
+		unlock()
+		return nil, nil, err
+	}
+	return s, unlock, nil
+}
+
+// prune rewrites the log without old, joined or damaged lines.
+func (s *store) prune(now time.Time) error {
+	r, err := load(s.dir, now)
+	if err != nil {
+		return err
+	}
+	if r.ID == "" {
+		r.ID = rand.Text()
+	}
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.Encode(entry{ID: r.ID})
+	for i := range r.Outages {
+		enc.Encode(entry{Outage: &r.Outages[i]})
+	}
+	for i := range r.Hours {
+		enc.Encode(entry{Hour: &r.Hours[i]})
+	}
+	if err := replace(filepath.Join(s.dir, logName), b.Bytes()); err != nil {
+		return err
+	}
+	s.pruned = now
+	if err := os.Remove(filepath.Join(s.dir, nowName)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// replace never leaves a half-written file behind.
+func replace(path string, b []byte) error {
+	f, err := os.OpenFile(path+".new", os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(b)
+	if err == nil {
+		err = f.Sync()
+	}
+	if e := f.Close(); err == nil {
+		err = e
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(path+".new", path)
+}
+
+func (s *store) append(e entry) {
+	b, err := json.Marshal(e)
+	if err == nil {
+		var f *os.File
+		if f, err = os.OpenFile(filepath.Join(s.dir, logName), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600); err == nil {
+			_, err = f.Write(append(b, '\n'))
+			if e := f.Close(); err == nil {
+				err = e
+			}
+		}
+	}
+	s.check(err)
+}
+
+// check complains once, and goes on: the disk may have room again later.
+func (s *store) check(err error) {
+	if err != nil && !s.broken {
+		s.say("Couldn't save results: %v", err)
+	}
+	s.broken = err != nil
+}
+
+func (s *store) outage(o outage) {
+	s.append(entry{Outage: &o})
+	s.say("Outage over after %s. %s", lasted(o.End-o.Start), explain(o.Fault, o.VPN))
+}
+
+func (s *store) hour(h hour) {
+	s.append(entry{Hour: &h})
+	// The log has it now, so it mustn't be counted twice.
+	if err := os.Remove(filepath.Join(s.dir, nowName)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		s.check(err)
+	}
+	if now := time.Now(); now.Sub(s.pruned) > 24*time.Hour {
+		s.check(s.prune(now))
+	}
+}
+
+func (s *store) now(h hour, o *outage) {
+	b, err := json.Marshal(struct {
+		Outage *outage `json:"outage,omitempty"`
+		Hour   *hour   `json:"hour,omitempty"`
+	}{o, &h})
+	if err == nil {
+		err = replace(filepath.Join(s.dir, nowName), b)
+	}
+	s.check(err)
+}
+
+func (s *store) say(format string, args ...any) { s.shown(fmt.Sprintf(format, args...)) }

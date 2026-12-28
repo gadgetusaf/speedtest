@@ -10,6 +10,9 @@ const SPIKE = 100;
 const JOIN = 10_000;
 /** A longer gap in our own clock means the device slept or the page was frozen. */
 const ASLEEP = 10_000;
+/** After waking, Wi-Fi needs a moment to reconnect. Silence until then says nothing,
+ * unless it lasts longer than this. */
+const WAKING = 60_000;
 
 export interface Drop {
   kind: "dropout" | "spike";
@@ -27,7 +30,7 @@ export interface Watch {
   pings: number;
   /** Usual ping, ms; 0 until there is one. */
   usual: number;
-  /** Time not watched: speed tests, sleep. */
+  /** Time not watched: speed tests, sleep and waking up. */
   paused: number;
   drops: Drop[];
   /** A dropout that hasn't ended yet began here. */
@@ -42,6 +45,7 @@ export class DropLog {
   private heard = 0; // last reply
   private ticked = 0;
   private offline = false;
+  private woke = 0; // when the device woke, until the first reply after it
 
   constructor(now: number) {
     this.watch = { start: now, end: now, pings: 0, usual: 0, paused: 0, drops: [] };
@@ -55,6 +59,12 @@ export class DropLog {
   reply(now: number, rtt: number): void {
     const w = this.watch;
     if (!this.sent) return;
+    if (this.woke) {
+      w.end = now;
+      this.skip(0);
+      this.heard = now;
+      return;
+    }
     const waited = now - this.sent;
     w.pings++;
     if (waited >= LOST) {
@@ -82,7 +92,13 @@ export class DropLog {
     this.ticked = w.end = now;
     if (gap > ASLEEP) {
       this.skip(gap);
+      this.woke = now;
       return true;
+    }
+    if (this.woke) {
+      if (now - this.woke < WAKING) return false;
+      this.skip(0);
+      this.sent = now; // still nothing, so from here on it counts
     }
     if (this.sent && !online) this.offline = true;
     if (this.sent && now - this.sent >= LOST) w.since = this.began();
@@ -97,6 +113,8 @@ export class DropLog {
     if (w.since !== undefined) w.drops.push({ kind: "dropout", start: w.since, end: Math.max(w.since, w.end - ms), ...(this.offline && { offline: true }) });
     delete w.since;
     w.paused += ms;
+    if (this.woke) w.paused += Math.max(0, w.end - ms - this.woke);
+    this.woke = 0;
     this.sent = this.heard = 0;
     this.offline = false;
   }

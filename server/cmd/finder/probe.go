@@ -1,0 +1,168 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math/rand/v2"
+	"net"
+	"net/http"
+	"net/netip"
+	"sync"
+	"syscall"
+	"time"
+)
+
+// Three companies that have nothing to do with each other. The internet is down
+// only if none of them answers.
+var publicServices = [3]netip.Addr{
+	netip.MustParseAddr("1.1.1.1"), // Cloudflare
+	netip.MustParseAddr("8.8.8.8"), // Google
+	netip.MustParseAddr("9.9.9.9"), // Quad9
+}
+
+const (
+	pingWait   = time.Second
+	slowWait   = 4 * time.Second // for lookups and the owner's site
+	farthest   = 6               // steps in which the provider must show up
+	plentySize = 64              // steps for an ordinary ping
+)
+
+// network is how this computer is connected right now.
+type network struct {
+	offline bool       // there is no way out at all
+	router  netip.Addr // invalid if it can't be found
+	vpn     bool       // internet traffic leaves some other way than the router's connection
+}
+
+// prober asks the questions; tests replace it.
+type prober interface {
+	network() network
+	// The first try is a ping. The second also tries to connect, since some
+	// networks and routers don't answer pings.
+	router(a netip.Addr, second bool) (time.Duration, bool)
+	public(i int, second bool) (time.Duration, bool)
+	// step says if anyone answers that many steps away.
+	step(n int) bool
+	// findProvider returns how many steps away the provider begins, or 0.
+	findProvider(router netip.Addr) int
+	lookup() bool
+	site() bool
+}
+
+type realProber struct{ siteURL string }
+
+func (realProber) network() network {
+	router, iface := defaultRoute()
+	n := network{router: router}
+	// Nothing is sent: this only asks the system which way it would go.
+	c, err := net.Dial("udp4", net.JoinHostPort(publicServices[0].String(), "443"))
+	if err != nil {
+		return network{offline: true}
+	}
+	defer c.Close()
+	from := c.LocalAddr().(*net.UDPAddr).IP
+	if i, err := net.InterfaceByIndex(iface); err == nil {
+		n.vpn = true
+		addrs, _ := i.Addrs()
+		for _, a := range addrs {
+			if own, ok := a.(*net.IPNet); ok && own.IP.Equal(from) {
+				n.vpn = false
+			}
+		}
+	}
+	return n
+}
+
+func (realProber) router(a netip.Addr, second bool) (time.Duration, bool) {
+	return ask(a, second, 80, 443, 53)
+}
+func (realProber) public(i int, second bool) (time.Duration, bool) {
+	return ask(publicServices[i], second, 443)
+}
+
+// ask pings, and on a second try also connects. Being refused is an answer too.
+func ask(a netip.Addr, second bool, ports ...uint16) (time.Duration, bool) {
+	if !a.IsValid() {
+		return 0, false
+	}
+	type answer struct {
+		rtt time.Duration
+		ok  bool
+	}
+	answers := make(chan answer, 1+len(ports))
+	go func() {
+		r, err := ping(a, plentySize, pingWait)
+		answers <- answer{r.rtt, err == nil && !r.expired}
+	}()
+	n := 1
+	if second {
+		for _, port := range ports {
+			n++
+			go func() {
+				start := time.Now()
+				c, err := net.DialTimeout("tcp4", netip.AddrPortFrom(a, port).String(), pingWait)
+				if err == nil {
+					c.Close()
+				}
+				answers <- answer{time.Since(start), err == nil || errors.Is(err, syscall.ECONNREFUSED)}
+			}()
+		}
+	}
+	for range n {
+		if x := <-answers; x.ok {
+			return x.rtt, true
+		}
+	}
+	return 0, false
+}
+
+func (realProber) step(n int) bool {
+	_, err := ping(publicServices[0], n, pingWait)
+	return err == nil
+}
+
+// Addresses that providers use inside their own network.
+var providerInside = netip.MustParsePrefix("100.64.0.0/10")
+
+func (realProber) findProvider(router netip.Addr) int {
+	var found [farthest + 1]bool
+	var wg sync.WaitGroup
+	for n := 2; n <= farthest; n++ { // step 1 is the router
+		wg.Go(func() {
+			r, err := ping(publicServices[0], n, pingWait)
+			// A private address may be a second router at home, so it isn't used.
+			found[n] = err == nil && r.expired && r.from != router && (!r.from.IsPrivate() || providerInside.Contains(r.from))
+		})
+	}
+	wg.Wait()
+	for n, ok := range found {
+		if ok {
+			return n
+		}
+	}
+	return 0
+}
+
+// Go's own resolver, because the system's can't always tell "no such name", which
+// is a working answer, from no answer.
+var resolver = &net.Resolver{PreferGo: true}
+
+// lookup asks for a name that doesn't exist, so no saved answer can hide a failure.
+func (realProber) lookup() bool {
+	ctx, cancel := context.WithTimeout(context.Background(), slowWait)
+	defer cancel()
+	_, err := resolver.LookupNetIP(ctx, "ip4", fmt.Sprintf("finder-%08x.example.com.", rand.Uint32()))
+	var no *net.DNSError
+	return err == nil || errors.As(err, &no) && no.IsNotFound
+}
+
+func (p realProber) site() bool {
+	client := http.Client{Timeout: slowWait, Transport: &http.Transport{DisableKeepAlives: true}}
+	res, err := client.Get(p.siteURL)
+	if err != nil {
+		return false
+	}
+	res.Body.Close()
+	return res.StatusCode < 500
+}

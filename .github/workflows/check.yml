@@ -30,6 +30,9 @@ jobs:
       - run: npm test
       - run: test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...
         working-directory: server
+      - name: The problem finder must also build for macOS and Windows
+        run: GOOS=darwin go vet ./cmd/finder && GOOS=windows go vet ./cmd/finder
+        working-directory: server
       - name: Look for known vulnerabilities
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
         working-directory: server

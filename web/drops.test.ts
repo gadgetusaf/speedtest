@@ -71,6 +71,45 @@ test("sleep and pauses aren't dropouts", () => {
   assert.equal(b.watch.drops[0]!.offline, true);
 });
 
+test("reconnecting after sleep isn't a dropout", () => {
+  /** Awake for a minute, asleep for an hour, then silent for `silence` seconds. */
+  const wake = (silence: number, again = false) => {
+    const log = new DropLog(T);
+    const run = (from: number, to: number, dead: number) => {
+      for (let t = from; t < to; t += 250) {
+        log.tick(T + t, t >= dead);
+        if (t % 2000 === 0) log.ping(T + t);
+        if (log.waiting && t >= dead) log.reply(T + t + 15, 15);
+      }
+    };
+    run(0, 60_000, 0);
+    if (again) run(1_800_000, 1_810_000, Infinity); // woke briefly, never got online
+    run(3_660_000, 3_900_000, 3_660_000 + silence * 1000);
+    log.stop(T + 3_900_000);
+    return log.watch;
+  };
+  for (const again of [false, true]) {
+    for (const s of [0, 1, 12, 50]) {
+      const w = wake(s, again);
+      assert.deepEqual(w.drops, [], `${s} s`);
+      assert.ok(Math.abs(w.paused - 3_600_000 - s * 1000) <= 2500, `${s} s: ${w.paused}`);
+    }
+  }
+  // Without a connection for much longer, something is wrong after all.
+  const [d, ...more] = wake(120).drops;
+  assert.equal(more.length, 0);
+  assert.ok(Math.abs(d!.start - T - 3_720_000) <= 2000 && Math.abs(d!.end - T - 3_780_000) <= 2000);
+  // And once it's back, watching goes on as before.
+  const log = new DropLog(T);
+  log.tick(T + 60_000, true);
+  log.ping(T + 60_100);
+  log.reply(T + 63_000, 15);
+  log.ping(T + 65_000);
+  for (let t = 65_000; t < 70_000; t += 250) log.tick(T + t, true);
+  log.reply(T + 70_000, 15);
+  assert.deepEqual(log.watch.drops.map((x) => [x.start - T, x.end - T]), [[64_000, 70_000]]);
+});
+
 test("watches are kept, and junk is dropped", () => {
   let kept = "";
   const w: Watch = { start: T, end: T + 7_260_000, pings: 9, usual: 15, paused: 60_000, since: 5, drops: [{ kind: "dropout", start: T + 1, end: T + 65_001 }, { kind: "spike", start: T, end: T, worst: 300 }] };
