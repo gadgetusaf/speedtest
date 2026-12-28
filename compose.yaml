@@ -5,7 +5,7 @@ services:
     image: speedtest
     restart: unless-stopped
     ports:
-      # For checks on this machine only: visitors come through Traefik.
+      # For checks on this machine only: visitors come through the proxy.
       - "127.0.0.1:${PORT:-8080}:8080"
     command:
       - "-daily-gb=${DAILY_GB:-0}"
@@ -13,24 +13,12 @@ services:
       - "-contact=${CONTACT:-}"
       - "-hosting=${HOSTING:-}"
     networks: [proxy]
-    labels:
-      - "traefik.enable=true"
-      - "traefik.http.routers.speedtest.rule=Host(`${DOMAIN:?set DOMAIN in .env}`)"
-      - "traefik.http.routers.speedtest.entrypoints=websecure"
-      - "traefik.http.routers.speedtest.tls.certresolver=letsencrypt"
-      # HTTP/1.1 only. Has to be defined in Traefik's own file; see the README.
-      - "traefik.http.routers.speedtest.tls.options=http1@file"
-      # The privacy policy says visitors' addresses aren't logged.
-      - "traefik.http.routers.speedtest.observability.accessLogs=false"
-      - "traefik.http.routers.speedtest.service=speedtest"
-      - "traefik.http.services.speedtest.loadbalancer.server.port=8080"
-    read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     mem_limit: 512m
 
 networks:
-  # The network Traefik is on.
+  # The Docker network the reverse proxy is on.
   proxy:
     name: ${PROXY_NETWORK:-artifacts_netbird}
     external: true
