@@ -57,8 +57,9 @@ function readName(text = ""): string {
     return "";
   }
 }
-/** Cut by character, so an emoji is never split. */
-export const tidyName = (s: string) => [...s.replace(/\s+/g, " ").trim()].slice(0, MAX_NAME).join("").trim();
+/** Cut by character, so an emoji is never split. Half an emoji, which a damaged
+ * file may hold, can't be saved, so it is replaced. */
+export const tidyName = (s: string) => [...s.toWellFormed().replace(/\s+/g, " ").trim()].slice(0, MAX_NAME).join("").trim();
 
 /** Rounds a new test once, so it reads the same live, saved and shared. */
 export const settle = (e: Entry): Entry => decode(encode(e, true)) ?? e;

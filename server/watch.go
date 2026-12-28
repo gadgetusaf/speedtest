@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/http"
+	"net/url"
 	"time"
 )
 
@@ -36,12 +37,27 @@ func (g *registry) openMonitor(client string) (release func(), ok bool) {
 	}, true
 }
 
+// fromOwnPage is for WebSockets, which other websites may open and which Go's own
+// protection lets through, as they begin with a GET.
+func fromOwnPage(r *http.Request) bool {
+	if site := r.Header.Get("Sec-Fetch-Site"); site != "" {
+		return site == "same-origin"
+	}
+	// Not every browser sends that with a WebSocket, but they all send Origin.
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return true // not a browser
+	}
+	u, err := url.Parse(origin)
+	return err == nil && u.Host == r.Host
+}
+
 func (a *api) monitor(w http.ResponseWriter, r *http.Request) {
 	if !wantsSocket(w, r) {
 		return
 	}
 	// Other websites have no business holding connections open here.
-	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
+	if !fromOwnPage(r) {
 		http.Error(w, "only for this site's own page", http.StatusForbidden)
 		return
 	}

@@ -76,7 +76,7 @@ func (a *api) socketDownload(w http.ResponseWriter, r *http.Request) {
 	go func() {
 		// The browser only ever says goodbye. Hanging up at once stops the data,
 		// which would otherwise run on into the next part of the test.
-		readFrames(in, func(int) {})
+		readFrames(in, func(int) { conn.Close() })
 		conn.Close()
 	}()
 	var total int
@@ -120,7 +120,9 @@ func frameHeader(op byte, size int) []byte {
 }
 
 // readFrames reports data as it arrives, until the browser closes or breaks
-// the rules. The data is random, so there is no need to unmask it.
+// the rules. The data is random, so there is no need to unmask it. Empty frames
+// are reported too, and browsers send no control frames but close, so nothing
+// can arrive without being counted.
 func readFrames(r *bufio.Reader, received func(int)) {
 	buf := make([]byte, 64<<10)
 	for {
@@ -147,14 +149,15 @@ func readFrames(r *bufio.Reader, received func(int)) {
 		case 127:
 			size = binary.BigEndian.Uint64(h[2:])
 		}
-		if op == opClose || size > maxSent {
+		if op >= opClose || size > maxSent {
 			return
+		}
+		if size == 0 {
+			received(0)
 		}
 		for size > 0 {
 			n, err := r.Read(buf[:min(size, uint64(len(buf)))])
-			if op < opClose {
-				received(n)
-			}
+			received(n)
 			size -= uint64(n)
 			if err != nil {
 				return

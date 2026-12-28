@@ -82,6 +82,16 @@ Before putting it on the internet:
   Desktop hides them, and so can IPv6; then everyone shares one hourly limit. On
   Linux, `--network host` avoids this and is also fastest.
 
+### Security updates
+
+GitHub rebuilds and publishes the image every Monday with the latest Go fixes, after
+checking for known vulnerabilities. Your server gets it when you run
+
+    docker compose pull && docker compose up -d
+
+GitHub pauses the weekly build after 60 days without a commit; the Actions tab has a
+button to turn it back on.
+
 ### Monitoring
 
 With `STATUS_ADDR` set, a status page shows tests, data used and refusals since the

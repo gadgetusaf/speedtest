@@ -1,8 +1,11 @@
-# Checks every push. Pushes to main that pass also publish the Docker image.
+# Checks every push. Pushes to main that pass also publish the Docker image. So
+# does a weekly run, to pick up security fixes in Go.
 name: Check
 on:
   push:
   pull_request:
+  schedule:
+    - cron: "17 5 * * 1"
 permissions:
   contents: read
 concurrency:
@@ -21,10 +24,14 @@ jobs:
         with: { node-version: 24, cache: npm }
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: { go-version-file: server/go.mod, cache: false }
-      - run: npm ci --no-audit --no-fund
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm audit
       - run: npm run build
       - run: npm test
       - run: test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...
+        working-directory: server
+      - name: Look for known vulnerabilities
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
         working-directory: server
 
   image:
@@ -57,14 +64,14 @@ jobs:
           docker compose up -d --no-build --pull never --wait --wait-timeout 60 || { docker compose logs; exit 1; }
           docker compose down
       - name: Sign in to GitHub's image registry
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Publish
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -72,5 +79,5 @@ jobs:
           platforms: linux/amd64,linux/arm64
           tags: |
             ghcr.io/${{ github.repository }}:latest
-            ghcr.io/${{ github.repository }}:${{ github.sha }}
+            ${{ github.event_name == 'push' && format('ghcr.io/{0}:{1}', github.repository, github.sha) || '' }}
           labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}

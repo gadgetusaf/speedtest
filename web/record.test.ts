@@ -86,3 +86,9 @@ test("names are compared by their typical result", () => {
   assert.match(compare(named(10, 100, "Attic"), history)!, /same as your usual 100 Mbps for “Attic”/);
   assert.match(compare(named(10, 100, "Shed"), history)!, /75% below your usual 400 Mbps,/);
 });
+
+test("a damaged name can't stop the history from being saved", () => {
+  const e = decode("1_mjq2k1c0_94.2_18.1_22,21,30,1,0,20_n_n_a\ud800b")!;
+  assert.equal(e.name, "a\ufffdb");
+  assert.deepEqual(decode(encode(e, true)), e);
+});

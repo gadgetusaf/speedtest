@@ -41,6 +41,9 @@ func TestMonitorLimits(t *testing.T) {
 	if status, _, _ := c.do("GET", "/api/monitor", nil, append(socket, "Sec-Fetch-Site", "cross-site")...); status != http.StatusForbidden {
 		t.Errorf("from another site: %d", status)
 	}
+	if status, _, _ := c.do("GET", "/api/monitor", nil, append(socket, "Origin", "https://evil.example")...); status != http.StatusForbidden {
+		t.Errorf("from another site, in a browser without Sec-Fetch-Site: %d", status)
+	}
 	for range monitorsEach {
 		c.dial("/api/monitor")
 	}

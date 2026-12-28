@@ -2,7 +2,7 @@
 FROM --platform=$BUILDPLATFORM node:24-slim AS web
 WORKDIR /src
 COPY package.json package-lock.json ./
-RUN npm ci --no-audit --no-fund
+RUN npm ci --ignore-scripts --no-audit --no-fund
 COPY tsconfig.json vite.config.ts ./
 COPY engine engine
 COPY web web

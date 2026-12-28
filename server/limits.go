@@ -84,14 +84,10 @@ func (g *registry) begin(client string, now time.Time) (string, *refusal) {
 	if g.limits.DailyBytes > 0 && g.today(now) >= g.limits.DailyBytes {
 		return refuse("daily", now.UTC().Truncate(24*time.Hour).Add(24*time.Hour).Sub(now))
 	}
-	all, mine := g.active(client, now)
-	if g.limits.MaxTests > 0 && all >= g.limits.MaxTests {
-		return refuse("busy", 30*time.Second)
+	if reason := g.full(client, now); reason != "" {
+		return refuse(reason, 30*time.Second)
 	}
 	if g.limits.PerHour > 0 {
-		if mine >= maxPerClient {
-			return refuse("client_busy", 30*time.Second)
-		}
 		b := g.refill(client, now)
 		if b.tokens < 1-1e-6 { // rounding mustn't refuse someone who waited as told
 			return refuse("hourly", time.Duration((1-b.tokens)/float64(g.limits.PerHour)*float64(time.Hour)))
@@ -118,10 +114,26 @@ func (g *registry) refill(client string, now time.Time) bucket {
 	return bucket{min(full, b.tokens+full*now.Sub(b.at).Hours()), now}
 }
 
+func (t *speedTest) holdsPlace(now time.Time) bool {
+	return now.Sub(t.start) < testLife && (t.transfers > 0 || now.Sub(t.seen) < idleAfter)
+}
+
+// full says why there is no place for another of this client's tests, if so.
+func (g *registry) full(client string, now time.Time) (reason string) {
+	all, mine := g.active(client, now)
+	switch {
+	case g.limits.MaxTests > 0 && all >= g.limits.MaxTests:
+		return "busy"
+	case g.limits.PerHour > 0 && mine >= maxPerClient:
+		return "client_busy"
+	}
+	return ""
+}
+
 // active counts running tests: all of them, and this client's.
 func (g *registry) active(client string, now time.Time) (all, mine int) {
 	for _, t := range g.tests {
-		if now.Sub(t.start) < testLife && (t.transfers > 0 || now.Sub(t.seen) < idleAfter) {
+		if t.holdsPlace(now) {
 			all++
 			if t.client == client {
 				mine++
@@ -150,6 +162,11 @@ func (g *registry) find(id string, now time.Time) *speedTest {
 	defer g.mu.Unlock()
 	t := g.tests[id]
 	if t == nil || now.Sub(t.start) >= testLife {
+		return nil
+	}
+	// A test that went quiet gave up its place, and needs a free one to go on.
+	// Otherwise tests could be saved up and then run all at once.
+	if !t.holdsPlace(now) && g.full(t.client, now) != "" {
 		return nil
 	}
 	t.seen = now

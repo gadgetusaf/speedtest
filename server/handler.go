@@ -80,6 +80,8 @@ func newHandler(static fs.FS, c Config) (http.Handler, *registry) {
 		h.Set("Content-Security-Policy", contentPolicy)
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
+		// Browsers ignore this unless they came over HTTPS.
+		h.Set("Strict-Transport-Security", "max-age=31536000")
 		setDeadline(w, time.Now().Add(pageTimeout))
 		sameSite.ServeHTTP(w, r)
 	}), a.registry
