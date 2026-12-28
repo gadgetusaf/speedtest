@@ -1,0 +1,106 @@
+<script lang="ts">
+  import { tick } from "svelte";
+  import { download } from "./card.ts";
+  import { diagnose } from "./diagnose.ts";
+  import { dateTime, fileStamp, ms, speed } from "./format.ts";
+  import { type Entry, toCsv, toHash } from "./record.ts";
+  import TrendChart from "./TrendChart.svelte";
+
+  interface Props {
+    entries: Entry[];
+    /** `at` of the entry on screen, if it is in the list. */
+    current: number | null;
+    onchange: (entries: Entry[]) => void;
+  }
+  let { entries, current, onchange }: Props = $props();
+
+  const FIRST = 10;
+  let all = $state(false);
+  let removed = $state.raw<Entry[]>([]);
+  const rows = $derived((all ? entries : entries.slice(0, FIRST)).map((e) => ({ ...e, busy: diagnose(e.result).busy })));
+
+  let undoButton = $state<HTMLButtonElement>();
+  let table = $state<HTMLTableElement>();
+
+  // The button just pressed disappears, so move focus rather than lose it.
+  async function remove(gone: Entry[]) {
+    removed = gone;
+    onchange(entries.filter((e) => !gone.includes(e)));
+    await tick();
+    undoButton?.focus({ preventScroll: true });
+  }
+  async function undo() {
+    const back = removed[0]!.at;
+    onchange([...entries, ...removed].sort((a, b) => b.at - a.at));
+    removed = [];
+    await tick();
+    (table?.querySelector<HTMLElement>(`[data-at="${back}"]`) ?? table?.querySelector("a"))?.focus({ preventScroll: true });
+  }
+  const exportCsv = () => download(new Blob([toCsv(entries)], { type: "text/csv" }), `speed-tests-${fileStamp(Date.now())}.csv`);
+</script>
+
+<p class="note">
+  {entries.length > 0 ? "Saved only in this browser. Clearing your browsing data removes them." : "Tests you run will be listed here, saved only in this browser."}
+</p>
+
+{#if entries.length > 1}<TrendChart {entries} />{/if}
+
+{#if entries.length > 0}
+  <table bind:this={table}>
+    <thead>
+      <tr>
+        <th scope="col">Test</th><th scope="col">Down<span class="unit">&nbsp;Mbps</span></th><th scope="col">Up<span class="unit">&nbsp;Mbps</span></th>
+        <th scope="col" class="wide">Ping<span class="unit">&nbsp;ms</span></th><th scope="col" class="wide">Busy ping<span class="unit">&nbsp;ms</span></th>
+        <th scope="col">Grade</th><th scope="col"><span class="sr">Delete</span></th>
+      </tr>
+    </thead>
+    <tbody>
+      {#each rows as e (e.at)}
+        <tr class={{ current: e.at === current }}>
+          <th scope="row"><a data-at={e.at} href={toHash(e)} aria-current={e.at === current ? "true" : undefined}>{dateTime(e.at)}</a></th>
+          <td>{speed(e.result.download)}</td>
+          <td>{speed(e.result.upload)}</td>
+          <td class="wide">{ms(e.result.ping.median)}</td>
+          <td class="wide">{e.busy ? ms(e.busy.ping) : "–"}</td>
+          <td>{e.busy?.grade ?? "–"}</td>
+          <td>
+            <button class="delete" aria-label="Delete test from {dateTime(e.at)}" onclick={() => remove(entries.filter((x) => x.at === e.at))}>
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+            </button>
+          </td>
+        </tr>
+      {/each}
+    </tbody>
+  </table>
+  <div class="actions">
+    {#if entries.length > FIRST}
+      <button class="quiet" onclick={() => (all = !all)}>{all ? `Show latest ${FIRST}` : `Show all ${entries.length}`}</button>
+    {/if}
+    <button class="quiet" onclick={exportCsv}>Export CSV</button>
+    <button class="quiet" onclick={() => remove(entries)}>Delete all</button>
+  </div>
+{/if}
+<p class="note" role="status">
+  {#if removed.length > 0}
+    Deleted {removed.length === 1 ? "1 test" : `${removed.length} tests`}. <button bind:this={undoButton} class="undo" onclick={undo}>Undo</button>
+  {/if}
+</p>
+
+<style>
+  .note { font-size: 0.875rem; color: var(--ink-2); margin-bottom: 0.75rem; min-height: 1.5em; }
+  table { width: 100%; margin-top: 0.75rem; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { padding: 0.45rem 0.4rem; text-align: right; font-weight: 400; border-bottom: 1px solid var(--grid); }
+  th:first-child { text-align: left; padding-left: 0; }
+  td:last-child, th:last-child { width: 2.25rem; padding-right: 0; }
+  thead th { font-size: 0.875rem; color: var(--ink-2); vertical-align: bottom; }
+  a { color: inherit; text-underline-offset: 0.2em; text-decoration-color: var(--axis); }
+  a:hover { text-decoration-color: currentColor; }
+  .current th, .current td { font-weight: 600; }
+  .delete { display: inline-grid; place-items: center; width: 2.25rem; height: 2.25rem; padding: 0; border: 0; border-radius: 0.375rem; background: none; color: var(--ink-2); cursor: pointer; }
+  .delete:hover { background: var(--grid); color: var(--ink); }
+  .delete svg { width: 1rem; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
+  .undo { padding: 0.2rem; border: 0; background: none; font: inherit; color: var(--ink); text-decoration: underline; cursor: pointer; }
+  .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 1rem; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  @media (max-width: 40rem) { .wide, .unit { display: none; } table { font-size: 0.9375rem; } }
+</style>

@@ -1,0 +1,21 @@
+{
+  "name": "speedtest",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
+    "build": "npm run typecheck && vite build",
+    "test": "node --test engine/*.test.ts web/*.test.ts && cd server && go test ./...",
+    "start": "npm run build && cd server && go run .",
+    "accuracy": "npm run build && node scripts/accuracy.mjs",
+    "dev": "vite"
+  },
+  "devDependencies": {
+    "@sveltejs/ts-content-mapper": "0.2.2",
+    "@sveltejs/vite-plugin-svelte": "7.4.0",
+    "svelte": "5.63.0",
+    "svelte-check": "4.8.2",
+    "typescript": "7.1.2",
+    "vite": "8.4.6"
+  }
+}

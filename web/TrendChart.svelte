@@ -1,0 +1,76 @@
+<script lang="ts">
+  import { axisTicks, dateTime, speed } from "./format.ts";
+  import type { Entry } from "./record.ts";
+
+  /** Newest first, as stored. */
+  let { entries }: { entries: Entry[] } = $props();
+
+  const HEIGHT = 170;
+  const M = { top: 10, right: 12, bottom: 24, left: 46 };
+  const SERIES = [{ name: "Download", key: "download" }, { name: "Upload", key: "upload" }] as const;
+  let width = $state(600);
+  let hover = $state<number | null>(null);
+
+  const shown = $derived(entries.slice(0, 30).reverse());
+  const ticks = $derived(axisTicks(Math.max(...shown.flatMap((e) => [e.result.download, e.result.upload]))));
+  const x = $derived((i: number) => M.left + (i / Math.max(1, shown.length - 1)) * (width - M.left - M.right));
+  const y = $derived((v: number) => HEIGHT - M.bottom - (v / ticks.at(-1)!) * (HEIGHT - M.top - M.bottom));
+  const path = (key: "download" | "upload") => shown.map((e, i) => `${i ? "L" : "M"}${x(i).toFixed(1)} ${y(e.result[key]).toFixed(1)}`).join("");
+  const at = $derived(hover === null ? undefined : shown[hover]);
+
+  function onmove(e: PointerEvent) {
+    const i = Math.round(((e.offsetX - M.left) / (width - M.left - M.right)) * (shown.length - 1));
+    hover = Math.max(0, Math.min(shown.length - 1, i));
+  }
+</script>
+
+<div class="legend">
+  {#each SERIES as s (s.key)}<span><i class={s.key}></i>{s.name}</span>{/each}
+</div>
+<div class="plot" bind:clientWidth={width}>
+  <svg {width} height={HEIGHT} role="img" aria-label="Download and upload speed for your last {shown.length} tests, in Mbps. The table below has every value." onpointermove={onmove} onpointerdown={onmove} onpointerleave={() => (hover = null)}>
+    {#each ticks as t (t)}
+      <line class={t === 0 ? "axis" : "grid"} x1={M.left} x2={width - M.right} y1={y(t)} y2={y(t)} />
+      <text class="ytick" x={M.left - 8} y={y(t)} dy="4">{t >= 10000 ? `${t / 1000}K` : t.toLocaleString("en-US")}</text>
+    {/each}
+    <text x={M.left} y={HEIGHT - 5}>Oldest</text>
+    <text class="end" x={width - M.right} y={HEIGHT - 5}>Newest</text>
+    {#if hover !== null}<line class="axis" x1={x(hover)} x2={x(hover)} y1={M.top} y2={y(0)} />{/if}
+    {#each SERIES as s (s.key)}
+      <path class={s.key} d={path(s.key)} />
+      {#each shown as e, i (e.at)}<circle class={s.key} cx={x(i)} cy={y(e.result[s.key])} r="4" />{/each}
+    {/each}
+  </svg>
+  {#if at && hover !== null}
+    <div class="tip" style:left="{Math.max(80, Math.min(width - 84, x(hover)))}px">
+      <span>{dateTime(at.at)}</span>
+      {#each SERIES as s (s.key)}<span><i class={s.key}></i><b>{speed(at.result[s.key])}</b> {s.name}</span>{/each}
+    </div>
+  {/if}
+</div>
+
+<style>
+  .legend { display: flex; gap: 1.25rem; font-size: 0.875rem; color: var(--ink-2); }
+  .legend span, .tip span { display: flex; align-items: center; gap: 0.4rem; }
+  i { width: 14px; height: 3px; border-radius: 2px; }
+  i.download { background: var(--download); }
+  i.upload { background: var(--upload); }
+  .plot { position: relative; margin-top: 0.5rem; min-width: 0; }
+  svg { display: block; touch-action: pan-y; }
+  text { fill: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .ytick, .end { text-anchor: end; }
+  .grid { stroke: var(--grid); }
+  .axis { stroke: var(--axis); }
+  path { fill: none; stroke-width: 2; stroke-linejoin: round; }
+  path.download { stroke: var(--download); }
+  path.upload { stroke: var(--upload); }
+  circle { stroke: var(--surface); stroke-width: 2; }
+  circle.download { fill: var(--download); }
+  circle.upload { fill: var(--upload); }
+  .tip {
+    position: absolute; top: 0; transform: translateX(-50%); pointer-events: none;
+    padding: 0.4rem 0.6rem; border-radius: 6px; font-size: 0.8125rem; line-height: 1.4; white-space: nowrap;
+    background: var(--surface); color: var(--ink-2); box-shadow: 0 0 0 1px var(--axis), 0 4px 12px #0002;
+  }
+  .tip b { color: var(--ink); }
+</style>

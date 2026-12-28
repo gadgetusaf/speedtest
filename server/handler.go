@@ -1,0 +1,198 @@
+package main
+
+import (
+	"crypto/rand"
+	"encoding/json"
+	"fmt"
+	"io"
+	"io/fs"
+	"log"
+	"net/http"
+	"runtime/debug"
+	"strconv"
+	"sync"
+	"time"
+)
+
+const (
+	maxDownloadBytes = 4 << 30
+	pageTimeout      = 30 * time.Second // for everything but the transfers
+)
+
+// The page needs nothing from anywhere else, so the browser is told to refuse it.
+const contentPolicy = "default-src 'self'; img-src 'self' data: blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+
+// payload is random so nothing between server and browser can compress it.
+var payload = func() []byte {
+	b := make([]byte, 1<<20)
+	rand.Read(b)
+	return b
+}()
+
+// Config is what the person running the server can choose.
+type Config struct {
+	Limits
+	TrustProxy bool
+	// Shown in the privacy policy.
+	Operator, Contact, Hosting string
+}
+
+type api struct {
+	*registry
+	trustProxy bool
+	warnProxy  sync.Once
+}
+
+func newHandler(static fs.FS, c Config) (http.Handler, *registry) {
+	a := &api{registry: newRegistry(c.Limits), trustProxy: c.TrustProxy}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/test", a.create)
+	mux.HandleFunc("GET /api/test/{id}", a.sample)
+	mux.HandleFunc("DELETE /api/test/{id}", a.done)
+	mux.HandleFunc("GET /api/test/{id}/download", a.download)
+	mux.HandleFunc("POST /api/test/{id}/upload", a.upload)
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "ok\n") })
+	mux.Handle("GET /privacy", privacyPage(static, c))
+	mux.Handle("GET /privacy.html", http.RedirectHandler("/privacy", http.StatusMovedPermanently)) // the raw template
+	mux.Handle("GET /", http.FileServerFS(static))
+
+	// Stops other websites from using up a visitor's allowance.
+	sameSite := http.NewCrossOriginProtection().Handler(mux)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Go's own panic message includes the visitor's address; this doesn't.
+		defer func() {
+			if e := recover(); e != nil {
+				log.Printf("panic: %v\n%s", e, debug.Stack())
+				panic(http.ErrAbortHandler)
+			}
+		}()
+		h := w.Header()
+		h.Set("Cache-Control", "no-store, no-transform")
+		h.Set("Content-Security-Policy", contentPolicy)
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		setDeadline(w, time.Now().Add(pageTimeout))
+		sameSite.ServeHTTP(w, r)
+	}), a.registry
+}
+
+func setDeadline(w http.ResponseWriter, t time.Time) {
+	c := http.NewResponseController(w)
+	c.SetReadDeadline(t)
+	c.SetWriteDeadline(t)
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(v)
+}
+
+// create starts a test, or says why it can't. This is where limits apply.
+func (a *api) create(w http.ResponseWriter, r *http.Request) {
+	if !a.trustProxy && a.limits.PerHour > 0 && r.Header.Get("X-Forwarded-For") != "" {
+		a.warnProxy.Do(func() {
+			log.Print("warning: requests come through a proxy but -trust-proxy is off, so all visitors may share one hourly limit")
+		})
+	}
+	id, no := a.begin(clientKey(r, a.trustProxy), time.Now())
+	if no != nil {
+		status := http.StatusTooManyRequests
+		if no.Reason == "busy" || no.Reason == "daily" {
+			status = http.StatusServiceUnavailable
+		}
+		w.Header().Set("Retry-After", strconv.Itoa(no.RetryAfter))
+		writeJSON(w, status, no)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]string{"id": id})
+}
+
+// running returns the test in the URL, or answers the request itself.
+func (a *api) running(w http.ResponseWriter, r *http.Request) *speedTest {
+	t := a.find(r.PathValue("id"), time.Now())
+	if t == nil {
+		http.Error(w, "unknown or expired test", http.StatusNotFound)
+	}
+	return t
+}
+
+type uploadSample struct {
+	T     float64 `json:"t"` // ms since the test began, on the server's clock
+	Bytes int64   `json:"bytes"`
+}
+
+// sample is the ping for every phase. It also reports how many uploaded bytes
+// have really arrived, which the browser can't know.
+func (a *api) sample(w http.ResponseWriter, r *http.Request) {
+	if t := a.running(w, r); t != nil {
+		writeJSON(w, http.StatusOK, uploadSample{
+			T:     float64(time.Since(t.start).Microseconds()) / 1000,
+			Bytes: t.received.Load(),
+		})
+	}
+}
+
+func (a *api) done(w http.ResponseWriter, r *http.Request) {
+	a.finish(r.PathValue("id"))
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *api) download(w http.ResponseWriter, r *http.Request) {
+	n, err := strconv.ParseInt(r.URL.Query().Get("bytes"), 10, 64)
+	if err != nil || n < 1 || n > maxDownloadBytes {
+		http.Error(w, fmt.Sprintf("bytes must be between 1 and %d", int64(maxDownloadBytes)), http.StatusBadRequest)
+		return
+	}
+	t, release := a.startTransfer(w, r)
+	if t == nil {
+		return
+	}
+	defer release()
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Length", strconv.FormatInt(n, 10))
+	for n > 0 {
+		sent, err := w.Write(payload[:min(n, int64(len(payload)))])
+		a.sent.Add(int64(sent))
+		if err != nil {
+			return // client hung up, which is how a timed test ends
+		}
+		n -= int64(sent)
+	}
+}
+
+func (a *api) upload(w http.ResponseWriter, r *http.Request) {
+	t, release := a.startTransfer(w, r)
+	if t == nil {
+		return
+	}
+	defer release()
+	buf := make([]byte, 256<<10)
+	for {
+		n, err := r.Body.Read(buf)
+		t.received.Add(int64(n))
+		a.received.Add(int64(n))
+		if err == io.EOF {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+// startTransfer lets a transfer run until its test expires, and no longer.
+func (a *api) startTransfer(w http.ResponseWriter, r *http.Request) (*speedTest, func()) {
+	t := a.running(w, r)
+	if t == nil {
+		return nil, nil
+	}
+	release, ok := a.transfer(t)
+	if !ok {
+		http.Error(w, "too many transfers in this test", http.StatusTooManyRequests)
+		return nil, nil
+	}
+	setDeadline(w, t.start.Add(testLife))
+	return t, release
+}

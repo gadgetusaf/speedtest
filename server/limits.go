@@ -1,0 +1,215 @@
+package main
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"maps"
+	"math"
+	"net"
+	"net/http"
+	"net/netip"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+const (
+	testLife     = 90 * time.Second // a test takes about 25 s, longer on slow links
+	idleAfter    = 5 * time.Second  // with no requests for this long, a test frees its place
+	maxTransfers = 6                // per test; a browser opens 5
+	maxPerClient = 3                // tests at once; more would only slow each other down
+)
+
+// Limits are checked when a test starts, never during one. Zero means no limit.
+type Limits struct {
+	MaxTests   int   // at the same time, for the whole server
+	PerHour    int   // per client; zero also lifts maxPerClient
+	DailyBytes int64 // sent and received, per UTC day
+}
+
+type refusal struct {
+	Reason     string `json:"reason"`
+	RetryAfter int    `json:"retryAfter"` // seconds
+}
+
+var refusalReasons = []string{"busy", "client_busy", "hourly", "daily"}
+
+// speedTest is one visitor's test, from start to finish.
+type speedTest struct {
+	client   string
+	start    time.Time
+	received atomic.Int64
+	// Guarded by registry.mu.
+	seen      time.Time
+	transfers int
+}
+
+// bucket holds the tests a client may still start. It refills steadily.
+type bucket struct {
+	tokens float64
+	at     time.Time
+}
+
+type registry struct {
+	limits Limits
+
+	sent, received     atomic.Int64
+	started, completed atomic.Int64
+
+	mu       sync.Mutex
+	tests    map[string]*speedTest
+	buckets  map[string]bucket
+	refused  map[string]int64 // by reason
+	day      string
+	dayStart int64 // total bytes when the day began
+}
+
+func newRegistry(l Limits) *registry {
+	return &registry{limits: l, tests: map[string]*speedTest{}, buckets: map[string]bucket{}, refused: map[string]int64{}}
+}
+
+func (g *registry) begin(client string, now time.Time) (string, *refusal) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	refuse := func(reason string, wait time.Duration) (string, *refusal) {
+		g.refused[reason]++
+		return "", &refusal{reason, max(1, int(math.Ceil(wait.Seconds())))}
+	}
+
+	if g.limits.DailyBytes > 0 && g.today(now) >= g.limits.DailyBytes {
+		return refuse("daily", now.UTC().Truncate(24*time.Hour).Add(24*time.Hour).Sub(now))
+	}
+	all, mine := g.active(client, now)
+	if g.limits.MaxTests > 0 && all >= g.limits.MaxTests {
+		return refuse("busy", 30*time.Second)
+	}
+	if g.limits.PerHour > 0 {
+		if mine >= maxPerClient {
+			return refuse("client_busy", 30*time.Second)
+		}
+		b := g.refill(client, now)
+		if b.tokens < 1-1e-6 { // rounding mustn't refuse someone who waited as told
+			return refuse("hourly", time.Duration((1-b.tokens)/float64(g.limits.PerHour)*float64(time.Hour)))
+		}
+		b.tokens--
+		g.buckets[client] = b
+	}
+
+	raw := make([]byte, 16)
+	rand.Read(raw)
+	id := hex.EncodeToString(raw)
+	g.tests[id] = &speedTest{client: client, start: now, seen: now}
+	g.started.Add(1)
+	return id, nil
+}
+
+// refill returns the client's bucket as it stands now.
+func (g *registry) refill(client string, now time.Time) bucket {
+	full := float64(g.limits.PerHour)
+	b, ok := g.buckets[client]
+	if !ok {
+		return bucket{full, now}
+	}
+	return bucket{min(full, b.tokens+full*now.Sub(b.at).Hours()), now}
+}
+
+// active counts running tests: all of them, and this client's.
+func (g *registry) active(client string, now time.Time) (all, mine int) {
+	for _, t := range g.tests {
+		if now.Sub(t.start) < testLife && (t.transfers > 0 || now.Sub(t.seen) < idleAfter) {
+			all++
+			if t.client == client {
+				mine++
+			}
+		}
+	}
+	return
+}
+
+// today returns the bytes moved since midnight UTC.
+func (g *registry) today(now time.Time) int64 {
+	total := g.sent.Load() + g.received.Load()
+	if day := now.UTC().Format(time.DateOnly); day != g.day {
+		if g.day != "" { // the first day began with the server
+			g.dayStart = total
+		}
+		g.day = day
+	}
+	return total - g.dayStart
+}
+
+// find returns a running test, or nil if it is unknown or over.
+func (g *registry) find(id string, now time.Time) *speedTest {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	t := g.tests[id]
+	if t == nil || now.Sub(t.start) >= testLife {
+		return nil
+	}
+	t.seen = now
+	return t
+}
+
+// transfer reserves one of the test's transfers; call release when it ends.
+func (g *registry) transfer(t *speedTest) (release func(), ok bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if t.transfers >= maxTransfers {
+		return nil, false
+	}
+	t.transfers++
+	return func() {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		t.transfers--
+		t.seen = time.Now()
+	}, true
+}
+
+func (g *registry) finish(id string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if t := g.tests[id]; t != nil {
+		delete(g.tests, id)
+		if t.received.Load() > 0 {
+			g.completed.Add(1)
+		}
+	}
+}
+
+// sweep forgets finished tests, and clients whose allowance is full again.
+// The privacy policy relies on this: it is how addresses get deleted.
+func (g *registry) sweep(now time.Time) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.today(now) // starts a new day on time
+	maps.DeleteFunc(g.tests, func(_ string, t *speedTest) bool { return now.Sub(t.start) >= testLife })
+	maps.DeleteFunc(g.buckets, func(c string, _ bucket) bool {
+		return g.refill(c, now).tokens >= float64(g.limits.PerHour)
+	})
+}
+
+// clientKey identifies who is asking: an IPv4 address, or an IPv6 /64, since
+// one home normally has a whole /64 to itself.
+func clientKey(r *http.Request, trustProxy bool) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	// Only the last entry was written by our own proxy; the rest can be forged.
+	if v := r.Header.Values("X-Forwarded-For"); trustProxy && len(v) > 0 {
+		list := strings.Split(v[len(v)-1], ",")
+		host = strings.TrimSpace(list[len(list)-1])
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return host
+	}
+	ip = ip.Unmap().WithZone("")
+	if ip.Is6() {
+		p, _ := ip.Prefix(64)
+		return p.String()
+	}
+	return ip.String()
+}

@@ -1,0 +1,113 @@
+import { elapsed, latency, recent, throughput } from "./stats.ts";
+import { probe, sleep, watchPing } from "./ping.ts";
+import type { Latency, Sample, Session } from "./types.ts";
+
+const SAMPLE_MS = 100;
+const STALL_MS = 10_000;
+const DOWNLOAD_BYTES = 1 << 30;
+// Safari reads each upload into memory first: bigger pieces cost gigabytes
+// across the streams and add pauses that understate fast links.
+const UPLOAD_BYTES = 4 << 20;
+
+type OnValue = (mbps: number, elapsedMs: number) => void;
+
+export interface Transfer {
+  mbps: number;
+  ping: Latency | null;
+}
+
+/** Runs `task` on parallel connections, forever, until aborted. */
+function runStreams(count: number, signal: AbortSignal, task: () => Promise<void>): Promise<never>[] {
+  return Array.from({ length: count }, async () => {
+    for (;;) {
+      signal.throwIfAborted();
+      await task();
+    }
+  });
+}
+
+/** Measured in the browser: counts bytes as they arrive. */
+export async function measureDownload(o: Session, onValue: OnValue): Promise<Transfer> {
+  const stop = new AbortController();
+  let bytes = 0;
+  const streams = runStreams(o.streams, stop.signal, async () => {
+    const res = await fetch(`${o.test}/download?bytes=${DOWNLOAD_BYTES}`, {
+      cache: "no-store",
+      signal: stop.signal,
+    });
+    if (!res.ok || !res.body) throw new Error(`Download failed: HTTP ${res.status}`);
+    const reader = res.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      bytes += value.byteLength;
+    }
+  });
+
+  const samples: Sample[] = [];
+  const ping = watchPing(o, stop.signal, () => elapsed(samples) >= o.warmup * 1000);
+  let timer: ReturnType<typeof setInterval> | undefined;
+  const sampling = new Promise<void>((resolve, reject) => {
+    const begun = performance.now();
+    timer = setInterval(() => {
+      samples.push({ t: performance.now(), bytes });
+      onValue(recent(samples), elapsed(samples));
+      if (elapsed(samples) >= (o.warmup + o.duration) * 1000) resolve();
+      else if (bytes === 0 && performance.now() - begun > STALL_MS) reject(new Error("Download stalled"));
+    }, SAMPLE_MS);
+  });
+  try {
+    await Promise.race([sampling, ...streams]);
+  } finally {
+    clearInterval(timer);
+    stop.abort();
+    await Promise.allSettled(streams);
+  }
+  return { mbps: throughput(samples, o.warmup * 1000), ping: ping() };
+}
+
+/**
+ * Measured on the server, because the browser can't tell sent data from data
+ * still in its own buffers. Each ping brings back how much has arrived.
+ */
+export async function measureUpload(o: Session, onValue: OnValue): Promise<Transfer> {
+  const stop = new AbortController();
+  const body = randomBlob(UPLOAD_BYTES);
+  const samples: Sample[] = [JSON.parse((await probe(o.test)).body)];
+  const rtts: number[] = [];
+
+  const streams = runStreams(o.streams, stop.signal, async () => {
+    const r = await fetch(`${o.test}/upload`, { method: "POST", body, signal: stop.signal });
+    if (!r.ok) throw new Error(`Upload failed: HTTP ${r.status}`);
+  });
+  const sampling = (async () => {
+    let moved = performance.now();
+    while (elapsed(samples) < (o.warmup + o.duration) * 1000) {
+      const warm = elapsed(samples) >= o.warmup * 1000;
+      const { rtt, body } = await probe(o.test, stop.signal);
+      const sample = JSON.parse(body) as Sample;
+      if (warm) rtts.push(rtt);
+      if (sample.bytes > samples.at(-1)!.bytes) moved = performance.now();
+      else if (performance.now() - moved > STALL_MS) throw new Error("Upload stalled");
+      samples.push(sample);
+      onValue(recent(samples), elapsed(samples));
+      await sleep(50);
+    }
+  })();
+  try {
+    await Promise.race([sampling, ...streams]);
+  } finally {
+    stop.abort();
+    await Promise.allSettled([sampling, ...streams]);
+  }
+  return { mbps: throughput(samples, o.warmup * 1000), ping: rtts.length > 0 ? latency(rtts) : null };
+}
+
+/** Random, so nothing on the path can compress it. */
+function randomBlob(size: number): Blob {
+  const block = new Uint8Array(1 << 20);
+  for (let i = 0; i < block.length; i += 65536) crypto.getRandomValues(block.subarray(i, i + 65536));
+  // Repeating a Blob shares its data; repeating the array would copy it.
+  const shared = new Blob([block]);
+  return new Blob(Array.from({ length: size / block.length }, () => shared));
+}

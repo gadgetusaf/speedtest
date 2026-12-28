@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>Privacy policy - Speed test</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="./app.css">
+  </head>
+  <!-- The server fills in the parts in double braces: see server/privacy.go. -->
+  <body>
+    <main class="prose">
+      <p><a href="/">Back to the speed test</a></p>
+      <h1>Privacy policy</h1>
+      <p>Last updated December 28, 2026</p>
+
+      <p>You don't need an account, and this site has no ads, cookies or trackers. We don't keep your test results.</p>
+
+      <h2>Who runs this site</h2>
+      {{if .Operator}}<p>{{.Operator}}.{{if .Contact}} Contact: {{if .ContactLink}}<a href="{{.ContactLink}}">{{.Contact}}</a>{{else}}{{.Contact}}{{end}}.{{end}}</p>{{else}}<p>The person running this copy of the speed test hasn't added their details yet.</p>{{end}}
+
+      <h2>What we use when you run a test</h2>
+      <p>Your browser and our server send each other random data and time how long it takes. The data has nothing to do with you or your files.</p>
+      <p>Like any website, our server sees your IP address, because it needs it to reply. {{if .PerHour}}We also use it to limit how many tests each network can run, which keeps the site working for everyone. For that, it stays in the server's memory for up to about an hour after your last test.{{else}}It stays in the server's memory for a few minutes at most.{{end}} We never write it to disk or link it to a result.</p>
+      <p>We count totals for the whole site, such as the number of tests and the amount of data moved. These can't be traced to a person.</p>
+
+      <h2>What stays in your browser</h2>
+      <p>Your past tests are saved in your browser's storage so that you can compare them. They aren't sent to us. You can delete them on the test page, or by clearing your browsing data.</p>
+
+      <h2>Links you share</h2>
+      <p>A shared link contains the whole result: the time, speeds and pings. That part of the link isn't sent to our server. Anyone who has the link can read it, and we can't take it back because we never had it.</p>
+
+      <h2>Other companies</h2>
+      <p>The page loads nothing from other companies.{{if .Hosting}} Our server is hosted by {{.Hosting}}. The host carries the site's traffic and may keep its own short-term records of it.{{else}} The company that hosts the server carries its traffic and may keep its own short-term records of it.{{end}}</p>
+
+      <h2>Your rights</h2>
+      <p>Depending on where you live, you may have the right to see, correct or delete data about you, and to complain to your data protection authority. Apart from the address described above, which is soon deleted, we hold nothing about you. You can always contact us with questions.</p>
+
+      <h2>Changes</h2>
+      <p>If this policy changes, we'll update this page and the date at the top.</p>
+    </main>
+  </body>
+</html>

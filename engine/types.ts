@@ -1,0 +1,65 @@
+export interface Options {
+  /** Origin of the test server. Defaults to the page's own origin. */
+  server: string;
+  /** Measured seconds per direction, after warm-up. */
+  duration: number;
+  /** Seconds discarded at the start while TCP ramps up. */
+  warmup: number;
+  /** Parallel connections. Browsers allow 6 per host and one is kept for ping. */
+  streams: number;
+  /** Number of latency probes. */
+  pings: number;
+}
+
+/** `Options`, plus the URL of the test the server has agreed to. */
+export type Session = Options & { test: string };
+
+export type Phase = "ping" | "download" | "upload";
+
+export interface Latency {
+  /** Median round trip, ms. */
+  median: number;
+  min: number;
+  max: number;
+  /** Typical distance from the median, ms. A few spikes don't move it. */
+  jitter: number;
+  /** Probes far above the median, out of `count`. */
+  spikes: number;
+  count: number;
+}
+
+export interface Result {
+  ping: Latency;
+  /** Mbps (1 Mbps = 1,000,000 bits per second). */
+  download: number;
+  upload: number;
+  /** Ping while the connection is busy; null if no probe got through. */
+  downloadPing: Latency | null;
+  uploadPing: Latency | null;
+}
+
+/** Live update: ms for the ping phase, Mbps for the others. */
+export interface Progress {
+  phase: Phase;
+  value: number;
+  /** Ms since data started flowing (0 for ping). */
+  t: number;
+}
+
+/** Cumulative bytes received at a point in time (ms). */
+export interface Sample {
+  t: number;
+  bytes: number;
+}
+
+export type WorkerMessage =
+  | { type: "progress"; progress: Progress }
+  | { type: "done"; result: Result }
+  | { type: "error"; message: string; refusal?: Refusal };
+
+/** Why the server wouldn't start a test, and when it might. */
+export interface Refusal {
+  reason: string;
+  /** Seconds. */
+  retryAfter: number;
+}

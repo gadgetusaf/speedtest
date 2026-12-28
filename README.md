@@ -1,0 +1,93 @@
+# Speed test
+
+Tests download, upload and ping, including ping while the connection is busy.
+
+    npm install
+    npm start            # http://127.0.0.1:8080
+    npm run dev          # live-reloading page; needs `npm start` running too
+    npm test             # unit tests
+    npm run accuracy     # engine vs iperf3 on simulated links, about 50 s
+
+## Running it with Docker
+
+    docker build -t speedtest .
+    docker run -p 8080:8080 speedtest
+
+Options go after the image name, such as `speedtest -tests-per-hour=60`:
+
+| Option | Default | What it does |
+|---|---|---|
+| `-max-tests` | 10 | Tests at the same time. More than the server's connection can carry gives everyone low results. |
+| `-tests-per-hour` | 30 | Tests per visitor (IPv4 address or IPv6 /64) per hour. Also allows only 3 at once each. |
+| `-daily-gb` | no limit | Stops starting tests after this much data in a UTC day. Restarting resets the count. |
+| `-trust-proxy` | off | Reads visitors' addresses from `X-Forwarded-For`. Needed behind a proxy, unsafe without one. |
+| `-metrics-addr` | off | Serves `/metrics` on another port, such as `:9090`. Never publish that port. |
+| `-operator`, `-contact`, `-hosting` | empty | Fill in the privacy policy at `/privacy`. |
+
+`0` turns a limit off. Limits apply when a test starts, never halfway through.
+A test moves about 20 seconds' worth of the visitor's connection: roughly
+250 MB at 100 Mbps each way, and 2.5 GB at a gigabit each way.
+
+Before putting it on the internet:
+
+- Set `-daily-gb` if your host charges for traffic, and the three policy options.
+  Have the policy checked if laws such as the GDPR apply to you.
+- The site needs HTTPS for sharing and copying links. The proxy that provides it
+  must use HTTP/1.1 towards browsers, because HTTP/2 squeezes the test's five
+  connections into one. It must also pass data on as it arrives, not store it first.
+- Check that visitors have different addresses inside the container. Docker
+  Desktop hides them, and so can IPv6; then everyone shares one hourly limit. On
+  Linux, `--network host` avoids this and is also fastest.
+
+### Monitoring
+
+`/healthz` answers `ok`; Docker checks it every 30 s. `/metrics` is in Prometheus
+format. Worth an alert:
+
+- the site is down, or `/healthz` fails
+- `speedtest_tests_refused_total{reason="busy"}` keeps rising: the server is too small
+- `speedtest_bytes_today` passes 80% of `speedtest_bytes_daily_limit`
+- `speedtest_tests_completed_total` falls well behind `speedtest_tests_started_total`:
+  tests are failing, or visitors are stopping them
+
+Logs never contain visitors' addresses. The privacy policy promises that.
+
+## Development
+
+Needs Go 1.27+ and Node 24+. `accuracy` also needs iperf3 and Chrome
+(set `CHROME` to its binary if it isn't in the usual macOS location).
+
+Accuracy sets are `basic`, `fast` (gigabit and up), `bloat` (links that queue
+data, so ping under load has a known answer) and `rough` (unstable links).
+Run them one at a time: a busy computer inflates ping and can lower speeds.
+Browsers are `chrome`, `firefox` and `simulator` (iPhone Safari; boot one first):
+
+    npm run accuracy -- fast simulator
+
+To test from another device, run `go run . -bench -addr 0.0.0.0:8080` in
+`server/` after a build, open `/bench` on that device, and the result is logged
+in the terminal. Anyone on the same network can reach it while it runs.
+
+- `engine/`: measurement engine, runs in a Web Worker
+- `server/`: Go server; the built page is embedded in its binary
+- `server/cmd/throttle/`: proxy that imitates a slower link, dev only
+- `web/`: the page (Svelte, built with Vite)
+
+History is kept in the browser's local storage. A share link holds the whole
+result after the `#`, which browsers don't send to the server, so nothing is
+stored there. Anyone can edit such a link, and the page says so.
+
+`web/diagnose.ts` turns a result into the grade, ratings and advice. Its limits
+and where they come from are at the top of the file.
+
+## How it measures
+
+
+- 5 parallel HTTP/1.1 connections, 2 s warm-up discarded, then an 8 s average.
+- Download is counted in the browser as bytes arrive.
+- Upload is counted on the server as bytes arrive, and each ping brings the
+  count back. It is sent in 4 MB pieces because Safari loads each piece into
+  memory first.
+- Ping is the median of 20 requests on a warm connection, then measured again
+  during each transfer. Jitter is the typical distance from the median; pings
+  far above it are counted as spikes instead.

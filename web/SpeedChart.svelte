@@ -1,0 +1,160 @@
+<script lang="ts">
+  import { axisTicks, speed } from "./format.ts";
+
+  export interface Point {
+    /** Seconds since data started flowing. */
+    s: number;
+    mbps: number;
+  }
+  interface Props {
+    download: Point[];
+    upload: Point[];
+    warmup: number;
+    length: number;
+  }
+  let { download, upload, warmup, length }: Props = $props();
+
+  const HEIGHT = 220;
+  const M = { top: 12, right: 10, bottom: 26, left: 46 };
+  let width = $state(600);
+  let hover = $state<number | null>(null);
+
+  const series = $derived([
+    { name: "Download", key: "download", points: download },
+    { name: "Upload", key: "upload", points: upload },
+  ]);
+  const ticks = $derived(axisTicks(Math.max(...download.map((p) => p.mbps), ...upload.map((p) => p.mbps), 0)));
+  const top = $derived(ticks.at(-1)!);
+  const empty = $derived(download.length === 0 && upload.length === 0);
+  const x = $derived((s: number) => M.left + (Math.min(s, length) / length) * (width - M.left - M.right));
+  const y = $derived((v: number) => HEIGHT - M.bottom - (v / top) * (HEIGHT - M.top - M.bottom));
+  const line = (points: Point[]) => points.map((p, i) => `${i ? "L" : "M"}${x(p.s).toFixed(1)} ${y(p.mbps).toFixed(1)}`).join("");
+  const area = (points: Point[]) => `${line(points)}L${x(points.at(-1)!.s)} ${y(0)}L${x(points[0]!.s)} ${y(0)}Z`;
+
+  /** The reading nearest to `s`, if that series has got that far. */
+  function near(points: Point[], s: number): Point | undefined {
+    let best: Point | undefined;
+    for (const p of points) if (!best || Math.abs(p.s - s) < Math.abs(best.s - s)) best = p;
+    return best && Math.abs(best.s - s) <= 0.5 ? best : undefined;
+  }
+  function cell(points: Point[], s: number): string {
+    const p = near(points, s);
+    return p ? speed(p.mbps) : "–";
+  }
+  function onmove(e: PointerEvent) {
+    const s = ((e.offsetX - M.left) / (width - M.left - M.right)) * length;
+    hover = Math.round(Math.max(0, Math.min(length, s)) * 10) / 10;
+  }
+  function onkeydown(e: KeyboardEvent) {
+    const step = { ArrowLeft: -0.5, ArrowRight: 0.5 }[e.key];
+    if (e.key === "Escape") hover = null;
+    if (!step) return;
+    e.preventDefault();
+    hover = Math.max(0, Math.min(length, (hover ?? 0) + step));
+  }
+  const readout = $derived(hover === null ? [] : series.map((s) => ({ ...s, point: near(s.points, hover!) })));
+  const seconds = $derived(Array.from({ length: length + 1 }, (_, i) => i));
+</script>
+
+<div class="legend">
+  {#each series as s (s.key)}<span><i class={s.key}></i>{s.name}</span>{/each}
+</div>
+
+<div class="plot" bind:clientWidth={width}>
+  <!-- Focusable so the arrow keys can read values, like the pointer does. -->
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+  <svg
+    {width}
+    height={HEIGHT}
+    role="img"
+    aria-label="Speed over time in Mbps. Use the left and right arrow keys to read values, or open the table below."
+    tabindex="0"
+    onpointermove={onmove}
+    onpointerdown={onmove}
+    onpointerleave={() => (hover = null)}
+    onblur={() => (hover = null)}
+    {onkeydown}
+  >
+    <rect class="warmup" x={x(0)} y={M.top} width={Math.max(0, x(warmup) - x(0))} height={y(0) - M.top} />
+    {#if x(warmup) - x(0) > 64}<text class="note" x={(x(0) + x(warmup)) / 2} y={M.top + 14}>warm-up</text>{/if}
+    {#each ticks as t (t)}
+      <line class={t === 0 ? "axis" : "grid"} x1={M.left} x2={width - M.right} y1={y(t)} y2={y(t)} />
+      {#if !empty || t === 0}<text class="ytick" x={M.left - 8} y={y(t)} dy="4">{t >= 10000 ? `${t / 1000}K` : t.toLocaleString("en-US")}</text>{/if}
+    {/each}
+    {#each seconds.filter((s) => s % 2 === 0) as s (s)}
+      <text class="xtick" x={x(s)} y={HEIGHT - 6}>{s}{s === 0 ? " s" : ""}</text>
+    {/each}
+    {#each series as s (s.key)}
+      {#if s.points.length > 1}
+        <path class="area {s.key}" d={area(s.points)} />
+        <path class="line {s.key}" d={line(s.points)} />
+      {/if}
+    {/each}
+    {#if hover !== null}
+      <line class="cross" x1={x(hover)} x2={x(hover)} y1={M.top} y2={y(0)} />
+      {#each readout as r (r.key)}
+        {#if r.point}<circle class={r.key} cx={x(r.point.s)} cy={y(r.point.mbps)} r="4.5" />{/if}
+      {/each}
+    {/if}
+  </svg>
+  {#if hover !== null && readout.some((r) => r.point)}
+    <div class="tip" role="status" style:left="{Math.max(64, Math.min(width - 72, x(hover)))}px">
+      <span>{hover.toFixed(1)} s</span>
+      {#each readout as r (r.key)}
+        {#if r.point}<span><i class={r.key}></i><b>{speed(r.point.mbps)}</b> {r.name}</span>{/if}
+      {/each}
+    </div>
+  {/if}
+</div>
+
+  <details>
+    <summary>Show as a table</summary>
+    <table>
+      <thead><tr><th scope="col">Second</th><th scope="col">Download (Mbps)</th><th scope="col">Upload (Mbps)</th></tr></thead>
+      <tbody>
+        {#each seconds.slice(1) as s (s)}
+          <tr>
+            <th scope="row">{s}</th>
+            {#each series as r (r.key)}
+              <td>{cell(r.points, s)}</td>
+            {/each}
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  </details>
+
+<style>
+  .legend { display: flex; gap: 1.25rem; font-size: 0.875rem; color: var(--ink-2); }
+  .legend span, .tip span { display: flex; align-items: center; gap: 0.4rem; }
+  i { width: 14px; height: 3px; border-radius: 2px; }
+  i.download { background: var(--download); }
+  i.upload { background: var(--upload); }
+  .plot { position: relative; margin-top: 0.5rem; min-width: 0; }
+  svg { display: block; touch-action: pan-y; }
+  text { fill: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .ytick { text-anchor: end; }
+  .xtick, .note { text-anchor: middle; }
+  .warmup { fill: var(--grid); opacity: 0.45; }
+  .grid { stroke: var(--grid); }
+  .axis, .cross { stroke: var(--axis); }
+  .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .line.download { stroke: var(--download); }
+  .line.upload { stroke: var(--upload); }
+  .area { opacity: 0.1; }
+  .area.download, circle.download { fill: var(--download); }
+  .area.upload, circle.upload { fill: var(--upload); }
+  circle { stroke: var(--surface); stroke-width: 2; }
+  .tip {
+    position: absolute; top: 0; transform: translateX(-50%); pointer-events: none;
+    padding: 0.4rem 0.6rem; border-radius: 6px; font-size: 0.8125rem; line-height: 1.4; white-space: nowrap;
+    background: var(--surface); color: var(--ink-2); box-shadow: 0 0 0 1px var(--axis), 0 4px 12px #0002;
+  }
+  .tip b { color: var(--ink); }
+  details { margin-top: 0.75rem; font-size: 0.875rem; }
+  summary { cursor: pointer; color: var(--ink-2); padding-block: 0.4rem; }
+  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  th, td { padding: 0.3rem 0.5rem; text-align: right; border-bottom: 1px solid var(--grid); font-weight: 400; }
+  thead th { color: var(--ink-2); }
+  th:first-child { text-align: left; }
+</style>

@@ -1,0 +1,56 @@
+import type { Refusal } from "../engine/index.ts";
+
+/** Speed with sensible precision: 0.94, 9.4, 94, 1,435. */
+export function speed(mbps: number): string {
+  const digits = mbps < 1 ? 2 : mbps < 99.95 ? 1 : 0;
+  return mbps.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
+
+export function ms(value: number): string {
+  return value < 9.95 ? value.toFixed(1) : Math.round(value).toLocaleString("en-US");
+}
+
+const STOPS = [0, 5, 10, 50, 100, 250, 500, 1000, 2500];
+export const GAUGE_TICKS = STOPS;
+
+/** Position on the gauge, 0 to 1. Stops are evenly spaced so slow links are readable too. */
+export function gaugePosition(mbps: number): number {
+  const last = STOPS.length - 1;
+  for (let i = 1; i <= last; i++) {
+    const from = STOPS[i - 1]!;
+    const to = STOPS[i]!;
+    if (mbps <= to) return (i - 1 + Math.max(0, mbps - from) / (to - from)) / last;
+  }
+  return 1;
+}
+
+/** Round axis values from 0 to at least `max`. */
+export function axisTicks(max: number): number[] {
+  if (max <= 0) return [0, 1];
+  const raw = max / 4;
+  const power = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * power).find((s) => s >= raw * 0.999)!;
+  const count = Math.ceil(max / step - 0.001);
+  return Array.from({ length: count + 1 }, (_, i) => +(i * step).toPrecision(6));
+}
+
+export const dateTime = (at: number) => new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+/** Local date and time that is safe in a file name: 2026-12-28-0930. */
+export function fileStamp(at: number): string {
+  const d = new Date(at);
+  const two = (n: number) => `${n}`.padStart(2, "0");
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}`;
+}
+
+export function refusalText({ reason, retryAfter }: Refusal): string {
+  const minutes = Math.ceil(retryAfter / 60);
+  const wait = minutes < 60 ? `${minutes} ${minutes === 1 ? "minute" : "minutes"}` : minutes < 90 ? "1 hour" : `${Math.round(minutes / 60)} hours`;
+  switch (reason) {
+    case "busy": return "This server is busy with other tests, and squeezing yours in would give a wrong result. Try again in a minute.";
+    case "client_busy": return "Your network is already running several tests here, and they'd slow each other down. Try again when they finish.";
+    case "hourly": return `Your network has run a lot of tests recently. You can run another in about ${wait}.`;
+    case "daily": return `This site has reached its data limit for today. It resets in about ${wait}.`;
+    default: return `The server can't run a test right now. Try again in about ${wait}.`;
+  }
+}

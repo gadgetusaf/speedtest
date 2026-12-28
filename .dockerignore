@@ -1,0 +1,10 @@
+*
+!package.json
+!package-lock.json
+!tsconfig.json
+!vite.config.ts
+!engine
+!web
+!server
+server/static
+**/.DS_Store

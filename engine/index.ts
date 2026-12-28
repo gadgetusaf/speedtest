@@ -1,0 +1,33 @@
+import { RefusedError } from "./session.ts";
+import type { Options, Progress, Result, WorkerMessage } from "./types.ts";
+
+export { RefusedError };
+export type { Latency, Options, Phase, Progress, Refusal, Result } from "./types.ts";
+
+export interface RunOptions extends Partial<Options> {
+  onProgress?: (p: Progress) => void;
+  signal?: AbortSignal;
+}
+
+/** Runs ping, download and upload in a worker, away from page rendering. */
+export function runSpeedTest({ onProgress, signal, ...options }: RunOptions = {}): Promise<Result> {
+  const config: Options = { server: location.origin, duration: 8, warmup: 2, streams: 5, pings: 20, ...options };
+  return new Promise<Result>((resolve, reject) => {
+    signal?.throwIfAborted();
+    const worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
+    const finish = (settle: () => void) => {
+      worker.terminate();
+      signal?.removeEventListener("abort", onAbort);
+      settle();
+    };
+    const onAbort = () => finish(() => reject(signal!.reason));
+    signal?.addEventListener("abort", onAbort);
+    worker.onerror = (e) => finish(() => reject(new Error(e.message || "The test worker failed to load")));
+    worker.onmessage = ({ data }: MessageEvent<WorkerMessage>) => {
+      if (data.type === "progress") onProgress?.(data.progress);
+      else if (data.type === "done") finish(() => resolve(data.result));
+      else finish(() => reject(data.refusal ? new RefusedError(data.refusal) : new Error(data.message)));
+    };
+    worker.postMessage(config);
+  });
+}
