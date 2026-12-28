@@ -4,6 +4,7 @@
   import { diagnose } from "./diagnose.ts";
   import { dateTime, fileStamp, ms, speed } from "./format.ts";
   import { byName, type Entry, toCsv, toHash } from "./record.ts";
+  import { site } from "./site.ts";
   import TrendChart from "./TrendChart.svelte";
 
   interface Props {
@@ -53,12 +54,12 @@
     <thead>
       <tr>
         <th scope="col">Typical result</th><th scope="col">Down<span class="unit">&nbsp;Mbps</span></th><th scope="col">Up<span class="unit">&nbsp;Mbps</span></th>
-        <th scope="col">Busy ping<span class="unit">&nbsp;ms</span></th><th scope="col">Tests</th>
+        {#if site.busyPing}<th scope="col">Busy ping<span class="unit">&nbsp;ms</span></th>{/if}<th scope="col">Tests</th>
       </tr>
     </thead>
     <tbody>
       {#each groups as g (g.name)}
-        <tr><th scope="row">{g.name}</th><td>{speed(g.download)}</td><td>{speed(g.upload)}</td><td>{g.busy === null ? "–" : ms(g.busy)}</td><td>{g.count}</td></tr>
+        <tr><th scope="row">{g.name}</th><td>{speed(g.download)}</td><td>{speed(g.upload)}</td>{#if site.busyPing}<td>{g.busy === null ? "–" : ms(g.busy)}</td>{/if}<td>{g.count}</td></tr>
       {/each}
     </tbody>
   </table>
@@ -70,8 +71,8 @@
     <thead>
       <tr>
         <th scope="col">Test</th><th scope="col">Down<span class="unit">&nbsp;Mbps</span></th><th scope="col">Up<span class="unit">&nbsp;Mbps</span></th>
-        <th scope="col" class="wide">Ping<span class="unit">&nbsp;ms</span></th><th scope="col" class="wide">Busy ping<span class="unit">&nbsp;ms</span></th>
-        <th scope="col">Grade</th><th scope="col"><span class="sr">Delete</span></th>
+        <th scope="col" class="wide">Ping<span class="unit">&nbsp;ms</span></th>{#if site.busyPing}<th scope="col" class="wide">Busy ping<span class="unit">&nbsp;ms</span></th>
+        <th scope="col">Grade</th>{/if}<th scope="col"><span class="sr">Delete</span></th>
       </tr>
     </thead>
     <tbody>
@@ -81,8 +82,8 @@
           <td>{speed(e.result.download)}</td>
           <td>{speed(e.result.upload)}</td>
           <td class="wide">{ms(e.result.ping.median)}</td>
-          <td class="wide">{e.busy ? ms(e.busy.ping) : "–"}</td>
-          <td>{e.busy?.grade ?? "–"}</td>
+          {#if site.busyPing}<td class="wide">{e.busy ? ms(e.busy.ping) : "–"}</td>
+          <td>{e.busy?.grade ?? "–"}</td>{/if}
           <td>
             <button class="delete" aria-label="Delete test from {dateTime(e.at)}" onclick={() => remove(entries.filter((x) => x.at === e.at))}>
               <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>

@@ -5,10 +5,25 @@ import (
 	"compress/gzip"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 	"testing/fstest"
 )
+
+// Reads the real page, so that renaming the tag on one side is noticed.
+func TestHideBusyPing(t *testing.T) {
+	page, err := os.ReadFile("../web/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for hide, want := range map[bool]string{false: busyPingShown, true: busyPingHidden} {
+		_, _, body := serve(t, Config{HideBusyPing: hide}, fstest.MapFS{"index.html": {Data: page}}).do("GET", "/", nil)
+		if !strings.Contains(body, want) {
+			t.Errorf("hide=%v: the page lacks %s", hide, want)
+		}
+	}
+}
 
 func TestAssets(t *testing.T) {
 	script := strings.Repeat("let speed = 1;\n", 500)

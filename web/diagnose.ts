@@ -1,6 +1,7 @@
 import type { Result } from "../engine/index.ts";
 import { ms, speed } from "./format.ts";
 import { DIRECTIONS, LOW_SHARE, NO_PLAN, type Plan, share } from "./plan.ts";
+import { site } from "./site.ts";
 
 export type Grade = "A+" | "A" | "B" | "C" | "D" | "F";
 export type Level = "Good" | "Fair" | "Poor";
@@ -89,7 +90,7 @@ function calls(r: Result, busy: number): Rating {
   const jumps = unsteady(r);
   if (room === "Good" && jumps && jumps.max > CALL_PING.good)
     return { name, level: "Fair", why: `Fast enough, but expect short freezes: ping jumps as high as ${ms(jumps.max)} ms.` };
-  if (room === "Good") return { name, level: room, why: "Enough speed for HD both ways, with little delay." };
+  if (room === "Good") return { name, level: room, why: `Enough speed for HD both ways, with little delay${r.downloadPing || r.uploadPing ? "" : " when idle"}.` };
   return {
     name,
     level: room,
@@ -107,7 +108,7 @@ function gaming(r: Result, busy: number): Rating {
   if (delay) return { name, ...delay };
   const jumps = unsteady(r);
   if (jumps) return { name, level: "Fair", why: `Ping is usually low, but jumps as high as ${ms(jumps.max)} ms.` };
-  return { name, level: "Good", why: `Ping is low${r.downloadPing || r.uploadPing ? " and stays low when the connection is busy" : ""}.` };
+  return { name, level: "Good", why: `Ping is low${r.downloadPing || r.uploadPing ? " and stays low when the connection is busy" : " when idle"}.` };
 }
 
 /** Spikes over the whole test, or null if the connection was steady. */
@@ -187,7 +188,11 @@ function headline(r: Result, busy: Diagnosis["busy"]): string {
   return busy && d >= UHD ? `${use}, and it stays responsive when busy.` : `${use}.`;
 }
 
-export function diagnose(r: Result, plan = NO_PLAN): Diagnosis {
+/** Drops ping under load where this site can't measure it fairly. */
+export const fair = (r: Result): Result => (site.busyPing ? r : { ...r, downloadPing: null, uploadPing: null });
+
+export function diagnose(measured: Result, plan = NO_PLAN): Diagnosis {
+  const r = fair(measured);
   const busy = busyPing(r);
   const ping = Math.max(r.ping.median, busy?.ping ?? 0);
   return {

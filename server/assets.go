@@ -20,8 +20,10 @@ type asset struct {
 	zipped    []byte // nil if compressing doesn't help
 }
 
+const busyPingShown, busyPingHidden = `name="busy-ping" content="show"`, `name="busy-ping" content="hide"`
+
 // assets serves the built page. Files are compressed once, here at startup.
-func assets(files fs.FS) http.Handler {
+func assets(files fs.FS, hideBusyPing bool) http.Handler {
 	all := map[string]asset{}
 	err := fs.WalkDir(files, ".", func(name string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || strings.HasPrefix(path.Base(name), ".") {
@@ -30,6 +32,9 @@ func assets(files fs.FS) http.Handler {
 		data, err := fs.ReadFile(files, name)
 		if err != nil {
 			return err
+		}
+		if name == "index.html" && hideBusyPing {
+			data = bytes.Replace(data, []byte(busyPingShown), []byte(busyPingHidden), 1)
 		}
 		a := asset{kind: mime.TypeByExtension(path.Ext(name)), tag: fmt.Sprintf("%x", sha256.Sum256(data))[:16], plain: data}
 		if a.kind == "" {

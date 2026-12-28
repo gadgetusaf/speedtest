@@ -32,7 +32,8 @@ var payload = func() []byte {
 // Config is what the person running the server can choose.
 type Config struct {
 	Limits
-	TrustProxy bool
+	TrustProxy   bool
+	HideBusyPing bool // for proxies that add delay of their own under load
 	// Shown in the privacy policy.
 	Operator, Contact, Hosting string
 	ProxyLogs                  string // how long the proxy keeps visitors' addresses
@@ -57,7 +58,7 @@ func newHandler(static fs.FS, c Config) (http.Handler, *registry) {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "ok\n") })
 	mux.Handle("GET /privacy", privacyPage(static, c))
 	mux.Handle("GET /privacy.html", http.RedirectHandler("/privacy", http.StatusMovedPermanently)) // the raw template
-	mux.Handle("GET /", assets(static))
+	mux.Handle("GET /", assets(static, c.HideBusyPing))
 
 	// Stops other websites from using up a visitor's allowance.
 	sameSite := http.NewCrossOriginProtection().Handler(mux)

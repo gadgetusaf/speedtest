@@ -26,6 +26,7 @@ Settings go in a `.env` file next to `compose.yaml`. All are optional:
     BIND_IP=127.0.0.1                 # this machine's address to listen on
     PORT=8080                         # the port on that address
     DAILY_GB=130
+    HIDE_BUSY_PING=true               # if the proxy adds delay under load; see below
     OPERATOR='Example Co'
     CONTACT=hello@example.com
     HOSTING='Example Host, Germany'
@@ -45,6 +46,7 @@ With `docker run`, options go after the image name, such as `speedtest -tests-pe
 | `-tests-per-hour` | 30 | Tests per visitor (IPv4 address or IPv6 /64) per hour. Also allows only 3 at once each. |
 | `-daily-gb` | no limit | Stops starting tests after this much data in a UTC day. Restarting resets the count. |
 | `-trust-proxy` | on | Reads visitors' addresses from `X-Forwarded-For`. Use `-trust-proxy=false` if visitors connect without a proxy, or they can fake their address and dodge the limits. |
+| `-hide-busy-ping` | off | Leaves out ping under load, its grade and the advice based on it. |
 | `-metrics-addr` | off | Serves `/metrics` on another port, such as `:9090`. Never publish that port. |
 | `-operator`, `-contact`, `-hosting`, `-proxy-logs` | empty | Fill in the privacy policy at `/privacy`. Without `-proxy-logs`, it says a proxy may keep visitors' addresses. |
 
@@ -64,6 +66,9 @@ Before putting it on the internet:
   address to `X-Forwarded-For`. If it runs on the same machine, publish the port
   with `-p 127.0.0.1:8080:8080`. Only the last address is read, so a second proxy
   in front, such as Cloudflare, would be mistaken for the visitor.
+- Some proxies add delay of their own when busy, which the page would blame on the
+  visitor's connection. NetBird's added over 100 ms here. To check, compare `ping`
+  to the server with the page's busy ping. If they differ a lot, use `-hide-busy-ping`.
 - The proxy must accept 4 MiB uploads (nginx allows 1 MB unless told otherwise).
 - Without a proxy, check that visitors have different addresses inside the container. Docker
   Desktop hides them, and so can IPv6; then everyone shares one hourly limit. On

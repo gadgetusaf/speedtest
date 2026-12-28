@@ -3,7 +3,7 @@
   import Gauge from "./Gauge.svelte";
   import SpeedChart, { type Point } from "./SpeedChart.svelte";
   import Diagnosis from "./Diagnosis.svelte";
-  import { diagnose } from "./diagnose.ts";
+  import { diagnose, fair } from "./diagnose.ts";
   import { dateTime, ms, refusalText, speed } from "./format.ts";
   import History from "./History.svelte";
   import NameTest from "./NameTest.svelte";
@@ -11,6 +11,7 @@
   import PlanForm from "./PlanForm.svelte";
   import { compare, type Entry, fromHash, load, save, settle, tidyName } from "./record.ts";
   import Repeat from "./Repeat.svelte";
+  import { site } from "./site.ts";
   import Share from "./Share.svelte";
 
   const WARMUP = 2;
@@ -150,7 +151,7 @@
       });
       clearLink(); // a history link may have been clicked meanwhile
       shared = r.shared ?? false;
-      latest = settle({ at: Date.now(), result: r, ...(name && { name }) });
+      latest = settle({ at: Date.now(), result: fair(r), ...(name && { name }) });
       // Read again first: another tab may have added a test.
       setHistory([latest, ...loadOr(history)]);
       return true;
@@ -172,8 +173,10 @@
     { name: "Download", key: "download", value: result ? `${speed(result.download)} Mbps` : "–", note: "Loading pages, streaming, getting files" },
     { name: "Upload", key: "upload", value: result ? `${speed(result.upload)} Mbps` : "–", note: "Sending files, backups, your side of video calls" },
     { name: "Ping", key: "", value: pingText(result?.ping), note: "Delay before anything responds, when idle" },
+    ...(site.busyPing ? [
     { name: "Ping while downloading", key: "", value: pingText(result?.downloadPing), note: "The same delay with the connection busy" },
     { name: "Ping while uploading", key: "", value: pingText(result?.uploadPing), note: "High here means calls break up during uploads" },
+    ] : []),
     {
       name: "Jitter", key: "", value: result ? `${ms(result.ping.jitter)} ms` : "–",
       note: result?.ping.spikes
@@ -197,7 +200,7 @@
     <p class="status" role="status">{status}</p>
     <p class="fine">
       {#if result && !opened}
-        {#if shared}This site's setup put the whole test on one connection, so fast speeds may read low and busy ping high.{/if}
+        {#if shared}This site's setup put the whole test on one connection, so fast speeds may read low{site.busyPing ? " and busy ping high" : ""}.{/if}
         {#if wasHidden}This page was in the background for part of the test, so the result may be low.{/if}
       {:else if !running && !result}
         Fast connections can use several GB of data per test.

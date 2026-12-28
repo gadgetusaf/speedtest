@@ -1,6 +1,6 @@
 import type { Latency, Result } from "../engine/index.ts";
 import { median } from "../engine/stats.ts";
-import { diagnose } from "./diagnose.ts";
+import { diagnose, fair } from "./diagnose.ts";
 import { speed } from "./format.ts";
 
 /** One finished test. */
@@ -149,7 +149,8 @@ export function toCsv(entries: Entry[]): string {
     "time_utc", "download_mbps", "upload_mbps", "ping_ms", "jitter_ms", "ping_max_ms", "ping_spikes", "ping_count",
     "ping_while_downloading_ms", "ping_while_uploading_ms", "busy_ping_grade", "streaming", "video_calls", "online_games", "name",
   ];
-  const rows = entries.map(({ at, result: r, name }) => {
+  const rows = entries.map(({ at, result, name }) => {
+    const r = fair(result);
     const d = diagnose(r);
     return [
       new Date(at).toISOString(), round(r.download), round(r.upload), round(r.ping.median), round(r.ping.jitter),

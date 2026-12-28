@@ -9,6 +9,7 @@ services:
       - "${BIND_IP:-127.0.0.1}:${PORT:-8080}:8080"
     command:
       - "-daily-gb=${DAILY_GB:-0}"
+      - "-hide-busy-ping=${HIDE_BUSY_PING:-false}"
       - "-operator=${OPERATOR:-}"
       - "-contact=${CONTACT:-}"
       - "-hosting=${HOSTING:-}"

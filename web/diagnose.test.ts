@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Result } from "../engine/index.ts";
+import { site } from "./site.ts";
 import { diagnose } from "./diagnose.ts";
 
 const ping = (median: number, spikes = 0, max = median) => ({ median, min: median, max, jitter: 1, spikes, count: 20 });
@@ -85,4 +86,20 @@ test("no busy ping means no grade, and no claim about load", () => {
 test("advice is capped at three", () => {
   const r = link({ ping: ping(200, 6, 900), download: 3, upload: 0.5, uploadPing: ping(900) });
   assert.equal(diagnose(r).advice.length, 3);
+});
+
+test("without busy ping, nothing about it is said", () => {
+  const p = (median: number, spikes = 0) => ({ median, min: median - 1, max: median + 200, jitter: 1, spikes, count: 20 });
+  const r = { download: 900, upload: 240, ping: p(15), downloadPing: p(140, 9), uploadPing: p(180, 9) };
+  assert.equal(diagnose(r).busy?.grade, "C");
+  site.busyPing = false;
+  try {
+    const d = diagnose(r);
+    assert.equal(d.busy, null);
+    assert.deepEqual(d.advice, []);
+    assert.deepEqual(d.ratings.map((x) => x.level), ["Good", "Good", "Good"]);
+    assert.doesNotMatch(JSON.stringify([d.headline, d.ratings]), /busy|140|180/);
+  } finally {
+    site.busyPing = true;
+  }
 });
