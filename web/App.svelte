@@ -8,6 +8,8 @@
   import { dateTime, ms, refusalText, speed } from "./format.ts";
   import History from "./History.svelte";
   import Insights from "./Insights.svelte";
+  import { loadWatches, saveWatches, type Watch } from "./drops.ts";
+  import Monitor from "./Monitor.svelte";
   import NameTest from "./NameTest.svelte";
   import { loadPlan, NO_PLAN, type Plan, planText, savePlan } from "./plan.ts";
   import PlanForm from "./PlanForm.svelte";
@@ -35,6 +37,8 @@
   let shared = $state(false);
   let plan = $state.raw(readPlan());
   let repeating = $state(false);
+  let watches = $state.raw(readWatches());
+  let online = $state(true);
   let abort: AbortController | null = null;
   let main = $state<HTMLButtonElement>();
 
@@ -59,7 +63,7 @@
     : phase === "upload" ? "Testing upload…"
     : diagnosis ? diagnosis.headline
     : linked === null ? "That link doesn't contain a readable result. It may have been cut off."
-    : message || "Takes about 25 seconds.",
+    : message || (online ? "Takes about 25 seconds." : "You're offline, so tests can't run. Your saved tests are below."),
   );
   const gauge = $derived(
     phase === "ping" ? { label: "Ping", value: live.ping ? ms(live.ping) : "–", unit: "ms" }
@@ -81,6 +85,21 @@
       return loadPlan(localStorage);
     } catch {
       return NO_PLAN;
+    }
+  }
+  function readWatches(): Watch[] {
+    try {
+      return loadWatches(localStorage);
+    } catch {
+      return [];
+    }
+  }
+  function setWatches(w: Watch[]) {
+    watches = w;
+    try {
+      saveWatches(localStorage, w);
+    } catch {
+      // Shown until the page is closed.
     }
   }
   function setPlan(p: Plan) {
@@ -127,10 +146,10 @@
   }
   const runCheck = async (name: string) => ((await run(name)) ? latest : null);
   /** Repeated tests carry on the name given to the one before. */
-  async function repeat() {
-    const ok = await run(repeats > 0 ? history[0]?.name : undefined);
-    if (ok) repeats++;
-    return ok;
+  async function repeat(): Promise<Entry | null> {
+    if (!(await run(repeats > 0 ? history[0]?.name : undefined))) return null;
+    repeats++;
+    return latest;
   }
   let repeats = 0;
   $effect(() => { if (!repeating) repeats = 0; });
@@ -198,13 +217,14 @@
 </script>
 
 <svelte:window
+  bind:online
   onhashchange={() => (linked = fromHash(location.hash))}
   onstorage={() => (history = loadHistory())}
 />
 <svelte:document onvisibilitychange={() => { if (running && document.hidden) wasHidden = true; }} />
 
 <main>
-  <h1>Speed test</h1>
+  <h1>{site.name}</h1>
   <section class="meter" aria-label="Test">
     <Gauge download={speeds.download} upload={speeds.upload} {...gauge} />
     <button bind:this={main} class={{ running }} onclick={toggle}>{running ? "Stop" : opened ? "Test my connection" : result || message ? "Run again" : "Start test"}</button>
@@ -265,16 +285,20 @@
   {#if history.length > 0}
     <section class="results" aria-labelledby="times">
       <h2 id="times">When it's slow</h2>
-      <Insights entries={history} {plan} />
+      <Insights entries={history} {plan} {watches} />
     </section>
   {/if}
   <section class="results" aria-labelledby="wifi">
     <h2 id="wifi">Wi-Fi check</h2>
     <WifiCheck entries={history} {plan} busy={running || repeating} {message} run={runCheck} stop={() => abort?.abort()} />
   </section>
+  <section class="results" aria-labelledby="monitor">
+    <h2 id="monitor">Drop monitor</h2>
+    <Monitor {watches} onchange={setWatches} testing={running} />
+  </section>
   <section class="results" aria-labelledby="repeat">
     <h2 id="repeat">Repeat the test</h2>
-    <Repeat last={history[0]?.result ?? null} {running} blocked={running} run={repeat} bind:active={repeating} />
+    <Repeat recent={history.slice(0, 10).map((e) => e.result)} {plan} {running} blocked={running} run={repeat} bind:active={repeating} />
   </section>
   <footer><a href="/privacy">Privacy policy</a></footer>
 </main>
@@ -284,13 +308,13 @@
     display: grid; gap: 1.5rem 3rem; max-width: 66rem; margin: 0 auto; padding: 1.25rem 1.25rem 3rem;
     grid-template-columns: minmax(0, 1fr);
   }
-  h1 { font-size: 1.125rem; font-weight: 600; }
+  h1 { font-size: 1.125rem; font-weight: 600; overflow-wrap: anywhere; }
   h2 { font-size: 0.9375rem; font-weight: 600; margin-bottom: 0.5rem; }
   footer { font-size: 0.875rem; color: var(--ink-2); }
   .meter { text-align: center; }
   button:not(.quiet) {
     min-width: 11rem; min-height: 3rem; padding: 0.6rem 1.5rem; border: 0; border-radius: 0.5rem;
-    font: inherit; font-weight: 600; cursor: pointer; color: var(--page); background: var(--ink);
+    font: inherit; font-weight: 600; cursor: pointer; color: var(--accent-ink); background: var(--accent); box-shadow: inset 0 0 0 1px var(--accent-edge);
   }
   button:not(.quiet):hover { opacity: 0.88; }
   button.running:not(.quiet) { color: var(--ink); background: transparent; box-shadow: inset 0 0 0 2px var(--axis); }

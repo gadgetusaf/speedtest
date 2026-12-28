@@ -1,15 +1,21 @@
 # Settings for one server go in a .env file next to this one; see the README.
 services:
   speedtest:
+    # `docker compose pull` gets the ready-made image; `up --build` makes one here.
+    image: ${IMAGE:-ghcr.io/gadgetusaf/speedtest:latest}
     build: .
-    image: speedtest
     restart: unless-stopped
     ports:
       # Only the proxy should be able to reach this: anyone else could fake their address.
       - "${BIND_IP:-127.0.0.1}:${PORT:-8080}:8080"
+      # The owner's status page. Without STATUS_ADDR nothing answers on this port.
+      - "${STATUS_ADDR:-127.0.0.1:0}:9090"
     command:
       - "-daily-gb=${DAILY_GB:-0}"
       - "-hide-busy-ping=${HIDE_BUSY_PING:-false}"
+      - "-metrics-addr=${STATUS_ADDR:+:9090}"
+      - "-site-name=${SITE_NAME:-}"
+      - "-accent=${ACCENT:-}"
       - "-operator=${OPERATOR:-}"
       - "-contact=${CONTACT:-}"
       - "-hosting=${HOSTING:-}"

@@ -1,0 +1,162 @@
+import { median } from "../engine/stats.ts";
+
+/** How often to ping, and when silence means trouble. All in ms. */
+export const EVERY = 2000;
+/** A reply this late is a dropout, not lag. */
+const LOST = 1000;
+/** This much above the usual ping is a lag spike. */
+const SPIKE = 100;
+/** Spikes closer together than this are one event. */
+const JOIN = 10_000;
+/** A longer gap in our own clock means the device slept or the page was frozen. */
+const ASLEEP = 10_000;
+
+export interface Drop {
+  kind: "dropout" | "spike";
+  /** ms since 1970. */
+  start: number;
+  end: number;
+  /** Highest ping in a spike, ms. */
+  worst?: number;
+  /** The device itself said it had no network. */
+  offline?: boolean;
+}
+export interface Watch {
+  start: number;
+  end: number;
+  pings: number;
+  /** Usual ping, ms; 0 until there is one. */
+  usual: number;
+  /** Time not watched: speed tests, sleep. */
+  paused: number;
+  drops: Drop[];
+  /** A dropout that hasn't ended yet began here. */
+  since?: number;
+}
+
+/** Turns pings and silences into events. Knows nothing about networks, so it can be tested. */
+export class DropLog {
+  readonly watch: Watch;
+  private recent: number[] = [];
+  private sent = 0; // the ping we are waiting for, or 0
+  private heard = 0; // last reply
+  private ticked = 0;
+  private offline = false;
+
+  constructor(now: number) {
+    this.watch = { start: now, end: now, pings: 0, usual: 0, paused: 0, drops: [] };
+    this.ticked = now;
+  }
+  /** A ping left. Later ones while waiting are only new attempts at the same question. */
+  ping(now: number): void {
+    if (!this.sent) this.sent = now;
+  }
+  /** Any reply proves the connection works. `rtt` is of the ping that was answered. */
+  reply(now: number, rtt: number): void {
+    const w = this.watch;
+    if (!this.sent) return;
+    const waited = now - this.sent;
+    w.pings++;
+    if (waited >= LOST) {
+      w.drops.push({ kind: "dropout", start: this.began(), end: now, ...(this.offline && { offline: true }) });
+    } else {
+      const last = w.drops.at(-1);
+      if (this.recent.length >= 5 && rtt > w.usual + SPIKE) {
+        if (last?.kind === "spike" && now - last.end < JOIN) {
+          last.end = now;
+          last.worst = Math.max(last.worst!, rtt);
+        } else w.drops.push({ kind: "spike", start: this.sent, end: now, worst: rtt });
+      }
+      this.recent = [...this.recent.slice(-59), rtt];
+      w.usual = median(this.recent);
+    }
+    this.sent = 0;
+    this.heard = now;
+    this.offline = false;
+    delete w.since;
+  }
+  /** Call often. Returns true if the device slept, which makes any silence meaningless. */
+  tick(now: number, online: boolean): boolean {
+    const w = this.watch;
+    const gap = now - this.ticked;
+    this.ticked = w.end = now;
+    if (gap > ASLEEP) {
+      this.skip(gap);
+      return true;
+    }
+    if (this.sent && !online) this.offline = true;
+    if (this.sent && now - this.sent >= LOST) w.since = this.began();
+    return false;
+  }
+  get waiting(): number {
+    return this.sent;
+  }
+  /** Time that wasn't watched. An open dropout ends where it was last seen. */
+  skip(ms: number): void {
+    const w = this.watch;
+    if (w.since !== undefined) w.drops.push({ kind: "dropout", start: w.since, end: Math.max(w.since, w.end - ms), ...(this.offline && { offline: true }) });
+    delete w.since;
+    w.paused += ms;
+    this.sent = this.heard = 0;
+    this.offline = false;
+  }
+  /** Back from a pause, during which nothing ticked. */
+  resume(now: number): void {
+    const gap = now - this.ticked;
+    this.ticked = this.watch.end = now;
+    this.skip(gap);
+  }
+  stop(now: number): void {
+    this.watch.end = this.ticked = now;
+    this.skip(0);
+  }
+  /** It broke somewhere between the last reply and the first lost ping. */
+  private began(): number {
+    return this.heard ? Math.round((this.heard + this.sent) / 2) : this.sent;
+  }
+}
+
+const KEY = "speedtest.watches";
+const MAX_WATCHES = 20;
+const MAX_DROPS = 300;
+type Store = Pick<Storage, "getItem" | "setItem">;
+
+/** Newest first. Anything unreadable is left out. */
+export function loadWatches(store: Store): Watch[] {
+  const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 8.64e15;
+  try {
+    const saved: unknown = JSON.parse(store.getItem(KEY) ?? "[]");
+    if (!Array.isArray(saved)) return [];
+    return (saved as Watch[]).flatMap((w) => {
+      if (![w?.start, w?.end, w?.pings, w?.usual, w?.paused].every(num) || w.end < w.start || !Array.isArray(w.drops)) return [];
+      const drops = w.drops.filter((d) => (d?.kind === "dropout" || (d?.kind === "spike" && num(d.worst))) && num(d.start) && num(d.end) && d.end >= d.start);
+      return [{ start: w.start, end: w.end, pings: w.pings, usual: w.usual, paused: w.paused, drops }];
+    });
+  } catch {
+    return [];
+  }
+}
+export function saveWatches(store: Store, watches: Watch[]): void {
+  const keep = watches.slice(0, MAX_WATCHES).map(({ since: _, ...w }) => ({ ...w, drops: w.drops.slice(-MAX_DROPS) }));
+  store.setItem(KEY, JSON.stringify(keep));
+}
+
+/** 3 s, 1 min 5 s, 2 h 10 min. */
+export function lasted(ms: number): string {
+  const s = Math.max(1, Math.round(ms / 1000));
+  if (s < 60) return `${s} s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return s % 60 ? `${m} min ${s % 60} s` : `${m} min`;
+  return m % 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m / 60} h`;
+}
+
+export const dropouts = (ws: Watch[]) => ws.flatMap((w) => w.drops.filter((d) => d.kind === "dropout"));
+
+export function watchText(ws: Watch[]): string {
+  const watched = ws.reduce((t, w) => t + w.end - w.start - w.paused, 0);
+  const out = dropouts(ws);
+  const spikes = ws.reduce((n, w) => n + w.drops.length, 0) - out.length;
+  const count = (n: number, one: string) => `${n || "no"} ${one}${n === 1 ? "" : "s"}`;
+  const total = out.reduce((t, d) => t + d.end - d.start, 0);
+  return `Watched for ${lasted(watched)}: ${count(out.length, "dropout")}${out.length ? ` (${lasted(total)} in total)` : ""} and ${count(spikes, "lag spike")}.`;
+}

@@ -10,7 +10,7 @@ export default defineConfig({
     target: "es2022",
     rollupOptions: {
       // The engine is also built on its own, for /bench and for reuse.
-      input: { index: "web/index.html", privacy: "web/privacy.html", engine: "engine/index.ts" },
+      input: { index: "web/index.html", privacy: "web/privacy.html", engine: "engine/index.ts", sw: "web/sw.ts" },
       preserveEntrySignatures: "exports-only",
       output: { entryFileNames: "[name].js" },
     },

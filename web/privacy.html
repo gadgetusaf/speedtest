@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light dark">
-    <title>Privacy policy - Speed test</title>
+    <title>Privacy policy - {{.Name}}</title>
     <link rel="icon" href="/icon.svg">
     <link rel="stylesheet" href="./app.css">
   </head>
@@ -18,7 +18,7 @@
       <p>You don't need an account, and this site has no ads, cookies or trackers. We don't keep your test results.</p>
 
       <h2>Who runs this site</h2>
-      {{if .Operator}}<p>{{.Operator}}.{{if .Contact}} Contact: {{if .ContactLink}}<a href="{{.ContactLink}}">{{.Contact}}</a>{{else}}{{.Contact}}{{end}}.{{end}}</p>{{else}}<p>The person running this copy of the speed test hasn't added their details yet.</p>{{end}}
+      {{if or .Operator .Named}}<p>{{or .Operator .Name}}.{{if .Contact}} Contact: {{if .ContactLink}}<a href="{{.ContactLink}}">{{.Contact}}</a>{{else}}{{.Contact}}{{end}}.{{end}}</p>{{else}}<p>The person running this copy of the speed test hasn't added their details yet.</p>{{end}}
 
       <h2>What we use when you run a test</h2>
       <p>Your browser and our server send each other random data and time how long it takes. The data has nothing to do with you or your files.</p>
@@ -27,7 +27,8 @@
       <p>We count totals for the whole site, such as the number of tests and the amount of data moved. These can't be traced to a person.</p>
 
       <h2>What stays in your browser</h2>
-      <p>Your past tests, any names you give them and the plan speeds you enter are saved in your browser's storage so that you can compare them. They aren't sent to us, and neither are the reports and backup files you make from them. A Wi-Fi check in progress is kept until you close the page. You can delete tests and clear your plan on the test page, or by clearing your browsing data.</p>
+      <p>Your past tests, any names you give them, the plan speeds you enter and what the drop monitor finds are saved in your browser's storage so that you can compare them. They aren't sent to us, and neither are the reports and backup files you make from them. A Wi-Fi check in progress is kept until you close the page. You can delete tests and clear your plan on the test page, or by clearing your browsing data. Your browser also keeps a copy of the page itself, so that it opens without internet.</p>
+      <p>The drop monitor keeps one connection to our server open while you use it and sends a byte every two seconds. We forget your address when it closes. If you turn on alerts, your own browser shows them; no notification service is involved.</p>
 
       <h2>Links you share</h2>
       <p>A shared link contains the whole result: the time, speeds and pings. That part of the link isn't sent to our server. Anyone who has the link can read it, and we can't take it back because we never had it.</p>

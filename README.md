@@ -3,8 +3,9 @@
 Tests download, upload and ping, including ping while the connection is busy.
 Results can be named, compared with your internet plan, repeated on a timer,
 shared as a link or image, exported and backed up. A guided check tells slow Wi-Fi
-from a slow provider, and a printable report shows when the connection is slow.
-[docs/wave-6.md](docs/wave-6.md) has the latest plan.
+from a slow provider, a drop monitor catches short outages, and a printable report
+shows when the connection is slow. It can be installed as an app and opens offline
+to saved tests. [docs/wave-7.md](docs/wave-7.md) has the latest plan.
 
     npm install
     npm start            # http://127.0.0.1:8080
@@ -19,7 +20,8 @@ from a slow provider, and a printable report shows when the connection is slow.
 
 Or with Compose, behind a reverse proxy in Docker:
 
-    docker compose up -d --build
+    docker compose pull && docker compose up -d    # the image GitHub built and tested
+    docker compose up -d --build                   # or build it here
 
 Settings go in a `.env` file next to `compose.yaml`. All are optional:
 
@@ -28,6 +30,10 @@ Settings go in a `.env` file next to `compose.yaml`. All are optional:
     PORT=8080                         # the port on that address
     DAILY_GB=130
     HIDE_BUSY_PING=true               # if the proxy adds delay under load; see below
+    SITE_NAME='Example Speed Test'    # instead of "Speed test", up to 40 characters
+    ACCENT='#0a7d4f'                  # the Start button and icon; keep the quotes
+    STATUS_ADDR=127.0.0.1:9090        # your private status page; see Monitoring
+    IMAGE=ghcr.io/gadgetusaf/speedtest:COMMIT   # to stay on one version, or go back
     OPERATOR='Example Co'
     CONTACT=hello@example.com
     HOSTING='Example Host, Germany'
@@ -48,7 +54,8 @@ With `docker run`, options go after the image name, such as `speedtest -tests-pe
 | `-daily-gb` | no limit | Stops starting tests after this much data in a UTC day. Restarting resets the count. |
 | `-trust-proxy` | on | Reads visitors' addresses from `X-Forwarded-For`. Use `-trust-proxy=false` if visitors connect without a proxy, or they can fake their address and dodge the limits. |
 | `-hide-busy-ping` | off | Leaves out ping under load, its grade and the advice based on it. |
-| `-metrics-addr` | off | Serves `/metrics` on another port, such as `:9090`. Never publish that port. |
+| `-site-name`, `-accent` | "Speed test", none | The site's name, and the color of the Start button and icon. |
+| `-metrics-addr` | off | Serves the status page and `/metrics` on another port, such as `:9090`. Never make that port public. |
 | `-operator`, `-contact`, `-hosting`, `-proxy-logs` | empty | Fill in the privacy policy at `/privacy`. Without `-proxy-logs`, it says a proxy may keep visitors' addresses. |
 
 `0` turns a limit off. Limits apply when a test starts, never halfway through.
@@ -76,6 +83,16 @@ Before putting it on the internet:
   Linux, `--network host` avoids this and is also fastest.
 
 ### Monitoring
+
+With `STATUS_ADDR` set, a status page shows tests, data used and refusals since the
+last restart. It has no password. The safest address is `127.0.0.1:9090`, opened
+from your computer with
+
+    ssh -L 9090:127.0.0.1:9090 you@your-server      # then open http://127.0.0.1:9090
+
+A VPN address also works, but if the VPN isn't up when Docker starts, Docker can't
+use the address and **the whole site stays down**. Other containers on the proxy's
+network can reach the status page too.
 
 `/healthz` answers `ok`; Docker checks it every 30 s. `/metrics` is in Prometheus
 format. Worth an alert:
@@ -107,6 +124,7 @@ in the terminal. Anyone on the same network can reach it while it runs.
 
 - `engine/`: measurement engine, runs in a Web Worker
 - `server/`: Go server; the built page is embedded in its binary
+- `.github/workflows/check.yml`: tests every push; from `main`, also publishes the image
 - `server/cmd/throttle/`: proxy that imitates a slower link, dev only
 - `server/cmd/h2proxy/`: HTTPS proxy that speaks HTTP/2, dev only
 - `web/`: the page (Svelte, built with Vite)

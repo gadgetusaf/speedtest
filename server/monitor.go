@@ -1,43 +1,121 @@
 package main
 
 import (
+	_ "embed"
 	"fmt"
+	"html/template"
 	"net/http"
 	"time"
 )
 
-// metrics reports totals in the Prometheus text format. Nothing in it is about
-// a single visitor.
-func (g *registry) metrics(w http.ResponseWriter, _ *http.Request) {
-	g.mu.Lock()
-	now := time.Now()
-	active, _ := g.active("", now)
-	today := g.today(now)
-	refused := make([]int64, len(refusalReasons))
-	for i, reason := range refusalReasons {
-		refused[i] = g.refused[reason]
-	}
-	g.mu.Unlock()
+// totals is what the private pages show. Nothing in it is about a single visitor.
+type totals struct {
+	active, monitors                               int
+	today, startedToday                            int64
+	started, completed, unfinished, sent, received int64
+	refused                                        []int64 // in the order of refusalReasons
+}
 
+func (g *registry) totals(now time.Time) totals {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	t := totals{today: g.today(now), monitors: g.monitors, sent: g.sent.Load(), received: g.received.Load(), completed: g.completed.Load(), started: g.started.Load()}
+	t.active, _ = g.active("", now)
+	t.startedToday = t.started - g.dayStarted
+	t.unfinished = max(0, t.started-t.completed-int64(t.active))
+	for _, reason := range refusalReasons {
+		t.refused = append(t.refused, g.refused[reason])
+	}
+	return t
+}
+
+// metrics reports totals in the Prometheus text format.
+func (g *registry) metrics(w http.ResponseWriter, _ *http.Request) {
+	t := g.totals(time.Now())
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	metric := func(name, kind, help string) { fmt.Fprintf(w, "# HELP %s %s\n# TYPE %[1]s %[3]s\n", name, help, kind) }
 	metric("speedtest_tests_active", "gauge", "Tests running now.")
-	fmt.Fprintf(w, "speedtest_tests_active %d\n", active)
+	fmt.Fprintf(w, "speedtest_tests_active %d\n", t.active)
+	metric("speedtest_monitors_active", "gauge", "Drop monitors connected now.")
+	fmt.Fprintf(w, "speedtest_monitors_active %d\n", t.monitors)
 	metric("speedtest_tests_started_total", "counter", "Tests started.")
-	fmt.Fprintf(w, "speedtest_tests_started_total %d\n", g.started.Load())
+	fmt.Fprintf(w, "speedtest_tests_started_total %d\n", t.started)
 	metric("speedtest_tests_completed_total", "counter", "Tests that ran to the end.")
-	fmt.Fprintf(w, "speedtest_tests_completed_total %d\n", g.completed.Load())
+	fmt.Fprintf(w, "speedtest_tests_completed_total %d\n", t.completed)
 	metric("speedtest_tests_refused_total", "counter", "Tests refused by a limit.")
 	for i, reason := range refusalReasons {
-		fmt.Fprintf(w, "speedtest_tests_refused_total{reason=%q} %d\n", reason, refused[i])
+		fmt.Fprintf(w, "speedtest_tests_refused_total{reason=%q} %d\n", reason, t.refused[i])
 	}
 	metric("speedtest_bytes_total", "counter", "Test data moved.")
-	fmt.Fprintf(w, "speedtest_bytes_total{direction=\"sent\"} %d\n", g.sent.Load())
-	fmt.Fprintf(w, "speedtest_bytes_total{direction=\"received\"} %d\n", g.received.Load())
+	fmt.Fprintf(w, "speedtest_bytes_total{direction=\"sent\"} %d\n", t.sent)
+	fmt.Fprintf(w, "speedtest_bytes_total{direction=\"received\"} %d\n", t.received)
 	metric("speedtest_bytes_today", "gauge", "Test data moved since midnight UTC.")
-	fmt.Fprintf(w, "speedtest_bytes_today %d\n", today)
+	fmt.Fprintf(w, "speedtest_bytes_today %d\n", t.today)
 	metric("speedtest_bytes_daily_limit", "gauge", "Daily data limit; 0 if there is none.")
 	fmt.Fprintf(w, "speedtest_bytes_daily_limit %d\n", g.limits.DailyBytes)
+}
+
+//go:embed status.html
+var statusHTML string
+var statusPage = template.Must(template.New("status").Parse(statusHTML))
+
+var refusalNames = map[string]string{
+	"busy": "server full", "client_busy": "too many at once from one visitor", "hourly": "visitor's hourly limit", "daily": "daily data limit",
+}
+
+// privateHandler serves the owner's pages. They belong on a private address only.
+func privateHandler(g *registry, name string) http.Handler {
+	since := time.Now()
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /metrics", g.metrics)
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
+		now := time.Now()
+		t := g.totals(now)
+		type refused struct {
+			Name  string
+			Count int64
+		}
+		v := map[string]any{
+			"Name": name, "Active": t.active, "MaxTests": g.limits.MaxTests, "Monitors": t.monitors,
+			"StartedToday": t.startedToday, "UsedToday": size(t.today), "Uptime": age(now.Sub(since)),
+			"Started": t.started, "Completed": t.completed, "Unfinished": t.unfinished, "Sent": size(t.sent), "Received": size(t.received),
+		}
+		if l := g.limits.DailyBytes; l > 0 {
+			v["Limit"], v["Percent"] = size(l), t.today*100/l
+		}
+		var rs []refused
+		for i, reason := range refusalReasons {
+			rs = append(rs, refused{refusalNames[reason], t.refused[i]})
+		}
+		v["Refused"] = rs
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		statusPage.Execute(w, v)
+	})
+	return mux
+}
+
+func size(n int64) string {
+	switch {
+	case n >= 1e12:
+		return fmt.Sprintf("%.2f TB", float64(n)/1e12)
+	case n >= 1e9:
+		return fmt.Sprintf("%.1f GB", float64(n)/1e9)
+	default:
+		return fmt.Sprintf("%.0f MB", float64(n)/1e6)
+	}
+}
+
+func age(d time.Duration) string {
+	m := int(d.Minutes())
+	switch {
+	case m < 60:
+		return fmt.Sprintf("%d min", m)
+	case m < 48*60:
+		return fmt.Sprintf("%d h %d min", m/60, m%60)
+	default:
+		return fmt.Sprintf("%d days", m/60/24)
+	}
 }
 
 // checkHealth is for Docker, whose image has no shell or curl to do it with.

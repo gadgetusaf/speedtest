@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { download } from "./card.ts";
+  import Compare from "./Compare.svelte";
   import { diagnose } from "./diagnose.ts";
   import { MAX_FILE, restoredText } from "./backup.ts";
   import { dateTime, fileStamp, ms, speed } from "./format.ts";
@@ -125,6 +126,7 @@
   <input bind:this={file} type="file" accept=".json,application/json" hidden onchange={(e) => pick(e.currentTarget)} />
   {#if entries.length > 0}<button class="quiet" onclick={() => remove(entries)}>Delete all</button>{/if}
 </div>
+{#if entries.length > 1}<Compare {entries} />{/if}
 <p class="note" role="status">
   {restored}
   {#if removed.length > 0}

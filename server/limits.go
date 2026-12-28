@@ -63,10 +63,14 @@ type registry struct {
 	refused  map[string]int64 // by reason
 	day      string
 	dayStart int64 // total bytes when the day began
+	// Tests started before today, and open drop monitors.
+	dayStarted int64
+	monitors   int
+	monitorsBy map[string]int // by client
 }
 
 func newRegistry(l Limits) *registry {
-	return &registry{limits: l, tests: map[string]*speedTest{}, buckets: map[string]bucket{}, refused: map[string]int64{}}
+	return &registry{limits: l, tests: map[string]*speedTest{}, buckets: map[string]bucket{}, refused: map[string]int64{}, monitorsBy: map[string]int{}}
 }
 
 func (g *registry) begin(client string, now time.Time) (string, *refusal) {
@@ -133,6 +137,7 @@ func (g *registry) today(now time.Time) int64 {
 	if day := now.UTC().Format(time.DateOnly); day != g.day {
 		if g.day != "" { // the first day began with the server
 			g.dayStart = total
+			g.dayStarted = g.started.Load()
 		}
 		g.day = day
 	}

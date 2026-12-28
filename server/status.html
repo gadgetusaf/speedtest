@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="refresh" content="15">
+<title>Status - {{.Name}}</title>
+<style>
+:root { color-scheme: light dark; font: 1rem/1.5 system-ui, sans-serif; color: light-dark(#191919, #efefef); background: light-dark(#f9f9f9, #0b0b0b); }
+body { max-width: 36rem; margin: 0 auto; padding: 1.25rem; }
+h1 { font-size: 1.25rem; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { padding: .5rem 0; border-bottom: 1px solid light-dark(#e7e7e7, #303030); text-align: right; font-weight: 400; }
+th { text-align: left; }
+progress { width: 100%; }
+p { color: light-dark(#5e5e5e, #a6a6a6); font-size: .875rem; }
+</style>
+</head>
+<body>
+<h1>{{.Name}}: status</h1>
+<table>
+<tr><th scope="row">Running now</th><td>{{.Active}}{{if .MaxTests}} of {{.MaxTests}}{{end}}</td></tr>
+<tr><th scope="row">Tests today</th><td>{{.StartedToday}}</td></tr>
+<tr><th scope="row">Data used today</th><td>{{.UsedToday}}{{if .Limit}} of {{.Limit}} ({{.Percent}}%){{else}}, no limit set{{end}}</td></tr>
+<tr><th scope="row">Drop monitors open</th><td>{{.Monitors}}</td></tr>
+</table>
+{{if .Limit}}<progress max="100" value="{{.Percent}}" aria-label="Share of today's data limit"></progress>{{end}}
+<h1>Since the last restart</h1>
+<table>
+<tr><th scope="row">Restarted</th><td>{{.Uptime}} ago</td></tr>
+<tr><th scope="row">Tests started</th><td>{{.Started}}</td></tr>
+<tr><th scope="row">Finished</th><td>{{.Completed}}</td></tr>
+<tr><th scope="row">Stopped or failed</th><td>{{.Unfinished}}</td></tr>
+<tr><th scope="row">Data sent to visitors</th><td>{{.Sent}}</td></tr>
+<tr><th scope="row">Data received</th><td>{{.Received}}</td></tr>
+{{range .Refused}}<tr><th scope="row">Refused: {{.Name}}</th><td>{{.Count}}</td></tr>
+{{end}}</table>
+<p>Days start at midnight UTC. This page refreshes every 15 seconds. It holds totals only, nothing about single visitors. <a href="/metrics">Prometheus format</a></p>
+</body>
+</html>

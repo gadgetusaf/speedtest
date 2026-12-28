@@ -1,14 +1,16 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { dateTime, ms, speed } from "./format.ts";
+  import { dropouts, lasted, type Watch, watchText } from "./drops.ts";
   import HoursChart from "./HoursChart.svelte";
   import { slowTimes } from "./hours.ts";
   import { LOW_SHARE, type Plan } from "./plan.ts";
   import type { Entry } from "./record.ts";
   import { PERIODS, slowest, summarize, within } from "./report.ts";
+  import { site } from "./site.ts";
   import { median } from "../engine/stats.ts";
 
-  let { entries, plan }: { entries: Entry[]; plan: Plan } = $props();
+  let { entries, plan, watches }: { entries: Entry[]; plan: Plan; watches: Watch[] } = $props();
 
   let chosen = $state("");
   let days = $state(30);
@@ -28,6 +30,8 @@
     return kinds.size > 1 ? [...kinds].filter((n) => n !== undefined) : [];
   }
   const mixed = $derived(mixedNames(inReport));
+  const watched = $derived(made ? watches.filter((w) => w.pings > 0 && (!days || w.start > made - days * 86_400_000)) : []);
+  const longest = $derived(dropouts(watched).sort((a, b) => b.end - b.start - (a.end - a.start)).slice(0, 5));
   const reportTimes = $derived(slowTimes(inReport));
   const pct = (n: number) => `${Math.round(n * 100)}%`;
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -87,16 +91,26 @@
       <h4>Time of day</h4>
       <p>{reportTimes.text}</p>
       <HoursChart entries={inReport} table={false} />
+      {#if watched.length}
+        <h4>Dropouts</h4>
+        <p>{watchText(watched)}</p>
+        {#if longest.length}
+          <table>
+            <thead><tr><th scope="col">Longest dropouts</th><th scope="col">Lasted</th></tr></thead>
+            <tbody>{#each longest as d (d.start)}<tr><th scope="row">{dateTime(d.start)}</th><td>{lasted(d.end - d.start)}</td></tr>{/each}</tbody>
+          </table>
+        {/if}
+      {/if}
       <h4>Slowest downloads</h4>
       <table>
         <thead><tr><th scope="col">Time</th><th scope="col">Down Mbps</th><th scope="col">Up Mbps</th><th scope="col">Ping ms</th></tr></thead>
         <tbody>
-          {#each slowest(inReport) as e (e.at)}
+          {#each slowest(inReport, longest.length ? 5 : 10) as e (e.at)}
             <tr><th scope="row">{dateTime(e.at)}</th><td>{speed(e.result.download)}</td><td>{speed(e.result.upload)}</td><td>{ms(e.result.ping.median)}</td></tr>
           {/each}
         </tbody>
       </table>
-      <p class="note">Measured in a web browser at {location.host}, about 8 seconds each way over 5 connections. Typical means the median. Wi-Fi, other devices and the test server can lower results; tests on a cable are the strongest evidence.</p>
+      <p class="note">Measured in a web browser at {site.name === "Speed test" ? "" : `${site.name}, `}{location.host}, about 8 seconds each way over 5 connections. Typical means the median. Wi-Fi, other devices and the test server can lower results; tests on a cable are the strongest evidence.</p>
     {:else}
       <p>No tests in this period.</p>
     {/if}

@@ -20,23 +20,11 @@ type asset struct {
 	zipped    []byte // nil if compressing doesn't help
 }
 
-const busyPingShown, busyPingHidden = `name="busy-ping" content="show"`, `name="busy-ping" content="hide"`
-
 // assets serves the built page. Files are compressed once, here at startup.
-func assets(files fs.FS, hideBusyPing bool) http.Handler {
+func assets(files fs.FS, c Config) http.Handler {
 	all := map[string]asset{}
-	err := fs.WalkDir(files, ".", func(name string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || strings.HasPrefix(path.Base(name), ".") {
-			return err
-		}
-		data, err := fs.ReadFile(files, name)
-		if err != nil {
-			return err
-		}
-		if name == "index.html" && hideBusyPing {
-			data = bytes.Replace(data, []byte(busyPingShown), []byte(busyPingHidden), 1)
-		}
-		a := asset{kind: mime.TypeByExtension(path.Ext(name)), tag: fmt.Sprintf("%x", sha256.Sum256(data))[:16], plain: data}
+	add := func(name, kind string, data []byte) {
+		a := asset{kind: kind, tag: fmt.Sprintf("%x", sha256.Sum256(data))[:16], plain: data}
 		if a.kind == "" {
 			a.kind = http.DetectContentType(data)
 		}
@@ -48,10 +36,30 @@ func assets(files fs.FS, hideBusyPing bool) http.Handler {
 			a.zipped = b.Bytes()
 		}
 		all["/"+strings.TrimSuffix(name, "index.html")] = a
+	}
+	err := fs.WalkDir(files, ".", func(name string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || strings.HasPrefix(path.Base(name), ".") {
+			return err
+		}
+		data, err := fs.ReadFile(files, name)
+		if err != nil {
+			return err
+		}
+		switch name {
+		case "index.html":
+			data = brandPage(data, c)
+		case "icon.svg":
+			data = iconSVG(data, c.Accent)
+		}
+		add(name, mime.TypeByExtension(path.Ext(name)), data)
 		return nil
 	})
 	if err != nil {
 		log.Fatal(err)
+	}
+	add("site.webmanifest", "application/manifest+json", webManifest(c))
+	for _, size := range []int{180, 192, 512} {
+		add(fmt.Sprintf("icon-%d.png", size), "image/png", iconPNG(size, c.Accent))
 	}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

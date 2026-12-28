@@ -8,6 +8,10 @@
   --axis: light-dark(#c2c2c2, #474747);
   --download: light-dark(#257de0, #338ced);
   --upload: light-dark(#f47230, #e76624);
+  /* The Start button; a site can choose its own. */
+  --accent: var(--ink);
+  --accent-ink: var(--page);
+  --accent-edge: transparent;
   /* Status marks. Always paired with a word and a shape. */
   --good: #0aac23;
   --fair: #fbb315;

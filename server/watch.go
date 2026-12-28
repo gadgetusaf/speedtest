@@ -1,0 +1,72 @@
+package main
+
+import (
+	"net/http"
+	"time"
+)
+
+// The page's drop monitor holds one WebSocket open and sends a byte every two
+// seconds; each is answered with a byte. One connection means one line in a
+// proxy's log, not thousands.
+
+const (
+	maxMonitors   = 200 // for the whole server
+	monitorsEach  = 16  // per visitor, who may be a whole household; lost connections count until they time out
+	monitorIdle   = 30 * time.Second
+	monitorLife   = 13 * time.Hour // the page stops after 12
+	monitorBurst  = 20
+	monitorPerSec = 2
+)
+
+func (g *registry) openMonitor(client string) (release func(), ok bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.monitors >= maxMonitors || g.monitorsBy[client] >= monitorsEach {
+		return nil, false
+	}
+	g.monitors++
+	g.monitorsBy[client]++
+	return func() {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		g.monitors--
+		if g.monitorsBy[client]--; g.monitorsBy[client] == 0 {
+			delete(g.monitorsBy, client) // forget the address at once
+		}
+	}, true
+}
+
+func (a *api) monitor(w http.ResponseWriter, r *http.Request) {
+	if !wantsSocket(w, r) {
+		return
+	}
+	// Other websites have no business holding connections open here.
+	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
+		http.Error(w, "only for this site's own page", http.StatusForbidden)
+		return
+	}
+	release, ok := a.openMonitor(clientKey(r, a.trustProxy))
+	if !ok {
+		http.Error(w, "too many monitors", http.StatusTooManyRequests)
+		return
+	}
+	defer release()
+	conn, in := upgrade(w, r)
+	if conn == nil {
+		return
+	}
+	defer conn.Close()
+	start := time.Now()
+	conn.SetDeadline(start.Add(monitorIdle))
+	answered := 0.0
+	readFrames(in, func(n int) {
+		now := time.Now()
+		answered++
+		if n > 8 || answered > monitorBurst+monitorPerSec*now.Sub(start).Seconds() || now.Sub(start) > monitorLife {
+			conn.Close() // not our page
+			return
+		}
+		conn.SetDeadline(now.Add(monitorIdle))
+		conn.Write(append(frameHeader(opBinary, 1), 0))
+	})
+}

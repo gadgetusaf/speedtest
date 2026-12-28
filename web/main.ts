@@ -1,5 +1,10 @@
 import { mount } from "svelte";
 import "./app.css";
 import App from "./App.svelte";
+import { applyAccent } from "./site.ts";
+
+applyAccent(document.documentElement.style);
+// Lets the page open offline. Not while developing, where it would get in the way.
+if (import.meta.env.PROD) void navigator.serviceWorker?.register("/sw.js").catch(() => {});
 
 mount(App, { target: document.getElementById("app")! });

@@ -21,12 +21,14 @@ var staticFiles embed.FS
 func main() {
 	var c Config
 	addr := flag.String("addr", "127.0.0.1:8080", "address to listen on")
-	metricsAddr := flag.String("metrics-addr", "", "address to serve /metrics on; keep it private (default off)")
+	metricsAddr := flag.String("metrics-addr", "", "address for the status page and /metrics; keep it private (default off)")
 	flag.IntVar(&c.MaxTests, "max-tests", 10, "tests at the same time; 0 for no limit")
 	flag.IntVar(&c.PerHour, "tests-per-hour", 30, "tests per visitor per hour; 0 for no limit")
 	dailyGB := flag.Float64("daily-gb", 0, "stop starting tests after this much data in a UTC day, in GB; 0 for no limit")
 	flag.BoolVar(&c.TrustProxy, "trust-proxy", true, "take visitors' addresses from X-Forwarded-For; turn off if visitors can connect without a proxy")
 	flag.BoolVar(&c.HideBusyPing, "hide-busy-ping", false, "leave out ping under load; for when a proxy in front adds delay of its own")
+	flag.StringVar(&c.SiteName, "site-name", "", "name shown on the page (default \"Speed test\")")
+	flag.StringVar(&c.Accent, "accent", "", "color of the Start button and icon, such as #0a7d4f")
 	flag.StringVar(&c.Operator, "operator", "", "who runs this site, for the privacy policy")
 	flag.StringVar(&c.Contact, "contact", "", "email or https:// address, for the privacy policy")
 	flag.StringVar(&c.Hosting, "hosting", "", "hosting company and country, for the privacy policy")
@@ -40,6 +42,10 @@ func main() {
 	}
 	if c.MaxTests < 0 || c.PerHour < 0 || c.DailyBytes < 0 {
 		log.Fatal("limits can't be negative")
+	}
+
+	if err := c.tidyBrand(); err != nil {
+		log.Fatal(err)
 	}
 
 	if *health != "" {
@@ -77,9 +83,7 @@ func main() {
 	}
 
 	if *metricsAddr != "" {
-		mux := http.NewServeMux()
-		mux.HandleFunc("GET /metrics", tests.metrics)
-		private := &http.Server{Addr: *metricsAddr, Handler: mux, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second}
+		private := &http.Server{Addr: *metricsAddr, Handler: privateHandler(tests, c.SiteName), ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second}
 		go func() { log.Fatal(private.ListenAndServe()) }()
 		log.Printf("metrics on http://%s/metrics", *metricsAddr)
 	}

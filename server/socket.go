@@ -26,29 +26,45 @@ const (
 	maxSent  = 16 << 20 // largest frame accepted from a browser
 )
 
-// socket upgrades the request. On failure it has answered it.
+// wantsSocket answers the request itself if it isn't asking for a WebSocket.
+func wantsSocket(w http.ResponseWriter, r *http.Request) bool {
+	if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") && r.Header.Get("Sec-WebSocket-Version") == "13" && r.Header.Get("Sec-WebSocket-Key") != "" {
+		return true
+	}
+	w.Header().Set("Upgrade", "websocket")
+	http.Error(w, "this address is for WebSockets", http.StatusUpgradeRequired)
+	return false
+}
+
+// upgrade takes over the connection. On failure it has answered the request.
+func upgrade(w http.ResponseWriter, r *http.Request) (net.Conn, *bufio.Reader) {
+	conn, buf, err := http.NewResponseController(w).Hijack()
+	if err != nil {
+		http.Error(w, "this connection can't be upgraded", http.StatusInternalServerError)
+		return nil, nil
+	}
+	accept := sha1.Sum([]byte(r.Header.Get("Sec-WebSocket-Key") + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
+	fmt.Fprintf(conn, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n",
+		base64.StdEncoding.EncodeToString(accept[:]))
+	return conn, buf.Reader
+}
+
+// socket opens a WebSocket for one transfer. On failure it has answered the request.
 func (a *api) socket(w http.ResponseWriter, r *http.Request) (*speedTest, net.Conn, *bufio.Reader, func()) {
-	key := r.Header.Get("Sec-WebSocket-Key")
-	if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") || r.Header.Get("Sec-WebSocket-Version") != "13" || key == "" {
-		w.Header().Set("Upgrade", "websocket")
-		http.Error(w, "this address is for WebSockets", http.StatusUpgradeRequired)
+	if !wantsSocket(w, r) {
 		return nil, nil, nil, nil
 	}
 	t, release := a.startTransfer(w, r)
 	if t == nil {
 		return nil, nil, nil, nil
 	}
-	conn, buf, err := http.NewResponseController(w).Hijack()
-	if err != nil {
+	conn, in := upgrade(w, r)
+	if conn == nil {
 		release()
-		http.Error(w, "this connection can't be upgraded", http.StatusInternalServerError)
 		return nil, nil, nil, nil
 	}
 	conn.SetDeadline(t.start.Add(testLife))
-	accept := sha1.Sum([]byte(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
-	fmt.Fprintf(conn, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n",
-		base64.StdEncoding.EncodeToString(accept[:]))
-	return t, conn, buf.Reader, func() { conn.Close(); release() }
+	return t, conn, in, func() { conn.Close(); release() }
 }
 
 func (a *api) socketDownload(w http.ResponseWriter, r *http.Request) {

@@ -42,7 +42,7 @@ export function drawCard(entry: Entry): Promise<Blob> {
 
   c.fillStyle = "#121212";
   c.fillRect(0, 0, W, H);
-  text("Speed test", PAD, 92, 30, INK, 600);
+  text(site.name, PAD, 92, 30, INK, 600);
   text(dateTime(at), W - PAD, 92, 26, INK_2, 400, "right");
 
   const figure = (label: string, value: string, unit: string, x: number, color?: string) => {

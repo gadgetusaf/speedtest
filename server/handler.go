@@ -32,8 +32,9 @@ var payload = func() []byte {
 // Config is what the person running the server can choose.
 type Config struct {
 	Limits
-	TrustProxy   bool
-	HideBusyPing bool // for proxies that add delay of their own under load
+	TrustProxy       bool
+	HideBusyPing     bool   // for proxies that add delay of their own under load
+	SiteName, Accent string // see tidyBrand
 	// Shown in the privacy policy.
 	Operator, Contact, Hosting string
 	ProxyLogs                  string // how long the proxy keeps visitors' addresses
@@ -46,6 +47,9 @@ type api struct {
 }
 
 func newHandler(static fs.FS, c Config) (http.Handler, *registry) {
+	if c.SiteName == "" {
+		c.SiteName = defaultName
+	}
 	a := &api{registry: newRegistry(c.Limits), trustProxy: c.TrustProxy}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/test", a.create)
@@ -55,10 +59,11 @@ func newHandler(static fs.FS, c Config) (http.Handler, *registry) {
 	mux.HandleFunc("POST /api/test/{id}/upload", a.upload)
 	mux.HandleFunc("GET /api/test/{id}/socket/download", a.socketDownload)
 	mux.HandleFunc("GET /api/test/{id}/socket/upload", a.socketUpload)
+	mux.HandleFunc("GET /api/monitor", a.monitor)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "ok\n") })
 	mux.Handle("GET /privacy", privacyPage(static, c))
 	mux.Handle("GET /privacy.html", http.RedirectHandler("/privacy", http.StatusMovedPermanently)) // the raw template
-	mux.Handle("GET /", assets(static, c.HideBusyPing))
+	mux.Handle("GET /", assets(static, c))
 
 	// Stops other websites from using up a visitor's allowance.
 	sameSite := http.NewCrossOriginProtection().Handler(mux)
