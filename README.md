@@ -20,13 +20,17 @@ Or with Compose, behind a reverse proxy in Docker:
 Settings go in a `.env` file next to `compose.yaml`. All are optional:
 
     PROXY_NETWORK=artifacts_netbird   # the Docker network the proxy is on
-    PORT=8080                         # on 127.0.0.1, for checks
+    BIND_IP=127.0.0.1                 # this machine's address to listen on
+    PORT=8080                         # the port on that address
     DAILY_GB=130
     OPERATOR='Example Co'
     CONTACT=hello@example.com
     HOSTING='Example Host, Germany'
 
-Point the proxy at `http://speedtest:8080`. What it must do is listed below.
+Point the proxy at `http://speedtest:8080`, or at `BIND_IP` and `PORT` if it isn't
+on that network. Don't use a public address or `0.0.0.0` for `BIND_IP` unless a
+firewall lets only the proxy in; Docker's published ports bypass `ufw`.
+What the proxy must do is listed below.
 Keep visitors' addresses out of its logs: the privacy policy says they aren't logged.
 
 With `docker run`, options go after the image name, such as `speedtest -tests-per-hour=60`:

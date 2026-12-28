@@ -5,8 +5,8 @@ services:
     image: speedtest
     restart: unless-stopped
     ports:
-      # For checks on this machine only: visitors come through the proxy.
-      - "127.0.0.1:${PORT:-8080}:8080"
+      # Only the proxy should be able to reach this: anyone else could fake their address.
+      - "${BIND_IP:-127.0.0.1}:${PORT:-8080}:8080"
     command:
       - "-daily-gb=${DAILY_GB:-0}"
       - "-operator=${OPERATOR:-}"
