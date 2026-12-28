@@ -1,0 +1,148 @@
+package main
+
+import (
+	"bufio"
+	"crypto/sha1"
+	"encoding/base64"
+	"encoding/binary"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"strings"
+)
+
+// Transfers over WebSockets, for browsers that reach us through an HTTP/2
+// proxy. HTTP/2 puts all of a test's transfers on one connection; every
+// WebSocket still gets its own. This is only the part of RFC 6455 that needs:
+// data one way, and closing.
+
+const (
+	opBinary = 0x2
+	opClose  = 0x8
+
+	minFrame = 4 << 10
+	maxFrame = 256 << 10
+	maxSent  = 16 << 20 // largest frame accepted from a browser
+)
+
+// socket upgrades the request. On failure it has answered it.
+func (a *api) socket(w http.ResponseWriter, r *http.Request) (*speedTest, net.Conn, *bufio.Reader, func()) {
+	key := r.Header.Get("Sec-WebSocket-Key")
+	if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") || r.Header.Get("Sec-WebSocket-Version") != "13" || key == "" {
+		w.Header().Set("Upgrade", "websocket")
+		http.Error(w, "this address is for WebSockets", http.StatusUpgradeRequired)
+		return nil, nil, nil, nil
+	}
+	t, release := a.startTransfer(w, r)
+	if t == nil {
+		return nil, nil, nil, nil
+	}
+	conn, buf, err := http.NewResponseController(w).Hijack()
+	if err != nil {
+		release()
+		http.Error(w, "this connection can't be upgraded", http.StatusInternalServerError)
+		return nil, nil, nil, nil
+	}
+	conn.SetDeadline(t.start.Add(testLife))
+	accept := sha1.Sum([]byte(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
+	fmt.Fprintf(conn, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n",
+		base64.StdEncoding.EncodeToString(accept[:]))
+	return t, conn, buf.Reader, func() { conn.Close(); release() }
+}
+
+func (a *api) socketDownload(w http.ResponseWriter, r *http.Request) {
+	t, conn, in, done := a.socket(w, r)
+	if t == nil {
+		return
+	}
+	defer done()
+	go func() {
+		// The browser only ever says goodbye. Hanging up at once stops the data,
+		// which would otherwise run on into the next part of the test.
+		readFrames(in, func(int) {})
+		conn.Close()
+	}()
+	var total int
+	for {
+		// The browser counts whole frames, so they start small for slow links.
+		size := min(max(total/32, minFrame), maxFrame)
+		frame := net.Buffers{frameHeader(opBinary, size), payload[:size]}
+		n, err := frame.WriteTo(conn)
+		a.sent.Add(n)
+		if err != nil {
+			return
+		}
+		total += size
+	}
+}
+
+func (a *api) socketUpload(w http.ResponseWriter, r *http.Request) {
+	t, conn, in, done := a.socket(w, r)
+	if t == nil {
+		return
+	}
+	defer done()
+	readFrames(in, func(n int) {
+		t.received.Add(int64(n))
+		a.received.Add(int64(n))
+	})
+	conn.Write(frameHeader(opClose, 0))
+}
+
+// frameHeader starts a whole, unmasked message, as servers send them.
+func frameHeader(op byte, size int) []byte {
+	h := []byte{0x80 | op}
+	switch {
+	case size < 126:
+		return append(h, byte(size))
+	case size < 1<<16:
+		return binary.BigEndian.AppendUint16(append(h, 126), uint16(size))
+	default:
+		return binary.BigEndian.AppendUint64(append(h, 127), uint64(size))
+	}
+}
+
+// readFrames reports data as it arrives, until the browser closes or breaks
+// the rules. The data is random, so there is no need to unmask it.
+func readFrames(r *bufio.Reader, received func(int)) {
+	buf := make([]byte, 64<<10)
+	for {
+		var h [14]byte
+		if _, err := io.ReadFull(r, h[:2]); err != nil {
+			return
+		}
+		op, size, extra := h[0]&0x0f, uint64(h[1]&0x7f), 4 // the mask
+		if h[1]&0x80 == 0 {
+			return // browsers always mask
+		}
+		switch size {
+		case 126:
+			extra += 2
+		case 127:
+			extra += 8
+		}
+		if _, err := io.ReadFull(r, h[2:2+extra]); err != nil {
+			return
+		}
+		switch size {
+		case 126:
+			size = uint64(binary.BigEndian.Uint16(h[2:]))
+		case 127:
+			size = binary.BigEndian.Uint64(h[2:])
+		}
+		if op == opClose || size > maxSent {
+			return
+		}
+		for size > 0 {
+			n, err := r.Read(buf[:min(size, uint64(len(buf)))])
+			if op < opClose {
+				received(n)
+			}
+			size -= uint64(n)
+			if err != nil {
+				return
+			}
+		}
+	}
+}

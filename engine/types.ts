@@ -12,7 +12,11 @@ export interface Options {
 }
 
 /** `Options`, plus the URL of the test the server has agreed to. */
-export type Session = Options & { test: string };
+export type Session = Options & {
+  test: string;
+  /** Send data over WebSockets instead of plain requests. */
+  sockets: boolean;
+};
 
 export type Phase = "ping" | "download" | "upload";
 
@@ -36,6 +40,8 @@ export interface Result {
   /** Ping while the connection is busy; null if no probe got through. */
   downloadPing: Latency | null;
   uploadPing: Latency | null;
+  /** All transfers had to share one connection, so fast links read low. */
+  shared?: boolean;
 }
 
 /** Live update: ms for the ping phase, Mbps for the others. */

@@ -5,7 +5,7 @@ export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let count = 0;
 
 /** Times one small request. */
-export async function probe(url: string, stop?: AbortSignal): Promise<{ rtt: number; body: string }> {
+export async function probe(url: string, stop?: AbortSignal): Promise<{ rtt: number; body: string; protocol: string }> {
   const timeout = AbortSignal.timeout(10_000);
   url += `?n=${count++}`;
   // The browser stops recording timings once its list is full.
@@ -20,7 +20,7 @@ export async function probe(url: string, stop?: AbortSignal): Promise<{ rtt: num
   // The browser's network timing leaves out script scheduling delays.
   const e = performance.getEntriesByName(new URL(url, location.href).href)[0] as PerformanceResourceTiming | undefined;
   const network = e && e.requestStart > 0 ? e.responseStart - e.requestStart : 0;
-  return { rtt: network > 0 ? network : wall, body };
+  return { rtt: network > 0 ? network : wall, body, protocol: e?.nextHopProtocol ?? "" };
 }
 
 export async function measurePing(o: Session, onValue: (ms: number) => void): Promise<Latency> {

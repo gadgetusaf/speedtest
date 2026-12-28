@@ -1,5 +1,6 @@
 import type { Result } from "../engine/index.ts";
 import { ms, speed } from "./format.ts";
+import { DIRECTIONS, LOW_SHARE, NO_PLAN, type Plan, share } from "./plan.ts";
 
 export type Grade = "A+" | "A" | "B" | "C" | "D" | "F";
 export type Level = "Good" | "Fair" | "Poor";
@@ -119,7 +120,7 @@ function unsteady(r: Result): { spikes: number; count: number; max: number } | n
   return { spikes, count, max: Math.max(...pings.filter((p) => p.spikes > 0).map((p) => p.max)) };
 }
 
-function advise(r: Result, busy: Diagnosis["busy"]): Advice[] {
+function advise(r: Result, busy: Diagnosis["busy"], plan: Plan): Advice[] {
   const advice: Advice[] = [];
   if (busy && busy.added >= 60) {
     advice.push({
@@ -147,16 +148,26 @@ function advise(r: Result, busy: Diagnosis["busy"]): Advice[] {
       detail: "High ping when idle usually means a long route: a VPN, a satellite link or a distant server.",
     });
   }
-  if (r.download < UHD || r.upload < CALL.good) {
-    const weak = r.download < UHD ? (r.upload < CALL.good ? "download and upload" : "download") : "upload";
-    const compare = {
-      title: `Compare your ${weak} with the plan you pay for`,
+  const low = DIRECTIONS.filter((key) => (share(r, plan, key) ?? 1) < LOW_SHARE);
+  const slow = DIRECTIONS.filter((key) => r[key] < (key === "download" ? UHD : CALL.good));
+  const unknown = slow.filter((key) => !plan[key]);
+  const about: Advice | null =
+    low.length > 0 ? {
+      title: `You got ${low.map((key) => `${Math.round(share(r, plan, key)! * 100)}% of the ${key}`).join(" and ")} you pay for`,
+      detail: "Test once with a cable into the router. If it's still this low, call your provider with these results.",
+    }
+    : unknown.length > 0 ? {
+      title: `Compare your ${unknown.join(" and ")} with the plan you pay for`,
       detail: "Test once with a cable into the router. If it's still well below your plan, call your provider. If it matches, only a faster plan will help.",
-    };
-    // When speed itself is the main problem, that comes first.
-    if (r.download < HD || r.upload < CALL.fair) advice.unshift(compare);
-    else advice.push(compare);
-  }
+    }
+    : slow.length > 0 ? {
+      title: `Only a faster plan will raise your ${slow.join(" and ")}`,
+      detail: "You're already getting about what you pay for.",
+    }
+    : null;
+  // When speed itself is the main problem, that comes first.
+  if (about && (r.download < HD || r.upload < CALL.fair)) advice.unshift(about);
+  else if (about) advice.push(about);
   return advice.slice(0, 3);
 }
 
@@ -176,13 +187,13 @@ function headline(r: Result, busy: Diagnosis["busy"]): string {
   return busy && d >= UHD ? `${use}, and it stays responsive when busy.` : `${use}.`;
 }
 
-export function diagnose(r: Result): Diagnosis {
+export function diagnose(r: Result, plan = NO_PLAN): Diagnosis {
   const busy = busyPing(r);
   const ping = Math.max(r.ping.median, busy?.ping ?? 0);
   return {
     headline: headline(r, busy),
     busy,
     ratings: [streaming(r), calls(r, ping), gaming(r, ping)],
-    advice: advise(r, busy),
+    advice: advise(r, busy, plan),
   };
 }

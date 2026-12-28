@@ -3,7 +3,7 @@
   import { download } from "./card.ts";
   import { diagnose } from "./diagnose.ts";
   import { dateTime, fileStamp, ms, speed } from "./format.ts";
-  import { type Entry, toCsv, toHash } from "./record.ts";
+  import { byName, type Entry, toCsv, toHash } from "./record.ts";
   import TrendChart from "./TrendChart.svelte";
 
   interface Props {
@@ -18,6 +18,8 @@
   let all = $state(false);
   let removed = $state.raw<Entry[]>([]);
   const rows = $derived((all ? entries : entries.slice(0, FIRST)).map((e) => ({ ...e, busy: diagnose(e.result).busy })));
+
+  const groups = $derived(byName(entries));
 
   let undoButton = $state<HTMLButtonElement>();
   let table = $state<HTMLTableElement>();
@@ -45,6 +47,24 @@
 
 {#if entries.length > 1}<TrendChart {entries} />{/if}
 
+{#if groups.length > 0}
+  <h3>By name</h3>
+  <table>
+    <thead>
+      <tr>
+        <th scope="col">Typical result</th><th scope="col">Down<span class="unit">&nbsp;Mbps</span></th><th scope="col">Up<span class="unit">&nbsp;Mbps</span></th>
+        <th scope="col">Busy ping<span class="unit">&nbsp;ms</span></th><th scope="col">Tests</th>
+      </tr>
+    </thead>
+    <tbody>
+      {#each groups as g (g.name)}
+        <tr><th scope="row">{g.name}</th><td>{speed(g.download)}</td><td>{speed(g.upload)}</td><td>{g.busy === null ? "–" : ms(g.busy)}</td><td>{g.count}</td></tr>
+      {/each}
+    </tbody>
+  </table>
+  <h3>All tests</h3>
+{/if}
+
 {#if entries.length > 0}
   <table bind:this={table}>
     <thead>
@@ -57,7 +77,7 @@
     <tbody>
       {#each rows as e (e.at)}
         <tr class={{ current: e.at === current }}>
-          <th scope="row"><a data-at={e.at} href={toHash(e)} aria-current={e.at === current ? "true" : undefined}>{dateTime(e.at)}</a></th>
+          <th scope="row"><a data-at={e.at} href={toHash(e)} aria-current={e.at === current ? "true" : undefined}>{dateTime(e.at)}</a>{#if e.name}<span class="name">{e.name}</span>{/if}</th>
           <td>{speed(e.result.download)}</td>
           <td>{speed(e.result.upload)}</td>
           <td class="wide">{ms(e.result.ping.median)}</td>
@@ -99,6 +119,10 @@
   .delete { display: inline-grid; place-items: center; width: 2.25rem; height: 2.25rem; padding: 0; border: 0; border-radius: 0.375rem; background: none; color: var(--ink-2); cursor: pointer; }
   .delete:hover { background: var(--grid); color: var(--ink); }
   .delete svg { width: 1rem; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
+  h3 { margin: 1.5rem 0 0; font-size: 0.875rem; font-weight: 600; }
+  h3 + table { margin-top: 0.25rem; }
+  .name { display: block; font-size: 0.875rem; color: var(--ink-2); }
+  tbody th { overflow-wrap: anywhere; }
   .undo { padding: 0.2rem; border: 0; background: none; font: inherit; color: var(--ink); text-decoration: underline; cursor: pointer; }
   .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 1rem; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

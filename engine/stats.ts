@@ -34,7 +34,7 @@ export function recent(samples: Sample[], windowMs = 1000): number {
   return mbps(samples.find((s) => s.t >= to.t - windowMs)!, to);
 }
 
-function median(xs: number[]): number {
+export function median(xs: number[]): number {
   const sorted = [...xs].sort((a, b) => a - b);
   const mid = sorted.length >> 1;
   return sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;

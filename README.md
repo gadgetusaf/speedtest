@@ -1,6 +1,9 @@
 # Speed test
 
 Tests download, upload and ping, including ping while the connection is busy.
+Results can be named, compared with your internet plan, repeated on a timer,
+shared as a link or image, and exported. [docs/wave-5.md](docs/wave-5.md) has the
+latest plan.
 
     npm install
     npm start            # http://127.0.0.1:8080
@@ -54,8 +57,9 @@ Before putting it on the internet:
 - Set `-daily-gb` if your host charges for traffic, and the three policy options.
   Have the policy checked if laws such as the GDPR apply to you.
 - The site needs HTTPS for sharing and copying links. The proxy that provides it
-  must use HTTP/1.1 towards browsers, because HTTP/2 squeezes the test's five
-  connections into one. It must also pass data on as it arrives, not store it first.
+  must use HTTP/1.1 towards browsers or let WebSockets through, because HTTP/2
+  squeezes the test's five connections into one. It must also pass data on as it
+  arrives, not store it first.
 - Let visitors reach the server only through that proxy, which must add their
   address to `X-Forwarded-For`. If it runs on the same machine, publish the port
   with `-p 127.0.0.1:8080:8080`. Only the last address is read, so a second proxy
@@ -84,7 +88,8 @@ Needs Go 1.27+ and Node 24+. `accuracy` also needs iperf3 and Chrome
 (set `CHROME` to its binary if it isn't in the usual macOS location).
 
 Accuracy sets are `basic`, `fast` (gigabit and up), `bloat` (links that queue
-data, so ping under load has a known answer) and `rough` (unstable links).
+data, so ping under load has a known answer), `rough` (unstable links) and `http2`
+(through an HTTP/2 proxy, Chrome only).
 Run them one at a time: a busy computer inflates ping and can lower speeds.
 Browsers are `chrome`, `firefox` and `simulator` (iPhone Safari; boot one first):
 
@@ -97,6 +102,7 @@ in the terminal. Anyone on the same network can reach it while it runs.
 - `engine/`: measurement engine, runs in a Web Worker
 - `server/`: Go server; the built page is embedded in its binary
 - `server/cmd/throttle/`: proxy that imitates a slower link, dev only
+- `server/cmd/h2proxy/`: HTTPS proxy that speaks HTTP/2, dev only
 - `web/`: the page (Svelte, built with Vite)
 
 History is kept in the browser's local storage. A share link holds the whole
@@ -110,6 +116,9 @@ and where they come from are at the top of the file.
 
 
 - 5 parallel HTTP/1.1 connections, 2 s warm-up discarded, then an 8 s average.
+- If the browser reaches the site over HTTP/2 or 3, requests would all share one
+  connection, so the data goes over WebSockets instead: each has its own. If a
+  proxy blocks those, the test shares one connection and the page says so.
 - Download is counted in the browser as bytes arrive.
 - Upload is counted on the server as bytes arrive, and each ping brings the
   count back. It is sent in 4 MB pieces because Safari loads each piece into

@@ -1,0 +1,40 @@
+import type { Result } from "../engine/index.ts";
+
+/** Mbps the person pays for; 0 if they didn't say. */
+export interface Plan {
+  download: number;
+  upload: number;
+}
+export const NO_PLAN: Plan = { download: 0, upload: 0 };
+export const DIRECTIONS = ["download", "upload"] as const;
+
+/** Share of the plan below which something is probably wrong. Our own judgment:
+ * plans are sold as "up to", and Wi-Fi takes its part. */
+export const LOW_SHARE = 0.7;
+
+const KEY = "speedtest.plan";
+type Store = Pick<Storage, "getItem" | "setItem">;
+const clean = (v: unknown) => (typeof v === "number" && v > 0 && v <= 1_000_000 ? v : 0);
+
+export function loadPlan(store: Store): Plan {
+  try {
+    const p = JSON.parse(store.getItem(KEY) ?? "null") as Partial<Plan> | null;
+    return { download: clean(p?.download), upload: clean(p?.upload) };
+  } catch {
+    return NO_PLAN;
+  }
+}
+export function savePlan(store: Store, p: Plan): void {
+  store.setItem(KEY, JSON.stringify({ download: clean(p.download), upload: clean(p.upload) }));
+}
+
+/** The part of the plan a test reached, such as 0.69; null if unknown. */
+export const share = (r: Result, plan: Plan, key: "download" | "upload") => (plan[key] > 0 ? r[key] / plan[key] : null);
+
+export function planText(r: Result, plan: Plan): string | null {
+  const parts = DIRECTIONS.flatMap((key) => {
+    const s = share(r, plan, key);
+    return s === null ? [] : [`${Math.round(s * 100)}% of the ${key} speed`];
+  });
+  return parts.length ? `You got ${parts.join(" and ")} you pay for.` : null;
+}

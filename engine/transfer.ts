@@ -1,5 +1,6 @@
 import { elapsed, latency, recent, throughput } from "./stats.ts";
 import { probe, sleep, watchPing } from "./ping.ts";
+import { socketDownload, socketUpload } from "./sockets.ts";
 import type { Latency, Sample, Session } from "./types.ts";
 
 const SAMPLE_MS = 100;
@@ -31,6 +32,7 @@ export async function measureDownload(o: Session, onValue: OnValue): Promise<Tra
   const stop = new AbortController();
   let bytes = 0;
   const streams = runStreams(o.streams, stop.signal, async () => {
+    if (o.sockets) return socketDownload(o.test, stop.signal, (n) => (bytes += n));
     const res = await fetch(`${o.test}/download?bytes=${DOWNLOAD_BYTES}`, {
       cache: "no-store",
       signal: stop.signal,
@@ -77,6 +79,7 @@ export async function measureUpload(o: Session, onValue: OnValue): Promise<Trans
   const rtts: number[] = [];
 
   const streams = runStreams(o.streams, stop.signal, async () => {
+    if (o.sockets) return socketUpload(o.test, stop.signal);
     const r = await fetch(`${o.test}/upload`, { method: "POST", body, signal: stop.signal });
     if (!r.ok) throw new Error(`Upload failed: HTTP ${r.status}`);
   });

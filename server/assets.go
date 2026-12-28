@@ -1,0 +1,84 @@
+package main
+
+import (
+	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
+	"fmt"
+	"io/fs"
+	"log"
+	"mime"
+	"net/http"
+	"path"
+	"strings"
+	"time"
+)
+
+type asset struct {
+	kind, tag string
+	plain     []byte
+	zipped    []byte // nil if compressing doesn't help
+}
+
+// assets serves the built page. Files are compressed once, here at startup.
+func assets(files fs.FS) http.Handler {
+	all := map[string]asset{}
+	err := fs.WalkDir(files, ".", func(name string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || strings.HasPrefix(path.Base(name), ".") {
+			return err
+		}
+		data, err := fs.ReadFile(files, name)
+		if err != nil {
+			return err
+		}
+		a := asset{kind: mime.TypeByExtension(path.Ext(name)), tag: fmt.Sprintf("%x", sha256.Sum256(data))[:16], plain: data}
+		if a.kind == "" {
+			a.kind = http.DetectContentType(data)
+		}
+		var b bytes.Buffer
+		z, _ := gzip.NewWriterLevel(&b, gzip.BestCompression)
+		z.Write(data)
+		z.Close()
+		if b.Len() < len(data) {
+			a.zipped = b.Bytes()
+		}
+		all["/"+strings.TrimSuffix(name, "index.html")] = a
+		return nil
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		a, ok := all[r.URL.Path]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		h := w.Header()
+		h.Set("Content-Type", a.kind)
+		h.Set("Vary", "Accept-Encoding")
+		if strings.HasPrefix(r.URL.Path, "/assets/") {
+			h.Set("Cache-Control", "public, max-age=31536000, immutable") // the name changes with the content
+		} else {
+			h.Set("Cache-Control", "no-cache") // keep it, but ask if it changed
+		}
+		body, tag := a.plain, a.tag
+		if a.zipped != nil && acceptsGzip(r) {
+			h.Set("Content-Encoding", "gzip")
+			body, tag = a.zipped, a.tag+"-gz"
+		}
+		h.Set("ETag", `"`+tag+`"`)
+		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(body))
+	})
+}
+
+func acceptsGzip(r *http.Request) bool {
+	for part := range strings.SplitSeq(strings.Join(r.Header.Values("Accept-Encoding"), ","), ",") {
+		name, q, _ := strings.Cut(strings.TrimSpace(part), ";")
+		if strings.EqualFold(strings.TrimSpace(name), "gzip") {
+			return strings.Trim(strings.ReplaceAll(q, " ", ""), "0.") != "q="
+		}
+	}
+	return false
+}

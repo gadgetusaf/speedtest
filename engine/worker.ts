@@ -1,5 +1,6 @@
 import { measurePing } from "./ping.ts";
 import { measureDownload, measureUpload } from "./transfer.ts";
+import { sharesConnection, socketsWork } from "./sockets.ts";
 import { closeTest, openTest, RefusedError } from "./session.ts";
 import type { Options, Phase, WorkerMessage } from "./types.ts";
 
@@ -10,7 +11,10 @@ const settle = () => new Promise((r) => setTimeout(r, 500));
 
 self.onmessage = async ({ data }: MessageEvent<Options>) => {
   try {
-    const session = { ...data, test: await openTest(data.server) };
+    const test = await openTest(data.server);
+    const shared = await sharesConnection(test);
+    const sockets = shared && (await socketsWork(test));
+    const session = { ...data, test, sockets };
     const ping = await measurePing(session, report("ping"));
     const download = await measureDownload(session, report("download"));
     await settle();
@@ -24,6 +28,7 @@ self.onmessage = async ({ data }: MessageEvent<Options>) => {
         upload: upload.mbps,
         downloadPing: download.ping,
         uploadPing: upload.ping,
+        shared: shared && !sockets,
       },
     });
   } catch (e) {

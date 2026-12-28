@@ -1,4 +1,5 @@
 import type { Latency, Result } from "../engine/index.ts";
+import { median } from "../engine/stats.ts";
 import { diagnose } from "./diagnose.ts";
 import { speed } from "./format.ts";
 
@@ -7,7 +8,10 @@ export interface Entry {
   /** When it finished, ms since 1970. */
   at: number;
   result: Result;
+  /** What the person called it, such as "Kitchen". Never put in links. */
+  name?: string;
 }
+export const MAX_NAME = 30;
 
 const VERSION = "1";
 const PING_KEYS = ["median", "min", "max", "jitter", "spikes", "count"] as const;
@@ -15,17 +19,20 @@ const round = (n: number) => +n.toFixed(2);
 
 /**
  * Packs a test into text that is safe in a URL, such as
- * "1_mjq2k1c0_94.2_18.1_22,21,30,1,0,20_41,30,80,2,0,60_n".
+ * "1_mjq2k1c0_94.2_18.1_22,21,30,1,0,20_41,30,80,2,0,60_n". Saved tests with a
+ * name have it at the end; links leave it out.
  */
-export function encode({ at, result: r }: Entry): string {
+export function encode({ at, result: r, name }: Entry, withName = false): string {
   const ping = (p: Latency | null) => (p ? PING_KEYS.map((k) => round(p[k])).join(",") : "n");
-  return [VERSION, Math.round(at).toString(36), round(r.download), round(r.upload), ping(r.ping), ping(r.downloadPing), ping(r.uploadPing)].join("_");
+  return [VERSION, Math.round(at).toString(36), round(r.download), round(r.upload), ping(r.ping), ping(r.downloadPing), ping(r.uploadPing)]
+    .concat(withName && name ? encodeURIComponent(name).replaceAll("_", "%5F") : [])
+    .join("_");
 }
 
 /** Links and storage can be edited by anyone, so nothing is taken on trust. */
 export function decode(text: string): Entry | null {
   const parts = text.split("_");
-  if (parts.length !== 7 || parts[0] !== VERSION || !/^[0-9a-z]{1,9}$/.test(parts[1]!)) return null;
+  if (parts.length < 7 || parts.length > 8 || parts[0] !== VERSION || !/^[0-9a-z]{1,9}$/.test(parts[1]!)) return null;
   const number = (s: string, max: number) => (/^\d{1,9}(\.\d{1,2})?$/.test(s) && +s <= max ? +s : NaN);
   const ping = (s: string): Latency | null | undefined => {
     if (s === "n") return null;
@@ -39,16 +46,31 @@ export function decode(text: string): Entry | null {
   const [download, upload] = [number(parts[2]!, 1_000_000), number(parts[3]!, 1_000_000)];
   const [idle, downloadPing, uploadPing] = [ping(parts[4]!), ping(parts[5]!), ping(parts[6]!)];
   if (Number.isNaN(download + upload) || at > 8.64e15 || !idle || downloadPing === undefined || uploadPing === undefined) return null;
-  return { at, result: { ping: idle, download, upload, downloadPing, uploadPing } };
+  const name = readName(parts[7]);
+  return { at, result: { ping: idle, download, upload, downloadPing, uploadPing }, ...(name && { name }) };
 }
 
+function readName(text = ""): string {
+  try {
+    return tidyName(decodeURIComponent(text));
+  } catch {
+    return "";
+  }
+}
+/** Cut by character, so an emoji is never split. */
+export const tidyName = (s: string) => [...s.replace(/\s+/g, " ").trim()].slice(0, MAX_NAME).join("").trim();
+
 /** Rounds a new test once, so it reads the same live, saved and shared. */
-export const settle = (e: Entry): Entry => decode(encode(e)) ?? e;
+export const settle = (e: Entry): Entry => decode(encode(e, true)) ?? e;
 
 const HASH = "#r=";
 export const toHash = (e: Entry) => HASH + encode(e);
 /** Undefined if the address has no result in it; null if it has a broken one. */
-export const fromHash = (hash: string) => (hash.startsWith(HASH) ? decode(hash.slice(HASH.length)) : undefined);
+export const fromHash = (hash: string) => {
+  if (!hash.startsWith(HASH)) return undefined;
+  const e = decode(hash.slice(HASH.length));
+  return e?.name ? null : e; // links never carry a name
+};
 
 const KEY = "speedtest.history";
 export const MAX_ENTRIES = 500;
@@ -69,7 +91,7 @@ export function load(store: Store): Entry[] {
 /** False if the browser refused, as it may in private windows. */
 export function save(store: Store, entries: Entry[]): boolean {
   try {
-    store.setItem(KEY, JSON.stringify(entries.slice(0, MAX_ENTRIES).map(encode)));
+    store.setItem(KEY, JSON.stringify(entries.slice(0, MAX_ENTRIES).map((e) => encode(e, true))));
     return true;
   } catch {
     return false;
@@ -78,32 +100,62 @@ export function save(store: Store, entries: Entry[]): boolean {
 
 /** How a test compares with the tests before it, or null if there are too few. */
 export function compare(entry: Entry, history: Entry[]): string | null {
-  const before = history.filter((e) => e.at < entry.at).slice(0, 10);
+  // A named test is compared with others of that name, if there are enough.
+  const earlier = history.filter((e) => e.at < entry.at);
+  const alike = entry.name ? earlier.filter((e) => e.name === entry.name) : [];
+  const named = alike.length >= 2;
+  const before = (named ? alike : earlier).slice(0, 10);
   if (before.length < 2) return null;
   const part = (key: "download" | "upload") => {
-    const sorted = before.map((e) => e.result[key]).sort((a, b) => a - b);
-    const mid = sorted.length >> 1;
-    const usual = sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
+    const usual = median(before.map((e) => e.result[key]));
     if (usual <= 0) return null;
     const change = Math.round((entry.result[key] / usual - 1) * 100);
     const how = Math.abs(change) < 10 ? "about the same as" : `${Math.abs(change)}% ${change > 0 ? "above" : "below"}`;
-    return `${key} is ${how} your usual ${speed(usual)} Mbps`;
+    return `${key} is ${how} your usual ${speed(usual)} Mbps${named ? ` for “${entry.name}”` : ""}`;
   };
   const text = [part("download"), part("upload")].filter((p) => p !== null).join(", and ");
   return text && `${text[0]!.toUpperCase()}${text.slice(1)}.`;
 }
 
+export interface Group {
+  name: string;
+  count: number;
+  download: number;
+  upload: number;
+  /** Null if no test of this name measured it. */
+  busy: number | null;
+}
+
+/** Typical results for each name, fastest first. Empty until there are two names. */
+export function byName(entries: Entry[]): Group[] {
+  const groups = Map.groupBy(entries.filter((e) => e.name), (e) => e.name!);
+  if (groups.size < 2) return [];
+  return [...groups]
+    .map(([name, es]) => {
+      const busy = es.flatMap((e) => diagnose(e.result).busy?.ping ?? []);
+      return {
+        name, count: es.length, busy: busy.length ? median(busy) : null,
+        download: median(es.map((e) => e.result.download)), upload: median(es.map((e) => e.result.upload)),
+      };
+    })
+    .sort((a, b) => b.download - a.download);
+}
+
+/** Quoted, and never something a spreadsheet would run as a formula. */
+const csvText = (s: string) => `"${/^[=+\-@]/.test(s) ? "'" : ""}${s.replaceAll('"', '""')}"`;
+
 export function toCsv(entries: Entry[]): string {
   const header = [
     "time_utc", "download_mbps", "upload_mbps", "ping_ms", "jitter_ms", "ping_max_ms", "ping_spikes", "ping_count",
-    "ping_while_downloading_ms", "ping_while_uploading_ms", "busy_ping_grade", "streaming", "video_calls", "online_games",
+    "ping_while_downloading_ms", "ping_while_uploading_ms", "busy_ping_grade", "streaming", "video_calls", "online_games", "name",
   ];
-  const rows = entries.map(({ at, result: r }) => {
+  const rows = entries.map(({ at, result: r, name }) => {
     const d = diagnose(r);
     return [
       new Date(at).toISOString(), round(r.download), round(r.upload), round(r.ping.median), round(r.ping.jitter),
       round(r.ping.max), r.ping.spikes, r.ping.count, r.downloadPing ? round(r.downloadPing.median) : "",
       r.uploadPing ? round(r.uploadPing.median) : "", d.busy?.grade ?? "", ...d.ratings.map((x) => x.level),
+      name ? csvText(name) : "",
     ];
   });
   return [header, ...rows].map((row) => row.join(",")).join("\r\n") + "\r\n";

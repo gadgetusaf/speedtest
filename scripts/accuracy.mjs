@@ -1,5 +1,5 @@
 // Compares the engine with iperf3 over simulated links, about 50 s per set.
-// Usage: node scripts/accuracy.mjs [basic|fast|bloat|rough] [chrome|firefox|simulator]
+// Usage: node scripts/accuracy.mjs [basic|fast|bloat|rough|http2] [chrome|firefox|simulator]
 // The simulator must already be booted; it runs one link at a time, so slower.
 import { execFile, spawn } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -33,11 +33,18 @@ const SETS = {
     { name: "Rough mobile", down: 30, up: 8, rtt: 80, rough: true, repeat: 4 },
     { name: "Rough Wi-Fi", down: 300, up: 100, rtt: 15, rough: true, repeat: 4 },
   ],
+  // Through an HTTPS proxy that speaks HTTP/2, like many real sites. Chrome only:
+  // it can be told to accept the proxy's test certificate.
+  http2: [
+    { name: "DSL", down: 10, up: 1, rtt: 40 },
+    { name: "Cable", down: 200, up: 20, rtt: 20 },
+    { name: "Gigabit", down: 940, up: 940, rtt: 10 },
+  ],
 };
 const BROWSERS = {
   chrome: {
     path: process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-    args: (dir, url) => ["--headless=new", "--disable-breakpad", `--user-data-dir=${dir}`, "--no-first-run", url],
+    args: (dir, url) => ["--headless=new", "--disable-breakpad", ...(setName === "http2" ? ["--ignore-certificate-errors"] : []), `--user-data-dir=${dir}`, "--no-first-run", url],
   },
   firefox: {
     path: process.env.FIREFOX ?? "/Applications/Firefox.app/Contents/MacOS/firefox",
@@ -49,7 +56,7 @@ const BROWSERS = {
 const [setName = "basic", browserName = "chrome"] = process.argv.slice(2);
 const links = SETS[setName]?.flatMap((l) => Array.from({ length: l.repeat ?? 1 }, () => ({ ...l })));
 const browser = BROWSERS[browserName];
-if (!links || !browser) throw new Error("Usage: accuracy.mjs [basic|fast|bloat|rough] [chrome|firefox|simulator]");
+if (!links || !browser) throw new Error("Usage: accuracy.mjs [basic|fast|bloat|rough|http2] [chrome|firefox|simulator]");
 // Each set has its own ports, so different sets can run side by side.
 const base = 18000 + Object.keys(SETS).indexOf(setName) * 50 + Object.keys(BROWSERS).indexOf(browserName) * 300;
 
@@ -89,7 +96,7 @@ async function iperf(port, reverse) {
 }
 
 async function engine(link, i) {
-  const url = `http://127.0.0.1:${link.web}/bench?auto&tag=link${i}`;
+  const url = `${setName === "http2" ? "https" : "http"}://127.0.0.1:${link.web}/bench?auto&tag=link${i}`;
   if (browserName === "simulator") await run("xcrun", ["simctl", "openurl", process.env.SIMULATOR ?? "booted", url]);
   else {
     const dir = join(tmp, `profile${i}`);
@@ -111,6 +118,11 @@ try {
   await run("go", ["build", "-o", tmp, "./..."], { cwd: "server" });
   server = start(join(tmp, "speedtest"), ["-bench", "-max-tests=0", "-tests-per-hour=0", "-addr", `127.0.0.1:${base}`]);
   await waitFor(server, /listening/);
+  let site = base;
+  if (setName === "http2") {
+    site = base + 1;
+    await waitFor(start(join(tmp, "h2proxy"), [`-listen=127.0.0.1:${site}`, `-target=127.0.0.1:${base}`]), /->/);
+  }
   // Each link gets its own bandwidth, so they can be measured at the same time.
   const throttle = (l, listen, target) =>
     waitFor(
@@ -130,7 +142,7 @@ try {
       l.web = base + 10 + i;
       l.iperf = base + 20 + i;
       start("iperf3", ["-s", "-B", "127.0.0.1", "-p", String(base + 30 + i)]);
-      await Promise.all([throttle(l, l.web, base), throttle(l, l.iperf, base + 30 + i)]);
+      await Promise.all([throttle(l, l.web, site), throttle(l, l.iperf, base + 30 + i)]);
     }),
   );
 
@@ -177,6 +189,7 @@ try {
       probes: Math.min(...runs.map((x) => Math.min(x.result.downloadPing?.count ?? 0, x.result.uploadPing?.count ?? 0))),
     });
   }
+  if (measured.some((m) => m.result.shared)) console.log("WebSockets didn't work, so transfers shared a connection");
   console.table(speeds);
   console.table(pings);
 } catch (e) {

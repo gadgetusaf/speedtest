@@ -6,7 +6,11 @@
   import { diagnose } from "./diagnose.ts";
   import { dateTime, ms, refusalText, speed } from "./format.ts";
   import History from "./History.svelte";
-  import { compare, type Entry, fromHash, load, save, settle } from "./record.ts";
+  import NameTest from "./NameTest.svelte";
+  import { loadPlan, NO_PLAN, type Plan, planText, savePlan } from "./plan.ts";
+  import PlanForm from "./PlanForm.svelte";
+  import { compare, type Entry, fromHash, load, save, settle, tidyName } from "./record.ts";
+  import Repeat from "./Repeat.svelte";
   import Share from "./Share.svelte";
 
   const WARMUP = 2;
@@ -24,17 +28,26 @@
   let download = $state.raw<Point[]>([]);
   let upload = $state.raw<Point[]>([]);
   let wasHidden = $state(false);
+  let shared = $state(false);
+  let plan = $state.raw(readPlan());
+  let repeating = $state(false);
   let abort: AbortController | null = null;
   let main = $state<HTMLButtonElement>();
 
   const running = $derived(phase !== null);
   const shown = $derived(running ? null : (linked ?? latest));
   const result = $derived(shown?.result ?? null);
-  const diagnosis = $derived(result && diagnose(result));
   /** Opened from a link or the history, not just measured. */
   const opened = $derived(shown !== null && shown === linked && shown.at !== latest?.at);
-  const mine = $derived(shown !== null && history.some((e) => e.at === shown.at));
-  const comparison = $derived(shown && mine ? compare(shown, history) : null);
+  /** The one on screen as saved, with its name; undefined if it isn't ours. */
+  const saved = $derived(shown ? history.find((e) => e.at === shown.at) : undefined);
+  const mine = $derived(saved !== undefined);
+  const comparison = $derived(saved ? compare(saved, history) : null);
+  // Someone else's result says nothing about this person's plan.
+  const planFor = $derived(opened && !mine ? NO_PLAN : plan);
+  const diagnosis = $derived(result && diagnose(result, planFor));
+  const reached = $derived(result && planText(result, planFor));
+  const names = $derived([...new Set(history.flatMap((e) => e.name ?? []))]);
   const speeds = $derived(result ?? live);
   const status = $derived(
     phase === "ping" ? "Measuring ping…"
@@ -59,6 +72,27 @@
       return [];
     }
   }
+  function readPlan(): Plan {
+    try {
+      return loadPlan(localStorage);
+    } catch {
+      return NO_PLAN;
+    }
+  }
+  function setPlan(p: Plan) {
+    plan = p;
+    try {
+      savePlan(localStorage, p);
+    } catch {
+      // It still works until the page is closed.
+    }
+  }
+  function rename(at: number, text: string) {
+    const name = tidyName(text);
+    setHistory(loadOr(history).map((e) => (e.at === at ? { at, result: e.result, ...(name && { name }) } : e)));
+  }
+  /** What is saved now, as another tab may have changed it. */
+  const loadOr = (fallback: Entry[]) => (saveFailed ? fallback : loadHistory());
   function setHistory(entries: Entry[]) {
     const gone = (e: Entry) => history.some((h) => h.at === e.at) && !entries.some((h) => h.at === e.at);
     if (linked && gone(linked)) clearLink(); // it was deleted while open
@@ -75,8 +109,22 @@
     linked = undefined;
   }
 
-  async function toggle() {
-    if (abort) return abort.abort();
+  function toggle() {
+    if (!abort) return void run();
+    repeating = false;
+    abort.abort();
+  }
+  /** Repeated tests carry on the name given to the one before. */
+  async function repeat() {
+    const ok = await run(repeats > 0 ? history[0]?.name : undefined);
+    if (ok) repeats++;
+    return ok;
+  }
+  let repeats = 0;
+  $effect(() => { if (!repeating) repeats = 0; });
+
+  /** Runs a test and says whether it finished. */
+  async function run(name?: string): Promise<boolean> {
     const controller = (abort = new AbortController());
     clearLink();
     phase = "ping";
@@ -86,6 +134,7 @@
     download = [];
     upload = [];
     wasHidden = document.hidden;
+    shared = false;
     try {
       const r = await runSpeedTest({
         warmup: WARMUP,
@@ -100,15 +149,18 @@
         },
       });
       clearLink(); // a history link may have been clicked meanwhile
-      latest = settle({ at: Date.now(), result: r });
+      shared = r.shared ?? false;
+      latest = settle({ at: Date.now(), result: r, ...(name && { name }) });
       // Read again first: another tab may have added a test.
-      setHistory([latest, ...loadHistory()]);
+      setHistory([latest, ...loadOr(history)]);
+      return true;
     } catch (e) {
       live = { ping: 0, download: 0, upload: 0 };
       message = controller.signal.aborted
         ? "Test stopped."
         : e instanceof RefusedError ? refusalText(e.refusal)
         : `The test couldn't finish (${(e as Error).message}). Check your connection and try again.`;
+      return false;
     } finally {
       phase = null;
       abort = null;
@@ -144,13 +196,14 @@
     <button bind:this={main} class={{ running }} onclick={toggle}>{running ? "Stop" : opened ? "Test my connection" : result || message ? "Run again" : "Start test"}</button>
     <p class="status" role="status">{status}</p>
     <p class="fine">
-      {#if result && !opened && wasHidden}
-        This page was in the background for part of the test, so the result may be low.
+      {#if result && !opened}
+        {#if shared}This site's setup put the whole test on one connection, so fast speeds may read low and busy ping high.{/if}
+        {#if wasHidden}This page was in the background for part of the test, so the result may be low.{/if}
       {:else if !running && !result}
         Fast connections can use several GB of data per test.
       {/if}
     </p>
-    {#if shown}{#key shown}<Share entry={shown} />{/key}{/if}
+    {#if shown}{#key shown}<Share entry={shown} />{#if saved}<NameTest name={saved.name ?? ""} known={names} onchange={(name) => rename(saved.at, name)} />{/if}{/key}{/if}
   </section>
   {#if diagnosis}
     <section class="diagnosis" aria-labelledby="diagnosis">
@@ -178,6 +231,7 @@
   <section class="results" aria-labelledby="results">
     <h2 id="results">Results</h2>
     {#if comparison && !opened}<p class="compare">{comparison}</p>{/if}
+    {#if reached}<p class="compare">{reached}</p>{/if}
     <dl>
       {#each rows as r (r.name)}
         <div>
@@ -187,11 +241,16 @@
         </div>
       {/each}
     </dl>
+    {#if !opened || mine}<PlanForm {plan} onchange={setPlan} />{/if}
   </section>
   <section class="results" aria-labelledby="history">
     <h2 id="history">Your tests</h2>
     {#if saveFailed}<p class="fine">This browser won't let the page save anything, so these will be gone when you close it.</p>{/if}
     <History entries={history} current={shown?.at ?? null} onchange={setHistory} />
+  </section>
+  <section class="results" aria-labelledby="repeat">
+    <h2 id="repeat">Repeat the test</h2>
+    <Repeat last={history[0]?.result ?? null} {running} run={repeat} bind:active={repeating} />
   </section>
   <footer><a href="/privacy">Privacy policy</a></footer>
 </main>
