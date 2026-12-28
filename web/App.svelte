@@ -1,11 +1,13 @@
 <script lang="ts">
   import { RefusedError, runSpeedTest, type Latency, type Phase } from "../engine/index.ts";
+  import { restore, restoredText, toBackup } from "./backup.ts";
   import Gauge from "./Gauge.svelte";
   import SpeedChart, { type Point } from "./SpeedChart.svelte";
   import Diagnosis from "./Diagnosis.svelte";
   import { diagnose, fair } from "./diagnose.ts";
   import { dateTime, ms, refusalText, speed } from "./format.ts";
   import History from "./History.svelte";
+  import Insights from "./Insights.svelte";
   import NameTest from "./NameTest.svelte";
   import { loadPlan, NO_PLAN, type Plan, planText, savePlan } from "./plan.ts";
   import PlanForm from "./PlanForm.svelte";
@@ -13,6 +15,7 @@
   import Repeat from "./Repeat.svelte";
   import { site } from "./site.ts";
   import Share from "./Share.svelte";
+  import WifiCheck from "./WifiCheck.svelte";
 
   const WARMUP = 2;
   const DURATION = 8;
@@ -104,6 +107,13 @@
       saveFailed = true;
     }
   }
+  function restoreBackup(text: string): string {
+    const r = restore(text, loadOr(history));
+    if (r?.added) setHistory(r.entries);
+    // A plan entered here is newer than one in a file.
+    if (r && !plan.download && !plan.upload) setPlan(r.plan);
+    return restoredText(r);
+  }
   function clearLink() {
     if (linked === undefined) return;
     window.history.replaceState(null, "", location.pathname + location.search);
@@ -115,6 +125,7 @@
     repeating = false;
     abort.abort();
   }
+  const runCheck = async (name: string) => ((await run(name)) ? latest : null);
   /** Repeated tests carry on the name given to the one before. */
   async function repeat() {
     const ok = await run(repeats > 0 ? history[0]?.name : undefined);
@@ -249,11 +260,21 @@
   <section class="results" aria-labelledby="history">
     <h2 id="history">Your tests</h2>
     {#if saveFailed}<p class="fine">This browser won't let the page save anything, so these will be gone when you close it.</p>{/if}
-    <History entries={history} current={shown?.at ?? null} onchange={setHistory} />
+    <History entries={history} current={shown?.at ?? null} onchange={setHistory} backup={() => toBackup(history, plan)} onrestore={restoreBackup} />
+  </section>
+  {#if history.length > 0}
+    <section class="results" aria-labelledby="times">
+      <h2 id="times">When it's slow</h2>
+      <Insights entries={history} {plan} />
+    </section>
+  {/if}
+  <section class="results" aria-labelledby="wifi">
+    <h2 id="wifi">Wi-Fi check</h2>
+    <WifiCheck entries={history} {plan} busy={running || repeating} {message} run={runCheck} stop={() => abort?.abort()} />
   </section>
   <section class="results" aria-labelledby="repeat">
     <h2 id="repeat">Repeat the test</h2>
-    <Repeat last={history[0]?.result ?? null} {running} run={repeat} bind:active={repeating} />
+    <Repeat last={history[0]?.result ?? null} {running} blocked={running} run={repeat} bind:active={repeating} />
   </section>
   <footer><a href="/privacy">Privacy policy</a></footer>
 </main>

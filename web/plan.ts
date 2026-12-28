@@ -16,16 +16,21 @@ const KEY = "speedtest.plan";
 type Store = Pick<Storage, "getItem" | "setItem">;
 const clean = (v: unknown) => (typeof v === "number" && v > 0 && v <= 1_000_000 ? v : 0);
 
+/** Files and storage can hold anything. */
+export function cleanPlan(from: unknown): Plan {
+  const p = from as Partial<Plan> | null | undefined;
+  return { download: clean(p?.download), upload: clean(p?.upload) };
+}
+
 export function loadPlan(store: Store): Plan {
   try {
-    const p = JSON.parse(store.getItem(KEY) ?? "null") as Partial<Plan> | null;
-    return { download: clean(p?.download), upload: clean(p?.upload) };
+    return cleanPlan(JSON.parse(store.getItem(KEY) ?? "null"));
   } catch {
     return NO_PLAN;
   }
 }
 export function savePlan(store: Store, p: Plan): void {
-  store.setItem(KEY, JSON.stringify({ download: clean(p.download), upload: clean(p.upload) }));
+  store.setItem(KEY, JSON.stringify(cleanPlan(p)));
 }
 
 /** The part of the plan a test reached, such as 0.69; null if unknown. */

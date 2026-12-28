@@ -6,11 +6,13 @@
     /** The newest result, to estimate data use. */
     last: Result | null;
     running: boolean;
+    /** Something else is using the connection. */
+    blocked: boolean;
     /** Runs a test and says whether it finished. */
     run: () => Promise<boolean>;
     active: boolean;
   }
-  let { last, running, run, active = $bindable() }: Props = $props();
+  let { last, running, blocked, run, active = $bindable() }: Props = $props();
 
   let minutes = $state(30);
   let next = $state(0);
@@ -54,7 +56,7 @@
 <p class="note">See when your connection slows down. Keep this page open and your device awake. It stops after {HOURS} hours.</p>
 <div class="row">
   <label>Every <select bind:value={minutes} disabled={active}>{#each CHOICES as c (c)}<option value={c}>{c} minutes</option>{/each}</select></label>
-  <button class="quiet" onclick={toggle}>{active ? "Stop repeating" : "Start repeating"}</button>
+  <button class="quiet" disabled={blocked && !active} onclick={toggle}>{active ? "Stop repeating" : "Start repeating"}</button>
 </div>
 {#if !active && last}<p class="note">{dataText(last, minutes)}</p>{/if}
 <p class="note" role="status">

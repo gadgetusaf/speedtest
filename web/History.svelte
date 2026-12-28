@@ -2,6 +2,7 @@
   import { tick } from "svelte";
   import { download } from "./card.ts";
   import { diagnose } from "./diagnose.ts";
+  import { MAX_FILE, restoredText } from "./backup.ts";
   import { dateTime, fileStamp, ms, speed } from "./format.ts";
   import { byName, type Entry, toCsv, toHash } from "./record.ts";
   import { site } from "./site.ts";
@@ -12,8 +13,11 @@
     /** `at` of the entry on screen, if it is in the list. */
     current: number | null;
     onchange: (entries: Entry[]) => void;
+    backup: () => string;
+    /** Adds a backup's tests and says what happened. */
+    onrestore: (text: string) => string;
   }
-  let { entries, current, onchange }: Props = $props();
+  let { entries, current, onchange, backup, onrestore }: Props = $props();
 
   const FIRST = 10;
   let all = $state(false);
@@ -22,12 +26,15 @@
 
   const groups = $derived(byName(entries));
 
+  let restored = $state("");
+  let file = $state<HTMLInputElement>();
   let undoButton = $state<HTMLButtonElement>();
   let table = $state<HTMLTableElement>();
 
   // The button just pressed disappears, so move focus rather than lose it.
   async function remove(gone: Entry[]) {
     removed = gone;
+    restored = "";
     onchange(entries.filter((e) => !gone.includes(e)));
     await tick();
     undoButton?.focus({ preventScroll: true });
@@ -39,11 +46,23 @@
     await tick();
     (table?.querySelector<HTMLElement>(`[data-at="${back}"]`) ?? table?.querySelector("a"))?.focus({ preventScroll: true });
   }
+  async function pick(input: HTMLInputElement) {
+    const f = input.files?.[0];
+    if (!f) return;
+    removed = []; // undoing after this could add tests twice
+    try {
+      restored = f.size > MAX_FILE ? restoredText(null) : onrestore(await f.text());
+    } catch {
+      restored = "That file couldn't be opened. Nothing was changed.";
+    }
+    input.value = ""; // so the same file can be picked again
+  }
+  const saveBackup = () => download(new Blob([backup()], { type: "application/json" }), `speed-tests-backup-${fileStamp(Date.now())}.json`);
   const exportCsv = () => download(new Blob([toCsv(entries)], { type: "text/csv" }), `speed-tests-${fileStamp(Date.now())}.csv`);
 </script>
 
 <p class="note">
-  {entries.length > 0 ? "Saved only in this browser. Clearing your browsing data removes them." : "Tests you run will be listed here, saved only in this browser."}
+  {entries.length > 0 ? "Saved only in this browser. Clearing your browsing data removes them, and Safari may after a week without a visit, so back up any you want to keep." : "Tests you run will be listed here, saved only in this browser."}
 </p>
 
 {#if entries.length > 1}<TrendChart {entries} />{/if}
@@ -93,15 +112,21 @@
       {/each}
     </tbody>
   </table>
-  <div class="actions">
+{/if}
+<div class="actions">
+  {#if entries.length > 0}
     {#if entries.length > FIRST}
       <button class="quiet" onclick={() => (all = !all)}>{all ? `Show latest ${FIRST}` : `Show all ${entries.length}`}</button>
     {/if}
     <button class="quiet" onclick={exportCsv}>Export CSV</button>
-    <button class="quiet" onclick={() => remove(entries)}>Delete all</button>
-  </div>
-{/if}
+    <button class="quiet" onclick={saveBackup}>Back up</button>
+  {/if}
+  <button class="quiet" onclick={() => file?.click()}>Restore a backup</button>
+  <input bind:this={file} type="file" accept=".json,application/json" hidden onchange={(e) => pick(e.currentTarget)} />
+  {#if entries.length > 0}<button class="quiet" onclick={() => remove(entries)}>Delete all</button>{/if}
+</div>
 <p class="note" role="status">
+  {restored}
   {#if removed.length > 0}
     Deleted {removed.length === 1 ? "1 test" : `${removed.length} tests`}. <button bind:this={undoButton} class="undo" onclick={undo}>Undo</button>
   {/if}

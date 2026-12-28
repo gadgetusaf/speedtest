@@ -1,0 +1,26 @@
+import { median } from "../engine/stats.ts";
+import { DIRECTIONS, LOW_SHARE, type Plan } from "./plan.ts";
+import type { Entry } from "./record.ts";
+
+export const PERIODS = [{ days: 7, name: "Last 7 days" }, { days: 30, name: "Last 30 days" }, { days: 0, name: "All tests" }];
+export const within = (entries: Entry[], days: number, now: number) =>
+  days ? entries.filter((e) => e.at > now - days * 86_400_000 && e.at <= now) : entries;
+
+export interface Line {
+  name: string;
+  plan: number;
+  usual: number;
+  slowest: number;
+  /** Tests that got under LOW_SHARE of the plan; null without a plan. */
+  low: number | null;
+}
+export function summarize(entries: Entry[], plan: Plan): Line[] {
+  return DIRECTIONS.map((key) => {
+    const v = entries.map((e) => e.result[key]);
+    return {
+      name: key === "download" ? "Download" : "Upload", plan: plan[key], usual: median(v), slowest: Math.min(...v),
+      low: plan[key] > 0 ? v.filter((x) => x < plan[key] * LOW_SHARE).length : null,
+    };
+  });
+}
+export const slowest = (entries: Entry[], n = 10) => entries.toSorted((a, b) => a.result.download - b.result.download).slice(0, n);

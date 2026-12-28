@@ -1,0 +1,133 @@
+<script lang="ts">
+  import { tick } from "svelte";
+  import { dateTime, ms, speed } from "./format.ts";
+  import HoursChart from "./HoursChart.svelte";
+  import { slowTimes } from "./hours.ts";
+  import { LOW_SHARE, type Plan } from "./plan.ts";
+  import type { Entry } from "./record.ts";
+  import { PERIODS, slowest, summarize, within } from "./report.ts";
+  import { median } from "../engine/stats.ts";
+
+  let { entries, plan }: { entries: Entry[]; plan: Plan } = $props();
+
+  let chosen = $state("");
+  let days = $state(30);
+  /** When the report was opened; 0 while it's closed. */
+  let made = $state(0);
+  let heading = $state<HTMLElement>();
+  let opener = $state<HTMLElement>();
+
+  const names = $derived([...new Set(entries.flatMap((e) => e.name ?? []))].sort());
+  const name = $derived(names.includes(chosen) ? chosen : ""); // it may have been renamed
+  const picked = $derived(name ? entries.filter((e) => e.name === name) : entries);
+  const times = $derived(slowTimes(picked));
+  const inReport = $derived(made ? within(picked, days, made) : []);
+  /** The names, if there is more than one kind of test. */
+  function mixedNames(es: Entry[]): string[] {
+    const kinds = new Set(es.map((e) => e.name));
+    return kinds.size > 1 ? [...kinds].filter((n) => n !== undefined) : [];
+  }
+  const mixed = $derived(mixedNames(inReport));
+  const reportTimes = $derived(slowTimes(inReport));
+  const pct = (n: number) => `${Math.round(n * 100)}%`;
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+  async function open() {
+    made = Date.now();
+    await tick();
+    heading?.focus();
+  }
+  async function close() {
+    made = 0;
+    await tick();
+    opener?.focus();
+  }
+</script>
+
+<div class="screen">
+  {#if names.length}
+    <label>Tests to use
+      <select bind:value={() => name, (v) => (chosen = v)}><option value="">All</option>{#each names as n (n)}<option>{n}</option>{/each}</select>
+    </label>
+  {/if}
+  <p>{times.text}</p>
+  <HoursChart entries={picked} />
+  <p class="note">This site's server can have slow times too.{mixedNames(picked).length ? " Tests with different names are mixed here; pick one name for a fairer comparison." : ""}</p>
+  {#if !made}<button bind:this={opener} class="quiet" onclick={open}>Make a report for your provider</button>{/if}
+</div>
+
+{#if made}
+  <div class="screen row">
+    <label>Period <select bind:value={days}>{#each PERIODS as p (p.days)}<option value={p.days}>{p.name}</option>{/each}</select></label>
+    <button class="quiet" disabled={!inReport.length} onclick={() => print()}>Print or save as PDF</button>
+    <button class="quiet" onclick={close}>Close the report</button>
+  </div>
+  <article class="report" aria-labelledby="report">
+    <h3 id="report" bind:this={heading} tabindex="-1">Internet speed report</h3>
+    {#if inReport.length}
+      <p>
+        {inReport.length} {inReport.length === 1 ? "test" : "tests"}{name ? ` named “${name}”` : ""}, {dateTime(inReport.at(-1)!.at)} to {dateTime(inReport[0]!.at)} ({zone}).
+        {#if mixed.length}Includes tests named {mixed.map((n) => `“${n}”`).join(", ")}, so differences may come from the place, not the time.{/if}
+        {#if inReport.length < 5}More tests would make this report stronger.{/if}
+      </p>
+      <table>
+        <thead><tr><th scope="col">Mbps</th><th scope="col">Plan</th><th scope="col">Typical</th><th scope="col">Slowest</th><th scope="col">Under {pct(LOW_SHARE)} of plan</th></tr></thead>
+        <tbody>
+          {#each summarize(inReport, plan) as l (l.name)}
+            <tr>
+              <th scope="row">{l.name}</th><td>{l.plan ? speed(l.plan) : "–"}</td>
+              <td>{speed(l.usual)}{l.plan ? ` (${pct(l.usual / l.plan)})` : ""}</td><td>{speed(l.slowest)}</td>
+              <td>{l.low === null ? "–" : `${l.low} of ${inReport.length}`}</td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+      <p>Typical ping: {ms(median(inReport.map((e) => e.result.ping.median)))} ms.</p>
+      {#if !plan.download && !plan.upload}<p class="screen note">Enter your plan's speeds under Results to include them.</p>{/if}
+      <h4>Time of day</h4>
+      <p>{reportTimes.text}</p>
+      <HoursChart entries={inReport} table={false} />
+      <h4>Slowest downloads</h4>
+      <table>
+        <thead><tr><th scope="col">Time</th><th scope="col">Down Mbps</th><th scope="col">Up Mbps</th><th scope="col">Ping ms</th></tr></thead>
+        <tbody>
+          {#each slowest(inReport) as e (e.at)}
+            <tr><th scope="row">{dateTime(e.at)}</th><td>{speed(e.result.download)}</td><td>{speed(e.result.upload)}</td><td>{ms(e.result.ping.median)}</td></tr>
+          {/each}
+        </tbody>
+      </table>
+      <p class="note">Measured in a web browser at {location.host}, about 8 seconds each way over 5 connections. Typical means the median. Wi-Fi, other devices and the test server can lower results; tests on a cable are the strongest evidence.</p>
+    {:else}
+      <p>No tests in this period.</p>
+    {/if}
+  </article>
+{/if}
+
+<style>
+  .note { font-size: 0.875rem; color: var(--ink-2); max-width: 46rem; margin-block: 0.75rem; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin-block: 1rem; }
+  label { display: inline-flex; align-items: center; gap: 0.6rem; margin-bottom: 0.5rem; font-size: 0.875rem; color: var(--ink-2); }
+  .row label { margin: 0; }
+  select { max-width: 14rem; min-height: 2.5rem; padding: 0.4rem 0.6rem; font: inherit; font-size: 1rem; color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 0.5rem; }
+  .report { max-width: 46rem; padding: 1.25rem; background: var(--surface); border: 1px solid var(--grid); border-radius: 0.75rem; }
+  h3 { margin: 0 0 0.25rem; font-size: 1.25rem; font-weight: 600; }
+  h3:focus { outline: none; }
+  h4 { margin: 1.25rem 0 0.25rem; font-size: 0.9375rem; font-weight: 600; }
+  table { width: 100%; margin-block: 0.75rem; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { padding: 0.35rem 0.4rem; text-align: right; font-weight: 400; border-bottom: 1px solid var(--grid); }
+  th:first-child { text-align: left; padding-left: 0; }
+  thead th { font-size: 0.875rem; color: var(--ink-2); vertical-align: bottom; }
+  @media (max-width: 40rem) { .report { padding: 1rem; } table { font-size: 0.875rem; } }
+  /* With a report open, only the report prints, in light colors. */
+  @media print {
+    :global(:root:has(.report)) { color-scheme: light; background: none; font-size: 10pt; }
+    :global(:root:has(.report) main) { display: block; padding: 0; }
+    :global(:root:has(.report) main > :not(:has(.report))), :global(:root:has(.report) section:has(.report) > h2) { display: none; }
+    :global(:root:has(.report)) .screen { display: none; }
+    .report { max-width: none; padding: 0; border: 0; }
+    th, td { padding-block: 0.1rem; }
+    table { margin-block: 0.4rem; }
+    h4 { margin-top: 0.8rem; }
+    tr { break-inside: avoid; }
+  }
+</style>

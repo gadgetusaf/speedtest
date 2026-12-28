@@ -2,8 +2,9 @@
 
 Tests download, upload and ping, including ping while the connection is busy.
 Results can be named, compared with your internet plan, repeated on a timer,
-shared as a link or image, and exported. [docs/wave-5.md](docs/wave-5.md) has the
-latest plan.
+shared as a link or image, exported and backed up. A guided check tells slow Wi-Fi
+from a slow provider, and a printable report shows when the connection is slow.
+[docs/wave-6.md](docs/wave-6.md) has the latest plan.
 
     npm install
     npm start            # http://127.0.0.1:8080
