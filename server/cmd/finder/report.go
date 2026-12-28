@@ -66,7 +66,10 @@ func lasted(m ms) string {
 	return two(s/86400, "days", s/3600%24, "h")
 }
 
-const listed = 20
+const (
+	listed  = 20
+	settled = 30 // rounds before it is clear which steps answer
+)
 
 // report prints the last days in words.
 func report(out io.Writer, r results, days int, now time.Time) {
@@ -133,6 +136,10 @@ func report(out io.Writer, r results, days int, now time.Time) {
 			fmt.Fprintf(out, ", %.1f ms to your router", median(routerPings))
 		}
 		fmt.Fprintf(out, ". Lost pings: %.1f%%.\n", 100*float64(sum.Lost)/float64(sum.Rounds))
+	}
+	if sum.Rounds < settled {
+		fmt.Fprintln(out, "It has only just started, so it can't yet tell which steps it can check.")
+		return
 	}
 	for _, line := range limits(sum) {
 		fmt.Fprintln(out, line)

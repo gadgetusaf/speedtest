@@ -2,6 +2,7 @@
   import { tick } from "svelte";
   import { dateTime, ms, speed } from "./format.ts";
   import { dropouts, lasted, type Watch, watchText } from "./drops.ts";
+  import { faultText, type Found, providerOutages, since } from "./finder.ts";
   import HoursChart from "./HoursChart.svelte";
   import { slowTimes } from "./hours.ts";
   import { LOW_SHARE, type Plan } from "./plan.ts";
@@ -10,7 +11,7 @@
   import { site } from "./site.ts";
   import { median } from "../engine/stats.ts";
 
-  let { entries, plan, watches }: { entries: Entry[]; plan: Plan; watches: Watch[] } = $props();
+  let { entries, plan, watches, found }: { entries: Entry[]; plan: Plan; watches: Watch[]; found: Found | null } = $props();
 
   let chosen = $state("");
   let days = $state(30);
@@ -32,6 +33,7 @@
   const mixed = $derived(mixedNames(inReport));
   const watched = $derived(made ? watches.filter((w) => w.pings > 0 && (!days || w.start > made - days * 86_400_000)) : []);
   const longest = $derived(dropouts(watched).sort((a, b) => b.end - b.start - (a.end - a.start)).slice(0, 5));
+  const outages = $derived(made && found ? providerOutages(since(found, days, made)) : null);
   const reportTimes = $derived(slowTimes(inReport));
   const pct = (n: number) => `${Math.round(n * 100)}%`;
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -48,22 +50,39 @@
   }
 </script>
 
+{#snippet finderOutages()}
+  {#if outages}
+    <h4>Outages by location</h4>
+    <p>{outages.text}</p>
+    {#if outages.longest.length}
+      <table>
+        <thead><tr><th scope="col">Longest outages</th><th scope="col">Where</th><th scope="col">Lasted</th></tr></thead>
+        <tbody>{#each outages.longest as o (o.start)}<tr><th scope="row">{dateTime(o.start)}</th><td>{faultText(o)}</td><td>{lasted(o.end - o.start)}</td></tr>{/each}</tbody>
+      </table>
+    {/if}
+  {/if}
+{/snippet}
+
 <div class="screen">
   {#if names.length}
     <label>Tests to use
       <select bind:value={() => name, (v) => (chosen = v)}><option value="">All</option>{#each names as n (n)}<option>{n}</option>{/each}</select>
     </label>
   {/if}
+  {#if entries.length}
   <p>{times.text}</p>
   <HoursChart entries={picked} />
   <p class="note">This site's server can have slow times too.{mixedNames(picked).length ? " Tests with different names are mixed here; pick one name for a fairer comparison." : ""}</p>
+  {:else}
+  <p class="note">Run some tests to see when your connection is slow.</p>
+  {/if}
   {#if !made}<button bind:this={opener} class="quiet" onclick={open}>Make a report for your provider</button>{/if}
 </div>
 
 {#if made}
   <div class="screen row">
     <label>Period <select bind:value={days}>{#each PERIODS as p (p.days)}<option value={p.days}>{p.name}</option>{/each}</select></label>
-    <button class="quiet" disabled={!inReport.length} onclick={() => print()}>Print or save as PDF</button>
+    <button class="quiet" disabled={!inReport.length && !outages} onclick={() => print()}>Print or save as PDF</button>
     <button class="quiet" onclick={close}>Close the report</button>
   </div>
   <article class="report" aria-labelledby="report">
@@ -101,6 +120,7 @@
           </table>
         {/if}
       {/if}
+      {@render finderOutages()}
       <h4>Slowest downloads</h4>
       <table>
         <thead><tr><th scope="col">Time</th><th scope="col">Down Mbps</th><th scope="col">Up Mbps</th><th scope="col">Ping ms</th></tr></thead>
@@ -111,6 +131,9 @@
         </tbody>
       </table>
       <p class="note">Measured in a web browser at {site.name === "Speed test" ? "" : `${site.name}, `}{location.host}, about 8 seconds each way over 5 connections. Typical means the median. Wi-Fi, other devices and the test server can lower results; tests on a cable are the strongest evidence.</p>
+    {:else if outages}
+      <p>No speed tests in this period. Times are in {zone}.</p>
+      {@render finderOutages()}
     {:else}
       <p>No tests in this period.</p>
     {/if}

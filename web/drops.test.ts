@@ -122,7 +122,7 @@ test("watches are kept, and junk is dropped", () => {
   for (const bad of ["{", "5", "[5,null,{}]", '[{"start":5,"end":1,"pings":1,"usual":1,"paused":0,"drops":[]}]']) assert.deepEqual(loadWatches({ getItem: () => bad, setItem: () => {} }), []);
   const [odd] = loadWatches({ getItem: () => '[{"start":1,"end":5,"pings":1,"usual":1,"paused":0,"drops":[{"kind":"<b>"},null]}]', setItem: () => {} });
   assert.deepEqual(odd!.drops, []);
-  assert.deepEqual([400, 60_000, 3_600_000].map(lasted), ["1 s", "1 min", "1 h"]);
+  assert.deepEqual([400, 60_000, 3_600_000, 47 * 3_600_000, 48 * 3_600_000, 419.5 * 3_600_000].map(lasted), ["1 s", "1 min", "1 h", "47 h", "2 days", "17 days 11 h"]);
 });
 
 test("compares two tests", () => {

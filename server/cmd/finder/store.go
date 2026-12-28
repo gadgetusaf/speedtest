@@ -12,6 +12,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"time"
 )
@@ -52,6 +53,12 @@ type results struct {
 }
 
 func defaultDir() (string, error) {
+	if dir := os.Getenv("FINDER_DIR"); dir != "" { // the Docker image sets it
+		return dir, nil
+	}
+	if runtime.GOOS == "linux" && os.Geteuid() == 0 {
+		return "/var/lib/speedtest-finder", nil // where the installed one keeps them
+	}
 	base, err := os.UserConfigDir()
 	return filepath.Join(base, "speedtest-finder"), err
 }
@@ -172,7 +179,7 @@ func (s *store) prune(now time.Time) error {
 	for i := range r.Hours {
 		enc.Encode(entry{Hour: &r.Hours[i]})
 	}
-	if err := replace(filepath.Join(s.dir, logName), b.Bytes()); err != nil {
+	if err := replace(filepath.Join(s.dir, logName), b.Bytes(), 0o600); err != nil {
 		return err
 	}
 	s.pruned = now
@@ -183,8 +190,8 @@ func (s *store) prune(now time.Time) error {
 }
 
 // replace never leaves a half-written file behind.
-func replace(path string, b []byte) error {
-	f, err := os.OpenFile(path+".new", os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+func replace(path string, b []byte, mode os.FileMode) error {
+	f, err := os.OpenFile(path+".new", os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
 	if err != nil {
 		return err
 	}
@@ -245,7 +252,7 @@ func (s *store) now(h hour, o *outage) {
 		Hour   *hour   `json:"hour,omitempty"`
 	}{o, &h})
 	if err == nil {
-		err = replace(filepath.Join(s.dir, nowName), b)
+		err = replace(filepath.Join(s.dir, nowName), b, 0o600)
 	}
 	s.check(err)
 }

@@ -1,6 +1,8 @@
 <script lang="ts">
   import { RefusedError, runSpeedTest, type Latency, type Phase } from "../engine/index.ts";
   import { restore, restoredText, toBackup } from "./backup.ts";
+  import Finder from "./Finder.svelte";
+  import { type Found, loadFound, saveFound } from "./finder.ts";
   import Gauge from "./Gauge.svelte";
   import SpeedChart, { type Point } from "./SpeedChart.svelte";
   import Diagnosis from "./Diagnosis.svelte";
@@ -38,6 +40,7 @@
   let plan = $state.raw(readPlan());
   let repeating = $state(false);
   let watches = $state.raw(readWatches());
+  let found = $state.raw(readFound());
   let online = $state(true);
   let abort: AbortController | null = null;
   let main = $state<HTMLButtonElement>();
@@ -100,6 +103,22 @@
       saveWatches(localStorage, w);
     } catch {
       // Shown until the page is closed.
+    }
+  }
+  function readFound(): Found | null {
+    try {
+      return loadFound(localStorage);
+    } catch {
+      return null;
+    }
+  }
+  function setFound(f: Found | null): boolean {
+    found = f;
+    try {
+      saveFound(localStorage, f);
+      return true;
+    } catch {
+      return false;
     }
   }
   function setPlan(p: Plan) {
@@ -282,10 +301,10 @@
     {#if saveFailed}<p class="fine">This browser won't let the page save anything, so these will be gone when you close it.</p>{/if}
     <History entries={history} current={shown?.at ?? null} onchange={setHistory} backup={() => toBackup(history, plan)} onrestore={restoreBackup} />
   </section>
-  {#if history.length > 0}
+  {#if history.length > 0 || found}
     <section class="results" aria-labelledby="times">
       <h2 id="times">When it's slow</h2>
-      <Insights entries={history} {plan} {watches} />
+      <Insights entries={history} {plan} {watches} {found} />
     </section>
   {/if}
   <section class="results" aria-labelledby="wifi">
@@ -295,6 +314,10 @@
   <section class="results" aria-labelledby="monitor">
     <h2 id="monitor">Drop monitor</h2>
     <Monitor {watches} onchange={setWatches} testing={running} />
+  </section>
+  <section class="results" aria-labelledby="finder">
+    <h2 id="finder">Problem finder</h2>
+    <Finder {found} onchange={setFound} />
   </section>
   <section class="results" aria-labelledby="repeat">
     <h2 id="repeat">Repeat the test</h2>

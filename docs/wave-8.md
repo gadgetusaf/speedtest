@@ -1,7 +1,7 @@
 # Wave 8: find out whose fault it is
 
 Planned December 28, 2026. The problem finder and three smaller features, in build
-order. Feature 1 is built; the others aren't yet.
+order. Features 1 and 2 are built; the others aren't yet.
 
 ## 1. Problem finder
 
@@ -79,6 +79,9 @@ The provider report gets the provider's outages, with the router's state as evid
 - One command makes it start with the computer, and one removes it.
 - The programs aren't signed, so macOS and Windows may warn when one is downloaded with
   a browser. Signing costs money every year and is left out.
+- On a Mac and Linux the finder installs as a system service, which takes `sudo` once.
+  macOS keeps programs that start at login away from the router until someone allows it,
+  as a trial showed; services are exempt. It still runs without admin rights.
 - *Done when:* install, restart and removal work on macOS and Linux; the Windows build
   passes its tests on GitHub; and a damaged or hostile file changes nothing.
 

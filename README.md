@@ -118,25 +118,48 @@ The speed test's own logs never contain visitors' addresses. The privacy policy 
 ## Problem finder
 
 A separate program for a computer at home that is always on. It checks the router, the
-provider, the internet and name lookups, and says which one failed. For now it has
-to be built from the code:
+provider, the internet and name lookups, and says which one failed. Its results can be
+opened on the speed test page, which adds the provider's outages to the report.
 
-    cd server
-    go build -o finder ./cmd/finder
-    ./finder check       # each step once, now
-    ./finder run         # watch until stopped with Ctrl+C
-    ./finder report      # what it found
-    ./finder export      # the same as a file
+On a Mac or Linux, in a terminal. The first line is for a Mac with an Apple processor;
+instead of `macos-arm64` it can be `macos-intel`, `linux-amd64`, `linux-arm64` or
+`linux-arm` (older Raspberry Pi):
+
+    curl -fL -o finder https://github.com/gadgetusaf/speedtest/releases/download/finder/finder-macos-arm64
+    chmod +x finder
+    ./finder check             # each step once, now
+    sudo ./finder install      # start it now, and with the computer
+
+On Windows, in PowerShell:
+
+    curl.exe -fL -o finder.exe https://github.com/gadgetusaf/speedtest/releases/download/finder/finder-windows-amd64.exe
+    .\finder.exe install
+
+Then `./finder report` prints what it found, and `./finder export` writes the file to open on the
+page. On Linux both need `sudo`. `uninstall` removes it and keeps the results. Installing
+again with a newer download updates it; repeat any options.
+
+Linux home servers can use Docker instead. Docker on a Mac or Windows computer can't see
+the home network, so use the program there.
+
+    docker run -d --name finder --restart unless-stopped --network host \
+      --cap-drop ALL --cap-add NET_RAW -e TZ=America/New_York -v finder:/data \
+      ghcr.io/gadgetusaf/speedtest-finder
+    docker exec finder /finder report
+    docker exec finder /finder export -o - > finder-results.json
 
 - Use a cable if you can: over Wi-Fi it can't tell bad Wi-Fi from a broken router.
 - If the computer sends its internet traffic through a VPN, the provider is hidden and
   the finder says so.
-- `-site=https://speedtest.example.com/healthz` also watches your own site.
+- `-site=https://speedtest.example.com/healthz` after `install`, `run` or `check` also
+  watches your own site.
 - It pings Cloudflare, Google and Quad9, which see your address, and looks up made-up names
   under `example.com`. It uses about 15 MB a day, opens no port and sends results nowhere.
-- Results stay in your user's settings folder for 90 days; `-dir` changes where.
-- Linux may need `sudo sysctl -w net.ipv4.ping_group_range="0 2147483647"` first; the
-  finder says so if it does. It only looks at IPv4.
+- Results are updated once a minute and kept for 90 days.
+- The programs aren't signed. Downloaded with a browser instead of the commands above,
+  macOS and Windows warn about them. `SHA256SUMS` beside the downloads has their checksums.
+- `./finder run` watches without installing. On Linux that may need
+  `sudo sysctl -w net.ipv4.ping_group_range="0 2147483647"` first. It only looks at IPv4.
 
 ## Development
 
@@ -157,9 +180,10 @@ in the terminal. Anyone on the same network can reach it while it runs.
 
 - `engine/`: measurement engine, runs in a Web Worker
 - `server/`: Go server; the built page is embedded in its binary
-- `.github/workflows/check.yml`: tests every push; from `main`, also publishes the image
+- `.github/workflows/check.yml`: tests every push; from `main`, also publishes the images
+  and the finder's downloads
 - `server/cmd/finder/`: the problem finder; `scripts/finder-net.sh` tests it on a small
-  simulated network in Docker
+  simulated network in Docker, and `scripts/finder-build.sh` builds the downloads
 - `server/cmd/throttle/`: proxy that imitates a slower link, dev only
 - `server/cmd/h2proxy/`: HTTPS proxy that speaks HTTP/2, dev only
 - `web/`: the page (Svelte, built with Vite)

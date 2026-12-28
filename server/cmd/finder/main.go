@@ -21,7 +21,9 @@ computer at home that is always on, preferably connected by cable.
   finder check     check each step once, now
   finder run       watch until stopped, and save what it finds
   finder report    print what it found
-  finder export    write what it found to a file
+  finder export    write what it found to a file, to open on the speed test page
+  finder install   start it now, and with this computer
+  finder uninstall stop it and remove it, but keep the results
 
 Options, after the command:
 `
@@ -43,9 +45,9 @@ func start(args []string) error {
 	}
 	fs := flag.NewFlagSet("finder", flag.ContinueOnError)
 	dir := fs.String("dir", "", "folder for the results (default: this user's settings folder)")
-	site := fs.String("site", "", "run, check: also watch this address, such as https://speedtest.example.com/healthz")
+	site := fs.String("site", "", "run, check, install: also watch this address, such as https://speedtest.example.com/healthz")
 	days := fs.Int("days", 30, "report: how many days to look back, up to 90")
-	out := fs.String("o", "finder-results.json", "export: the file to write")
+	out := fs.String("o", "finder-results.json", "export: the file to write, or - to print it")
 	fs.Usage = func() {
 		fmt.Fprint(fs.Output(), usage)
 		fs.PrintDefaults()
@@ -64,7 +66,14 @@ func start(args []string) error {
 	if *days < 1 {
 		return errors.New("-days must be at least 1")
 	}
+	installs := command == "install" || command == "uninstall"
+	if *dir != "" && installs {
+		return errors.New("an installed finder always uses its usual folder, so leave out -dir")
+	}
 	if *dir == "" {
+		if err := elsewhere(); err != nil && (command == "report" || command == "export") {
+			return err
+		}
 		d, err := defaultDir()
 		if err != nil {
 			return fmt.Errorf("%w; use -dir to say where to keep the results", err)
@@ -77,6 +86,12 @@ func start(args []string) error {
 		return check(realProber{*site}, *site != "")
 	case "run":
 		return run(*dir, *site)
+	case "install":
+		return install(*site)
+	case "uninstall":
+		return uninstall()
+	case "background": // how Windows starts an installed one
+		return background(*dir, *site)
 	case "report":
 		r, err := load(*dir, time.Now())
 		if err != nil {
@@ -96,7 +111,11 @@ func start(args []string) error {
 		if err != nil {
 			return err
 		}
-		if err := replace(*out, b); err != nil {
+		if *out == "-" {
+			_, err := os.Stdout.Write(append(b, '\n'))
+			return err
+		}
+		if err := replace(*out, b, 0o644); err != nil {
 			return err
 		}
 		fmt.Printf("Wrote %s\n", *out)

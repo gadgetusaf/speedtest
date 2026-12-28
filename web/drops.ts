@@ -159,13 +159,15 @@ export function saveWatches(store: Store, watches: Watch[]): void {
   store.setItem(KEY, JSON.stringify(keep));
 }
 
-/** 3 s, 1 min 5 s, 2 h 10 min. */
+/** 3 s, 1 min 5 s, 2 h 10 min, 3 days 4 h. */
 export function lasted(ms: number): string {
   const s = Math.max(1, Math.round(ms / 1000));
   if (s < 60) return `${s} s`;
   const m = Math.floor(s / 60);
   if (m < 60) return s % 60 ? `${m} min ${s % 60} s` : `${m} min`;
-  return m % 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m / 60} h`;
+  const h = Math.floor(m / 60);
+  if (h >= 48) return h % 24 ? `${Math.floor(h / 24)} days ${h % 24} h` : `${h / 24} days`;
+  return m % 60 ? `${h} h ${m % 60} min` : `${h} h`;
 }
 
 export const dropouts = (ws: Watch[]) => ws.flatMap((w) => w.drops.filter((d) => d.kind === "dropout"));

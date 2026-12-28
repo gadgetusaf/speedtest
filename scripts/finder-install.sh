@@ -1,0 +1,34 @@
+#!/bin/sh
+# Installs the problem finder on this computer, checks that it runs and restarts,
+# and removes it again. For GitHub's throwaway computers: it leaves results behind.
+set -eu
+[ -n "${CI:-}" ] || { echo "This changes the computer it runs on, so it only runs on GitHub."; exit 1; }
+cd "$(dirname "$0")/../server"
+case $(uname -s) in
+  Linux | Darwin) finder=./finder admin=sudo ;;
+  *) finder=./finder.exe admin= ;;
+esac
+go build -o $finder ./cmd/finder
+$admin $finder install -site 'https://example.com/?a=1&b=%20'
+sleep 70 # it saves once a minute
+report() { if [ "$(uname -s)" = Linux ]; then sudo $finder report; else $finder report; fi; }
+report | tee report.txt
+grep -q 'Watched for' report.txt
+grep -q 'No outages' report.txt
+
+echo "-- installing again must replace it, and keep the results"
+$admin $finder install | grep 'is running'
+report | grep 'Watched for'
+if [ -n "$admin" ]; then
+  echo "-- it must come back after a crash"
+  sudo pkill -9 -f '[s]peedtest-finder run'
+  sleep 25
+  pgrep -f '[s]peedtest-finder run'
+fi
+
+echo "-- removing"
+$admin $finder uninstall
+if [ -n "$admin" ]; then ! pgrep -f '[s]peedtest-finder run'; else ! tasklist | grep -i speedtest-finder; fi
+report | grep 'Watched for'
+$admin $finder uninstall # nothing left to do is fine
+rm -f $finder report.txt

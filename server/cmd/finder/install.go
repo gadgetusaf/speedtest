@@ -1,0 +1,136 @@
+package main
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"time"
+)
+
+// Each system has its own way to start a program with the computer. These are in
+// install_darwin.go, install_linux.go and install_windows.go:
+//
+//	allowed()              says why this user can't install, if so
+//	installedDir()         where the installed one keeps its results
+//	programPath()          where the installed copy goes
+//	begin(program, site)   starts it, now and with the computer
+//	end()                  undoes begin; fine if there is nothing to undo
+//	afterwards             how to see results, and anything else to know
+
+const service = "speedtest-finder"
+
+func install(site string) error {
+	if err := allowed(); err != nil {
+		return err
+	}
+	dir, err := installedDir()
+	if err != nil {
+		return err
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	program, err := programPath()
+	if err != nil {
+		return err
+	}
+	if err := end(); err != nil { // an older version
+		return err
+	}
+	for wait := 0; running(dir); wait++ {
+		if wait == 50 {
+			return errors.New("a finder is already running; stop it with Ctrl+C first")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if err := copyProgram(self, program); err != nil {
+		return err
+	}
+	if err := begin(program, site); err != nil {
+		return err
+	}
+	for wait := 0; !running(dir); wait++ {
+		if wait == 100 {
+			return fmt.Errorf("installed, but it didn't start. %s", afterwards)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	fmt.Printf("The finder is running, and will start with this computer.\n%s\n", afterwards)
+	return nil
+}
+
+func uninstall() error {
+	if err := allowed(); err != nil {
+		return err
+	}
+	dir, err := installedDir()
+	if err != nil {
+		return err
+	}
+	program, err := programPath()
+	if err != nil {
+		return err
+	}
+	if err := end(); err != nil {
+		return err
+	}
+	if err := os.Remove(program); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	fmt.Println("The finder is stopped and removed.")
+	if _, err := os.Stat(filepath.Join(dir, logName)); err == nil {
+		fmt.Printf("Its results are still in %s; delete that folder if you don't need them.\n", dir)
+	}
+	return nil
+}
+
+// running says if a finder is using the folder. It mustn't create anything there.
+func running(dir string) bool {
+	path := filepath.Join(dir, "lock")
+	if _, err := os.Stat(path); err != nil {
+		return false
+	}
+	unlock, err := lock(path)
+	if err == nil {
+		unlock()
+	}
+	return err != nil
+}
+
+// command runs one of the system's own tools, and passes on what it complains about.
+func command(name string, args ...string) error {
+	out, err := exec.Command(name, args...).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("%s: %w: %s", filepath.Base(name), err, bytes.TrimSpace(out))
+	}
+	return nil
+}
+
+// copyProgram copies only the contents, so a mark that the file was downloaded
+// stays behind.
+func copyProgram(from, to string) error {
+	if a, err := os.Stat(from); err == nil {
+		if b, err := os.Stat(to); err == nil && os.SameFile(a, b) {
+			return nil // installing the installed one again, with other options
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+		return err
+	}
+	in, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	b, err := io.ReadAll(in)
+	if err != nil {
+		return err
+	}
+	return replace(to, b, 0o755)
+}
