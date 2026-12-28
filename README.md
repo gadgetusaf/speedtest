@@ -13,21 +13,27 @@ Tests download, upload and ping, including ping while the connection is busy.
     docker build -t speedtest .
     docker run -p 8080:8080 speedtest
 
-Or with Compose, for a reverse proxy running directly on the same machine:
+Or with Compose, behind Traefik 3 in Docker:
 
     docker compose up -d --build
 
-It listens on `127.0.0.1:8080`. To change its settings, put any of these in a
-`.env` file next to `compose.yaml`:
+Settings go in a `.env` file next to `compose.yaml`. Only `DOMAIN` is required:
 
-    PORT=8080
+    DOMAIN=speed.example.com
+    PROXY_NETWORK=artifacts_netbird   # the Docker network Traefik is on
+    PORT=8080                         # on 127.0.0.1, for checks
     DAILY_GB=130
     OPERATOR='Example Co'
     CONTACT=hello@example.com
     HOSTING='Example Host, Germany'
 
-A proxy in a container can't reach `127.0.0.1` on the host. Put both containers
-on the same Docker network and point the proxy at `http://speedtest:8080`.
+Traefik needs an entrypoint called `websecure`, a certificate resolver called
+`letsencrypt`, and this in its file provider's config before the first start:
+
+    tls:
+      options:
+        http1:
+          alpnProtocols: [http/1.1]
 
 With `docker run`, options go after the image name, such as `speedtest -tests-per-hour=60`:
 
