@@ -1,0 +1,18 @@
+# Settings for one server go in a .env file next to this one; see the README.
+services:
+  speedtest:
+    build: .
+    image: speedtest
+    restart: unless-stopped
+    ports:
+      # Only this machine can connect, so visitors must come through the proxy.
+      - "127.0.0.1:${PORT:-8080}:8080"
+    command:
+      - "-daily-gb=${DAILY_GB:-0}"
+      - "-operator=${OPERATOR:-}"
+      - "-contact=${CONTACT:-}"
+      - "-hosting=${HOSTING:-}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m

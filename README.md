@@ -13,7 +13,23 @@ Tests download, upload and ping, including ping while the connection is busy.
     docker build -t speedtest .
     docker run -p 8080:8080 speedtest
 
-Options go after the image name, such as `speedtest -tests-per-hour=60`:
+Or with Compose, for a reverse proxy running directly on the same machine:
+
+    docker compose up -d --build
+
+It listens on `127.0.0.1:8080`. To change its settings, put any of these in a
+`.env` file next to `compose.yaml`:
+
+    PORT=8080
+    DAILY_GB=130
+    OPERATOR='Example Co'
+    CONTACT=hello@example.com
+    HOSTING='Example Host, Germany'
+
+A proxy in a container can't reach `127.0.0.1` on the host. Put both containers
+on the same Docker network and point the proxy at `http://speedtest:8080`.
+
+With `docker run`, options go after the image name, such as `speedtest -tests-per-hour=60`:
 
 | Option | Default | What it does |
 |---|---|---|
