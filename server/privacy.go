@@ -25,6 +25,7 @@ func privacyPage(static fs.FS, c Config) http.Handler {
 	t := template.Must(template.New("privacy").Parse(string(text)))
 	if err := t.Execute(&page, map[string]any{
 		"Operator": c.Operator, "Contact": c.Contact, "ContactLink": link, "Hosting": c.Hosting, "PerHour": c.PerHour,
+		"Proxied": c.TrustProxy, "ProxyLogs": c.ProxyLogs,
 	}); err != nil {
 		panic(err)
 	}

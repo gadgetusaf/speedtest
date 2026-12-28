@@ -22,7 +22,8 @@
 
       <h2>What we use when you run a test</h2>
       <p>Your browser and our server send each other random data and time how long it takes. The data has nothing to do with you or your files.</p>
-      <p>Like any website, our server sees your IP address, because it needs it to reply. {{if .PerHour}}We also use it to limit how many tests each network can run, which keeps the site working for everyone. For that, it stays in the server's memory for up to about an hour after your last test.{{else}}It stays in the server's memory for a few minutes at most.{{end}} We never write it to disk or link it to a result.</p>
+      <p>Like any website, our server sees your IP address, because it needs it to reply. {{if .PerHour}}We also use it to limit how many tests each network can run, which keeps the site working for everyone. For that, it stays in the server's memory for up to about an hour after your last test.{{else}}It stays in the server's memory for a few minutes at most.{{end}}</p>
+      {{if .Proxied}}<p>You reach the speed test through a proxy, which passes your connection on. {{if .ProxyLogs}}It records your IP address, the time, the pages requested and how much data was sent. These records are kept for {{.ProxyLogs}}.{{else}}It may keep its own records of your IP address, the time, the pages requested and how much data was sent.{{end}} The speed test itself never writes your address to disk or links it to a result.</p>{{else}}<p>We never write your address to disk or link it to a result.</p>{{end}}
       <p>We count totals for the whole site, such as the number of tests and the amount of data moved. These can't be traced to a person.</p>
 
       <h2>What stays in your browser</h2>
@@ -35,7 +36,7 @@
       <p>The page loads nothing from other companies.{{if .Hosting}} Our server is hosted by {{.Hosting}}. The host carries the site's traffic and may keep its own short-term records of it.{{else}} The company that hosts the server carries its traffic and may keep its own short-term records of it.{{end}}</p>
 
       <h2>Your rights</h2>
-      <p>Depending on where you live, you may have the right to see, correct or delete data about you, and to complain to your data protection authority. Apart from the address described above, which is soon deleted, we hold nothing about you. You can always contact us with questions.</p>
+      <p>Depending on where you live, you may have the right to see, correct or delete data about you, and to complain to your data protection authority. Apart from what's described above, we hold nothing about you. You can always contact us with questions.</p>
 
       <h2>Changes</h2>
       <p>If this policy changes, we'll update this page and the date at the top.</p>

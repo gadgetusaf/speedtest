@@ -12,6 +12,7 @@ services:
       - "-operator=${OPERATOR:-}"
       - "-contact=${CONTACT:-}"
       - "-hosting=${HOSTING:-}"
+      - "-proxy-logs=${PROXY_LOGS:-}"
     networks: [proxy]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]

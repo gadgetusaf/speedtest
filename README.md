@@ -26,12 +26,13 @@ Settings go in a `.env` file next to `compose.yaml`. All are optional:
     OPERATOR='Example Co'
     CONTACT=hello@example.com
     HOSTING='Example Host, Germany'
+    PROXY_LOGS='7 days'               # how long the proxy keeps visitors' addresses
 
 Point the proxy at `http://speedtest:8080`, or at `BIND_IP` and `PORT` if it isn't
 on that network. Don't use a public address or `0.0.0.0` for `BIND_IP` unless a
 firewall lets only the proxy in; Docker's published ports bypass `ufw`.
 What the proxy must do is listed below.
-Keep visitors' addresses out of its logs: the privacy policy says they aren't logged.
+Set `PROXY_LOGS` to match all of its logs: the privacy policy shows it to visitors.
 
 With `docker run`, options go after the image name, such as `speedtest -tests-per-hour=60`:
 
@@ -42,7 +43,7 @@ With `docker run`, options go after the image name, such as `speedtest -tests-pe
 | `-daily-gb` | no limit | Stops starting tests after this much data in a UTC day. Restarting resets the count. |
 | `-trust-proxy` | on | Reads visitors' addresses from `X-Forwarded-For`. Use `-trust-proxy=false` if visitors connect without a proxy, or they can fake their address and dodge the limits. |
 | `-metrics-addr` | off | Serves `/metrics` on another port, such as `:9090`. Never publish that port. |
-| `-operator`, `-contact`, `-hosting` | empty | Fill in the privacy policy at `/privacy`. |
+| `-operator`, `-contact`, `-hosting`, `-proxy-logs` | empty | Fill in the privacy policy at `/privacy`. Without `-proxy-logs`, it says a proxy may keep visitors' addresses. |
 
 `0` turns a limit off. Limits apply when a test starts, never halfway through.
 A test moves about 20 seconds' worth of the visitor's connection: roughly
@@ -75,7 +76,7 @@ format. Worth an alert:
 - `speedtest_tests_completed_total` falls well behind `speedtest_tests_started_total`:
   tests are failing, or visitors are stopping them
 
-Logs never contain visitors' addresses. The privacy policy promises that.
+The speed test's own logs never contain visitors' addresses. The privacy policy promises that.
 
 ## Development
 

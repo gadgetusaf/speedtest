@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -148,6 +149,31 @@ func TestPrivacyPage(t *testing.T) {
 	}
 	if status, h, _ := c.do("GET", "/privacy.html", nil); status != http.StatusMovedPermanently || h.Get("Location") != "/privacy" {
 		t.Errorf("template is exposed: %d", status)
+	}
+}
+
+// What the policy says about logged addresses has to match the setup.
+func TestPrivacyPolicyOnProxyLogs(t *testing.T) {
+	page, err := os.ReadFile("../web/privacy.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := fstest.MapFS{"privacy.html": {Data: page}}
+	for _, tc := range []struct {
+		c    Config
+		want string
+	}{
+		{Config{TrustProxy: true, ProxyLogs: "7 days"}, "These records are kept for 7 days."},
+		{Config{TrustProxy: true}, "It may keep its own records of your IP address"},
+		{Config{}, "We never write your address to disk"},
+	} {
+		_, _, body := serve(t, tc.c, files).do("GET", "/privacy", nil)
+		if !strings.Contains(body, tc.want) {
+			t.Errorf("%+v: policy lacks %q", tc.c, tc.want)
+		}
+		if tc.c.TrustProxy && strings.Contains(body, "We never write") {
+			t.Errorf("%+v: policy makes a promise for the proxy", tc.c)
+		}
 	}
 }
 

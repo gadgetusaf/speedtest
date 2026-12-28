@@ -29,6 +29,7 @@ func main() {
 	flag.StringVar(&c.Operator, "operator", "", "who runs this site, for the privacy policy")
 	flag.StringVar(&c.Contact, "contact", "", "email or https:// address, for the privacy policy")
 	flag.StringVar(&c.Hosting, "hosting", "", "hosting company and country, for the privacy policy")
+	flag.StringVar(&c.ProxyLogs, "proxy-logs", "", "how long the proxy keeps visitors' addresses, such as \"7 days\", for the privacy policy")
 	bench := flag.Bool("bench", false, "serve /bench, which logs results here (dev only)")
 	health := flag.String("health", "", "check that the server at this URL answers, then exit")
 	flag.Parse()

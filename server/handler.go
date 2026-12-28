@@ -35,6 +35,7 @@ type Config struct {
 	TrustProxy bool
 	// Shown in the privacy policy.
 	Operator, Contact, Hosting string
+	ProxyLogs                  string // how long the proxy keeps visitors' addresses
 }
 
 type api struct {
