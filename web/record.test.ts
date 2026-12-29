@@ -59,11 +59,11 @@ test("comparison uses the median of earlier tests", () => {
 
 test("CSV has one row per test and blanks for missing values", () => {
   const [header, row, end] = toCsv([entry(NOW)]).split("\r\n");
-  assert.equal(header!.split(",").length, 15);
-  assert.equal(row, "2026-12-28T09:30:00.000Z,94.21,18.1,22,0.25,31.5,1,20,41,,A,Good,Good,Fair,");
+  assert.equal(header!.split(",").length, 16);
+  assert.equal(row, "2026-12-28T09:30:00.000Z,94.21,18.1,22,0.25,31.5,1,20,41,,A,Good,Good,Fair,,");
   assert.equal(end, "");
   // A name mustn't break the file, or run as a formula in a spreadsheet.
-  assert.ok(toCsv([{ ...entry(NOW), name: '=1+"a",b' }]).endsWith(`,"'=1+""a"",b"\r\n`));
+  assert.ok(toCsv([{ ...entry(NOW), name: '=1+"a",b' }]).endsWith(`,"'=1+""a"",b",\r\n`));
 });
 
 test("names are saved but stay out of links", () => {

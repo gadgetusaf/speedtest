@@ -1,5 +1,6 @@
 import { median } from "../engine/stats.ts";
 import { speed } from "./format.ts";
+import { alone, type Crowded } from "./crowded.ts";
 import type { Entry } from "./record.ts";
 
 type Key = "download" | "upload";
@@ -17,13 +18,16 @@ export function byHour(entries: Entry[]): Hour[] {
 }
 export const hourName = (h: number) => new Date(2026, 0, 1, h).toLocaleTimeString(undefined, { hour: "numeric" });
 
-const PARTS = ["Nights", "Mornings", "Afternoons", "Evenings"];
+export const PARTS = ["Nights", "Mornings", "Afternoons", "Evenings"];
+export const partOf = (at: number) => PARTS[Math.floor(new Date(at).getHours() / 6)]!;
+/** On how many different days. */
+export const days = (es: Entry[]) => new Set(es.map((e) => new Date(e.at).toDateString())).size;
 /** Our own judgment: fewer tests than this could be one bad evening. */
 export const MIN_TESTS = 3;
 export const MIN_DAYS = 2;
 const GAP = 0.2;
 
-function quarter(es: Entry[], key: Key, q: number): number {
+export function quarter(es: Entry[], key: Key, q: number): number {
   const v = es.map((e) => e.result[key]).sort((a, b) => a - b);
   return v[Math.round((v.length - 1) * q)]!;
 }
@@ -44,9 +48,8 @@ function verdict(parts: { name: string; es: Entry[] }[], key: Key): { slow: bool
 }
 
 /** Says when the connection is slow, or what is missing to tell. */
-export function slowTimes(entries: Entry[]): { enough: boolean; text: string } {
-  const groups = Map.groupBy(entries, (e) => PARTS[Math.floor(new Date(e.at).getHours() / 6)]!);
-  const days = (es: Entry[]) => new Set(es.map((e) => new Date(e.at).toDateString())).size;
+export function slowTimes(entries: Entry[], crowded: Crowded): { enough: boolean; text: string } {
+  const groups = Map.groupBy(alone(entries, crowded), (e) => partOf(e.at));
   const parts = [...groups].map(([name, es]) => ({ name, es })).filter((p) => p.es.length >= MIN_TESTS && days(p.es) >= MIN_DAYS);
   if (parts.length < 2)
     return { enough: false, text: `Not enough tests to compare times of day yet. It takes ${MIN_TESTS} tests on at least ${MIN_DAYS} days in two parts of the day, such as mornings and evenings.` };

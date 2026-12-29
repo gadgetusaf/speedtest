@@ -136,3 +136,40 @@ func TestClientKey(t *testing.T) {
 		}
 	}
 }
+
+func TestCrowded(t *testing.T) {
+	g := newRegistry(Limits{})
+	now := time.Now()
+	begin := func() *speedTest { id, _ := g.begin("x", now); return g.tests[id] }
+	down := func(s *speedTest, n int64) { s.sent.Add(n); g.sent.Add(n) }
+	up := func(s *speedTest, n int64) { s.received.Add(n); g.received.Add(n) }
+
+	early := begin()
+	down(early, 1e9)
+	a := begin() // what came before it doesn't matter
+	if g.crowded(a) {
+		t.Error("crowded before anything moved")
+	}
+	down(a, 1e8)
+	up(a, 1e7)
+	if g.crowded(a) || !g.crowded(early) {
+		t.Error("a test alone has company, or one that wasn't alone doesn't")
+	}
+	b := begin()
+	down(b, 1e7)
+	if g.crowded(a) {
+		t.Error("9% counts as crowded")
+	}
+	down(b, 1e7)
+	if !g.crowded(a) {
+		t.Error("17% doesn't count as crowded")
+	}
+	// A little upload matters if ours is little too.
+	c, d := begin(), begin()
+	down(c, 1e9)
+	up(c, 1e6)
+	up(d, 1e6)
+	if !g.crowded(c) {
+		t.Error("shared upload wasn't noticed")
+	}
+}

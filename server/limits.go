@@ -37,9 +37,13 @@ var refusalReasons = []string{"busy", "client_busy", "hourly", "daily"}
 
 // speedTest is one visitor's test, from start to finish.
 type speedTest struct {
-	client   string
-	start    time.Time
-	received atomic.Int64
+	client string
+	start  time.Time
+	// Always counted before the server's totals, so that a test alone never
+	// seems to have company.
+	sent, received atomic.Int64
+	// The server's totals when it began.
+	sentBefore, receivedBefore int64
 	// Guarded by registry.mu.
 	seen      time.Time
 	transfers int
@@ -57,6 +61,8 @@ type registry struct {
 	sent, received     atomic.Int64
 	started, completed atomic.Int64
 
+	moves *movers
+
 	mu       sync.Mutex
 	tests    map[string]*speedTest
 	buckets  map[string]bucket
@@ -70,7 +76,7 @@ type registry struct {
 }
 
 func newRegistry(l Limits) *registry {
-	return &registry{limits: l, tests: map[string]*speedTest{}, buckets: map[string]bucket{}, refused: map[string]int64{}, monitorsBy: map[string]int{}}
+	return &registry{limits: l, moves: newMovers(), tests: map[string]*speedTest{}, buckets: map[string]bucket{}, refused: map[string]int64{}, monitorsBy: map[string]int{}}
 }
 
 func (g *registry) begin(client string, now time.Time) (string, *refusal) {
@@ -88,7 +94,7 @@ func (g *registry) begin(client string, now time.Time) (string, *refusal) {
 		return refuse(reason, 30*time.Second)
 	}
 	if g.limits.PerHour > 0 {
-		b := g.refill(client, now)
+		b := refill(g.buckets, client, g.limits.PerHour, now)
 		if b.tokens < 1-1e-6 { // rounding mustn't refuse someone who waited as told
 			return refuse("hourly", time.Duration((1-b.tokens)/float64(g.limits.PerHour)*float64(time.Hour)))
 		}
@@ -99,15 +105,28 @@ func (g *registry) begin(client string, now time.Time) (string, *refusal) {
 	raw := make([]byte, 16)
 	rand.Read(raw)
 	id := hex.EncodeToString(raw)
-	g.tests[id] = &speedTest{client: client, start: now, seen: now}
+	g.tests[id] = &speedTest{client: client, start: now, seen: now, sentBefore: g.sent.Load(), receivedBefore: g.received.Load()}
 	g.started.Add(1)
 	return id, nil
 }
 
+// othersShare is the part of the server's test traffic above which other tests
+// may have slowed this one. Our own judgment: about what tests differ by anyway.
+const othersShare = 0.1
+
+// crowded says if other tests moved much data during this one, either way.
+func (g *registry) crowded(t *speedTest) bool {
+	many := func(total, before int64, own *atomic.Int64) bool {
+		all := total - before // read before our own, see speedTest
+		return float64(all-own.Load()) >= othersShare*float64(all) && all > own.Load()
+	}
+	return many(g.sent.Load(), t.sentBefore, &t.sent) || many(g.received.Load(), t.receivedBefore, &t.received)
+}
+
 // refill returns the client's bucket as it stands now.
-func (g *registry) refill(client string, now time.Time) bucket {
-	full := float64(g.limits.PerHour)
-	b, ok := g.buckets[client]
+func refill(buckets map[string]bucket, client string, perHour int, now time.Time) bucket {
+	full := float64(perHour)
+	b, ok := buckets[client]
 	if !ok {
 		return bucket{full, now}
 	}
@@ -203,12 +222,13 @@ func (g *registry) finish(id string) {
 // sweep forgets finished tests, and clients whose allowance is full again.
 // The privacy policy relies on this: it is how addresses get deleted.
 func (g *registry) sweep(now time.Time) {
+	g.moves.sweep(now)
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.today(now) // starts a new day on time
 	maps.DeleteFunc(g.tests, func(_ string, t *speedTest) bool { return now.Sub(t.start) >= testLife })
 	maps.DeleteFunc(g.buckets, func(c string, _ bucket) bool {
-		return g.refill(c, now).tokens >= float64(g.limits.PerHour)
+		return refill(g.buckets, c, g.limits.PerHour, now).tokens >= float64(g.limits.PerHour)
 	})
 }
 

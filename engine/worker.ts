@@ -29,6 +29,7 @@ self.onmessage = async ({ data }: MessageEvent<Options>) => {
         downloadPing: download.ping,
         uploadPing: upload.ping,
         shared: shared && !sockets,
+        crowded: upload.crowded,
       },
     });
   } catch (e) {

@@ -131,7 +131,7 @@
   i.download { background: var(--download); }
   i.upload { background: var(--upload); }
   .plot { position: relative; margin-top: 0.5rem; min-width: 0; }
-  svg { display: block; touch-action: pan-y; }
+  svg { display: block; max-width: 100%; touch-action: pan-y; }
   text { fill: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
   .ytick { text-anchor: end; }
   .xtick, .note { text-anchor: middle; }

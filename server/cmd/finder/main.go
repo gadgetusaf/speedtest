@@ -19,6 +19,7 @@ const usage = `Finds out whose fault it is when the internet drops out. Leave it
 computer at home that is always on, preferably connected by cable.
 
   finder check     check each step once, now
+  finder lag       see for a minute where delay builds up during a speed test
   finder run       watch until stopped, and save what it finds
   finder report    print what it found
   finder export    write what it found to a file, to open on the speed test page
@@ -84,6 +85,13 @@ func start(args []string) error {
 	switch command {
 	case "check":
 		return check(realProber{*site}, *site != "")
+	case "lag":
+		if err := canPing(); err != nil {
+			return err
+		}
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		return showLag(ctx, realProber{}, os.Stdout)
 	case "run":
 		return run(*dir, *site)
 	case "install":

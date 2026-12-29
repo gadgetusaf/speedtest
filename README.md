@@ -2,7 +2,7 @@
 
 Tests download, upload and ping, including ping while the connection is busy.
 Results can be named, compared with your internet plan, repeated on a timer,
-shared as a link or image, exported and backed up. A guided check tells slow Wi-Fi
+shared as a link or image, exported, backed up and moved to another device. A guided check tells slow Wi-Fi
 from a slow provider, a drop monitor catches short outages, and a printable report
 shows when the connection is slow. It can be installed as an app and opens offline
 to saved tests. [docs/wave-8.md](docs/wave-8.md) has the latest plan.
@@ -23,9 +23,14 @@ Or with Compose, behind a reverse proxy in Docker:
     docker compose pull && docker compose up -d    # the image GitHub built and tested
     docker compose up -d --build                   # or build it here
 
-Settings go in a `.env` file next to `compose.yaml`. All are optional:
+Compose joins the Docker network your proxy is on, and stops if there is none by that
+name. `docker network ls` lists yours. If your proxy isn't in Docker, create one with
+`docker network create speedtest`. Put its name in a `.env` file next to `compose.yaml`:
 
-    PROXY_NETWORK=artifacts_netbird   # the Docker network the proxy is on
+    PROXY_NETWORK=speedtest           # without this: artifacts_netbird
+
+The other settings go in the same file, and are optional:
+
     BIND_IP=127.0.0.1                 # this machine's address to listen on
     PORT=8080                         # the port on that address
     DAILY_GB=130
@@ -78,6 +83,8 @@ Before putting it on the internet:
   visitor's connection. NetBird's added over 100 ms here. To check, compare `ping`
   to the server with the page's busy ping. If they differ a lot, use `-hide-busy-ping`.
 - The proxy must accept 4 MiB uploads (nginx allows 1 MB unless told otherwise).
+- Moving history to another device needs HTTPS, and a proxy that lets a request wait 20
+  seconds for its answer, as they normally do.
 - Without a proxy, check that visitors have different addresses inside the container. Docker
   Desktop hides them, and so can IPv6; then everyone shares one hourly limit. On
   Linux, `--network host` avoids this and is also fastest.
@@ -148,6 +155,12 @@ the home network, so use the program there.
     docker exec finder /finder report
     docker exec finder /finder export -o - > finder-results.json
 
+It also says in which hours pings got lost or slow, and where: at home, on the line or
+beyond. To see where delay builds up while the connection is busy, run `./finder lag` and
+start a speed test when it says so. It takes a minute, and works without installing.
+
+- Slow pings on the line often come from big downloads or uploads at home. The finder can't see
+  those, so they don't prove a fault of the provider. Lost pings are stronger evidence.
 - Use a cable if you can: over Wi-Fi it can't tell bad Wi-Fi from a broken router.
 - If the computer sends its internet traffic through a VPN, the provider is hidden and
   the finder says so.
@@ -187,6 +200,13 @@ in the terminal. Anyone on the same network can reach it while it runs.
 - `server/cmd/throttle/`: proxy that imitates a slower link, dev only
 - `server/cmd/h2proxy/`: HTTPS proxy that speaks HTTP/2, dev only
 - `web/`: the page (Svelte, built with Vite)
+
+`server/move.go` passes history from one device to another. The sending page makes a random
+80-bit code. Both browsers turn it into the name of a room on the server and an
+encryption key (PBKDF2, then AES-256-GCM); the code itself is never sent. The server
+passes the data straight through, up to 4 MiB, and keeps and logs nothing. A code
+works once, within 10 minutes. This doesn't protect against the server's owner changing
+the page itself.
 
 History is kept in the browser's local storage. A share link holds the whole
 result after the `#`, which browsers don't send to the server, so nothing is

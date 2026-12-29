@@ -2,16 +2,19 @@
   import { tick } from "svelte";
   import { dateTime, ms, speed } from "./format.ts";
   import { dropouts, lasted, type Watch, watchText } from "./drops.ts";
-  import { faultText, type Found, providerOutages, since } from "./finder.ts";
+  import { faultText, type Found, providerOutages, providerTroubles, since } from "./finder.ts";
+  import { alone, type Crowded } from "./crowded.ts";
   import HoursChart from "./HoursChart.svelte";
   import { slowTimes } from "./hours.ts";
   import { LOW_SHARE, type Plan } from "./plan.ts";
   import type { Entry } from "./record.ts";
   import { PERIODS, slowest, summarize, within } from "./report.ts";
   import { site } from "./site.ts";
+  import MonthsChart from "./MonthsChart.svelte";
+  import { trend } from "./trends.ts";
   import { median } from "../engine/stats.ts";
 
-  let { entries, plan, watches, found }: { entries: Entry[]; plan: Plan; watches: Watch[]; found: Found | null } = $props();
+  let { entries, crowded, plan, watches, found }: { entries: Entry[]; crowded: Crowded; plan: Plan; watches: Watch[]; found: Found | null } = $props();
 
   let chosen = $state("");
   let days = $state(30);
@@ -23,18 +26,23 @@
   const names = $derived([...new Set(entries.flatMap((e) => e.name ?? []))].sort());
   const name = $derived(names.includes(chosen) ? chosen : ""); // it may have been renamed
   const picked = $derived(name ? entries.filter((e) => e.name === name) : entries);
-  const times = $derived(slowTimes(picked));
+  const times = $derived(slowTimes(picked, crowded));
+  const kept = $derived(alone(picked, crowded));
+  const left = $derived(picked.length - kept.length);
+  const months = $derived(trend(picked, crowded));
   const inReport = $derived(made ? within(picked, days, made) : []);
   /** The names, if there is more than one kind of test. */
   function mixedNames(es: Entry[]): string[] {
     const kinds = new Set(es.map((e) => e.name));
     return kinds.size > 1 ? [...kinds].filter((n) => n !== undefined) : [];
   }
+  const slowed = $derived(inReport.filter((e) => crowded.has(e.at)).length);
   const mixed = $derived(mixedNames(inReport));
   const watched = $derived(made ? watches.filter((w) => w.pings > 0 && (!days || w.start > made - days * 86_400_000)) : []);
   const longest = $derived(dropouts(watched).sort((a, b) => b.end - b.start - (a.end - a.start)).slice(0, 5));
   const outages = $derived(made && found ? providerOutages(since(found, days, made)) : null);
-  const reportTimes = $derived(slowTimes(inReport));
+  const afterRouter = $derived(made && found ? providerTroubles(since(found, days, made), found) : "");
+  const reportTimes = $derived(slowTimes(inReport, crowded));
   const pct = (n: number) => `${Math.round(n * 100)}%`;
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
@@ -54,6 +62,7 @@
   {#if outages}
     <h4>Outages by location</h4>
     <p>{outages.text}</p>
+    {#if afterRouter}<p>{afterRouter}</p>{/if}
     {#if outages.longest.length}
       <table>
         <thead><tr><th scope="col">Longest outages</th><th scope="col">Where</th><th scope="col">Lasted</th></tr></thead>
@@ -71,8 +80,11 @@
   {/if}
   {#if entries.length}
   <p>{times.text}</p>
-  <HoursChart entries={picked} />
-  <p class="note">This site's server can have slow times too.{mixedNames(picked).length ? " Tests with different names are mixed here; pick one name for a fairer comparison." : ""}</p>
+  {#if kept.length}<HoursChart entries={kept} />{/if}
+  <p class="note">This site's server can have slow times too.{left ? ` ${left} ${left === 1 ? "test" : "tests"} made while others were testing ${left === 1 ? "is" : "are"} left out here.` : ""}{mixedNames(picked).length ? " Tests with different names are mixed here; pick one name for a fairer comparison." : ""}</p>
+  <h3 class="part">Month by month</h3>
+  <p>{months.text}{months.name && !name && names.length ? ` For tests named “${months.name}”, as you have most of those.` : ""}</p>
+  {#if months.months.length > 1}<MonthsChart months={months.months} />{/if}
   {:else}
   <p class="note">Run some tests to see when your connection is slow.</p>
   {/if}
@@ -91,6 +103,7 @@
       <p>
         {inReport.length} {inReport.length === 1 ? "test" : "tests"}{name ? ` named “${name}”` : ""}, {dateTime(inReport.at(-1)!.at)} to {dateTime(inReport[0]!.at)} ({zone}).
         {#if mixed.length}Includes tests named {mixed.map((n) => `“${n}”`).join(", ")}, so differences may come from the place, not the time.{/if}
+        {#if slowed}{slowed} of {inReport.length} ran while others were testing on the same server, which can lower results.{/if}
         {#if inReport.length < 5}More tests would make this report stronger.{/if}
       </p>
       <table>
@@ -109,7 +122,7 @@
       {#if !plan.download && !plan.upload}<p class="screen note">Enter your plan's speeds under Results to include them.</p>{/if}
       <h4>Time of day</h4>
       <p>{reportTimes.text}</p>
-      <HoursChart entries={inReport} table={false} />
+      <HoursChart entries={alone(inReport, crowded)} table={false} />
       {#if watched.length}
         <h4>Dropouts</h4>
         <p>{watchText(watched)}</p>
@@ -147,7 +160,8 @@
   .row label { margin: 0; }
   select { max-width: 14rem; min-height: 2.5rem; padding: 0.4rem 0.6rem; font: inherit; font-size: 1rem; color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 0.5rem; }
   .report { max-width: 46rem; padding: 1.25rem; background: var(--surface); border: 1px solid var(--grid); border-radius: 0.75rem; }
-  h3 { margin: 0 0 0.25rem; font-size: 1.25rem; font-weight: 600; }
+  .part { margin: 1.25rem 0 0.25rem; font-size: 0.9375rem; }
+  .report h3 { margin: 0 0 0.25rem; font-size: 1.25rem; font-weight: 600; }
   h3:focus { outline: none; }
   h4 { margin: 1.25rem 0 0.25rem; font-size: 0.9375rem; font-weight: 600; }
   table { width: 100%; margin-block: 0.75rem; border-collapse: collapse; font-variant-numeric: tabular-nums; }

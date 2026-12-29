@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { detailText, faultText, type Found, foundText, loadFound, merge, type Outage, providerOutages, readFinderFile, saveFound, sideOf, since } from "./finder.ts";
+import { detailText, faultText, type Found, foundText, type Kind, loadFound, merge, type Outage, type Place, places, providerOutages, providerTroubles, readFinderFile, saveFound, sideOf, since, type Steps, troubles, troubleText } from "./finder.ts";
 
 const T = 1_800_000_000_000 - (1_800_000_000_000 % 3_600_000);
 const H = 3_600_000;
@@ -75,4 +76,44 @@ test("results are kept", () => {
   saveFound(store, null);
   assert.equal(loadFound(store), null);
   for (const bad of ["{", "5", '{"hours":[1,[2]]}', '{"hours":5}']) assert.equal(loadFound({ ...store, getItem: () => bad }), null);
+});
+
+test("places loss and lag as the finder does", () => {
+  const cases = JSON.parse(readFileSync(new URL("../server/cmd/finder/testdata/placing.json", import.meta.url), "utf8")) as { name: string; hours: Steps[]; loss: string[]; lag: string[] }[];
+  assert.ok(cases.length > 10);
+  for (const c of cases)
+    for (const kind of ["loss", "lag"] as Kind[])
+      assert.deepEqual(places(c.hours, kind), c[kind].map((p) => (p || null) as Place | null), `${c.name}, ${kind}`);
+});
+
+test("says when and where pings get lost or slow", () => {
+  const calm = { steps: [[1800, 0, 0], [1800, 0, 0], [1800, 1, 0]], providerPing: 8 };
+  const line = { steps: [[1800, 0, 0], [1800, 50, 400], [1800, 52, 400]], providerPing: 8 };
+  // From midnight here, two days with bad evenings.
+  const midnight = new Date(2026, 5, 1).getTime();
+  const hours = Array.from({ length: 48 }, (_, i) => hour(0, { at: midnight + i * H, ...([19, 20].includes(i % 24) ? line : calm) }));
+  const f = readFinderFile(file({ made: midnight + 48 * H, hours }))!;
+  assert.equal(troubleText(f).join(" "), "In 4 of 48 hours at least 1% of pings got lost: 4 on the line to the provider. Mostly evenings. In 4 of 48 hours at least 5% of pings took 60 ms longer than usual: 4 on the line to the provider. Mostly evenings. Slow pings on the line often come from big downloads or uploads at home, not from the provider.");
+  assert.match(detailText(f), /^Typical ping 12 ms to the internet, 3\.0 ms to the router and 8\.0 ms to the provider, /);
+  assert.equal(troubles(since(f, 1, f.made), "loss", f).length, 2);
+  assert.match(providerTroubles(f), /^In 4 of 48 hours, at least 1% of pings got lost after the home router\. In 4 .* Heavy use at home can cause this too\.$/);
+  // Saved and read back, it is the same; an older finder's hours stay without.
+  const box = new Map<string, string>();
+  const store = { getItem: (k: string) => box.get(k) ?? null, setItem: (k: string, v: string) => void box.set(k, v), removeItem: (k: string) => void box.delete(k) };
+  saveFound(store, f);
+  assert.deepEqual(loadFound(store), f);
+  const old = readFinderFile(file())!;
+  assert.deepEqual(troubleText(old), []);
+  assert.equal(providerTroubles(old), "");
+  saveFound(store, old);
+  assert.deepEqual(loadFound(store), old);
+  // Through a VPN, what is after the router isn't blamed on the provider.
+  const vpn = readFinderFile(file({ hours: [hour(0, { vpn: 1800, provider: 0, steps: [[1800, 0, 0], [0, 0, 0], [1800, 60, 0]] })] }))!;
+  assert.equal(troubles(vpn, "loss")[0]!.side, "other");
+  assert.equal(providerTroubles(vpn), "");
+});
+
+test("drops counts that make no sense", () => {
+  for (const steps of [5, [], [[1, 2, 3]], [[1, 0, 0], [1, 0, 0], [1, 1, 1]], [[1, 0, 0], [1, 0, 0], ["1", 0, 0]], [[1, 0, 0], [1, 0, 0], [1.5, 0, 0]], [[1, 0, 0], [1, 0, 0], [-1, 0, 0]], [[1, 0, 0], [1, 0, 0], [1e9, 0, 0]]])
+    assert.deepEqual(readFinderFile(file({ hours: [hour(0, { steps })] }))!.hours, [hour(0)], JSON.stringify(steps));
 });

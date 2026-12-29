@@ -23,9 +23,10 @@ var publicServices = [3]netip.Addr{
 
 const (
 	pingWait   = time.Second
-	slowWait   = 4 * time.Second // for lookups and the owner's site
-	farthest   = 6               // steps in which the provider must show up
-	plentySize = 64              // steps for an ordinary ping
+	slowWait   = 4 * time.Second         // for lookups and the owner's site
+	serverWait = 1300 * time.Millisecond // per name server, so that three fit in slowWait
+	farthest   = 6                       // steps in which the provider must show up
+	plentySize = 64                      // steps for an ordinary ping
 )
 
 // network is how this computer is connected right now.
@@ -43,7 +44,7 @@ type prober interface {
 	router(a netip.Addr, second bool) (time.Duration, bool)
 	public(i int, second bool) (time.Duration, bool)
 	// step says if anyone answers that many steps away.
-	step(n int) bool
+	step(n int) (time.Duration, bool)
 	// findProvider returns how many steps away the provider begins, or 0.
 	findProvider(router netip.Addr) int
 	lookup() bool
@@ -117,9 +118,9 @@ func ask(a netip.Addr, second bool, ports ...uint16) (time.Duration, bool) {
 	return 0, false
 }
 
-func (realProber) step(n int) bool {
-	_, err := ping(publicServices[0], n, pingWait)
-	return err == nil
+func (realProber) step(n int) (time.Duration, bool) {
+	r, err := ping(publicServices[0], n, pingWait)
+	return r.rtt, err == nil
 }
 
 // Addresses that providers use inside their own network.
@@ -146,10 +147,35 @@ func (realProber) findProvider(router netip.Addr) int {
 
 // Go's own resolver, because the system's can't always tell "no such name", which
 // is a working answer, from no answer.
-var resolver = &net.Resolver{PreferGo: true}
+var resolver = newResolver((&net.Dialer{}).DialContext)
+
+type dialer func(ctx context.Context, network, address string) (net.Conn, error)
+
+// newResolver goes on to the next name server sooner than Go's usual 5 seconds,
+// as the system does too. One dead server of several is no outage.
+func newResolver(dial dialer) *net.Resolver {
+	return &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+		c, err := dial(ctx, network, address)
+		if u, ok := c.(*net.UDPConn); ok && err == nil {
+			return hasty{u}, nil // Go must still see that it carries packets
+		}
+		return c, err
+	}}
+}
+
+type hasty struct{ *net.UDPConn }
+
+func (h hasty) SetDeadline(t time.Time) error {
+	if soon := time.Now().Add(serverWait); t.After(soon) {
+		t = soon
+	}
+	return h.UDPConn.SetDeadline(t)
+}
 
 // lookup asks for a name that doesn't exist, so no saved answer can hide a failure.
-func (realProber) lookup() bool {
+func (realProber) lookup() bool { return lookup(resolver) }
+
+func lookup(resolver *net.Resolver) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), slowWait)
 	defer cancel()
 	_, err := resolver.LookupNetIP(ctx, "ip4", fmt.Sprintf("finder-%08x.example.com.", rand.Uint32()))

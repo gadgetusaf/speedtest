@@ -85,6 +85,7 @@ func (a *api) socketDownload(w http.ResponseWriter, r *http.Request) {
 		size := min(max(total/32, minFrame), maxFrame)
 		frame := net.Buffers{frameHeader(opBinary, size), payload[:size]}
 		n, err := frame.WriteTo(conn)
+		t.sent.Add(n)
 		a.sent.Add(n)
 		if err != nil {
 			return

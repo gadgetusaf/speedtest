@@ -60,6 +60,10 @@ func newHandler(static fs.FS, c Config) (http.Handler, *registry) {
 	mux.HandleFunc("GET /api/test/{id}/socket/download", a.socketDownload)
 	mux.HandleFunc("GET /api/test/{id}/socket/upload", a.socketUpload)
 	mux.HandleFunc("GET /api/monitor", a.monitor)
+	// All POST, so that other websites can't make a visitor's browser do it.
+	mux.HandleFunc("POST /api/move/{room}/wait", a.moveWait)
+	mux.HandleFunc("POST /api/move/{room}/send", a.moveSend)
+	mux.HandleFunc("POST /api/move/{room}/receive", a.moveReceive)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "ok\n") })
 	mux.Handle("GET /privacy", privacyPage(static, c))
 	mux.Handle("GET /privacy.html", http.RedirectHandler("/privacy", http.StatusMovedPermanently)) // the raw template
@@ -131,6 +135,8 @@ func (a *api) running(w http.ResponseWriter, r *http.Request) *speedTest {
 type uploadSample struct {
 	T     float64 `json:"t"` // ms since the test began, on the server's clock
 	Bytes int64   `json:"bytes"`
+	// Crowded means other tests may have slowed this one. Never who, or how many.
+	Crowded bool `json:"crowded,omitempty"`
 }
 
 // sample is the ping for every phase. It also reports how many uploaded bytes
@@ -138,8 +144,9 @@ type uploadSample struct {
 func (a *api) sample(w http.ResponseWriter, r *http.Request) {
 	if t := a.running(w, r); t != nil {
 		writeJSON(w, http.StatusOK, uploadSample{
-			T:     float64(time.Since(t.start).Microseconds()) / 1000,
-			Bytes: t.received.Load(),
+			T:       float64(time.Since(t.start).Microseconds()) / 1000,
+			Bytes:   t.received.Load(),
+			Crowded: a.crowded(t),
 		})
 	}
 }
@@ -164,6 +171,7 @@ func (a *api) download(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Length", strconv.FormatInt(n, 10))
 	for n > 0 {
 		sent, err := w.Write(payload[:min(n, int64(len(payload)))])
+		t.sent.Add(int64(sent))
 		a.sent.Add(int64(sent))
 		if err != nil {
 			return // client hung up, which is how a timed test ends

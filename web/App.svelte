@@ -1,8 +1,9 @@
 <script lang="ts">
   import { RefusedError, runSpeedTest, type Latency, type Phase } from "../engine/index.ts";
-  import { restore, restoredText, toBackup } from "./backup.ts";
+  import { combine, restore, restoredText, type Saved, takeBack, toBackup } from "./backup.ts";
   import Finder from "./Finder.svelte";
   import { type Found, loadFound, saveFound } from "./finder.ts";
+  import { type Crowded, loadCrowded, saveCrowded } from "./crowded.ts";
   import Gauge from "./Gauge.svelte";
   import SpeedChart, { type Point } from "./SpeedChart.svelte";
   import Diagnosis from "./Diagnosis.svelte";
@@ -12,6 +13,8 @@
   import Insights from "./Insights.svelte";
   import { loadWatches, saveWatches, type Watch } from "./drops.ts";
   import Monitor from "./Monitor.svelte";
+  import { fromLink } from "./move.ts";
+  import Move from "./Move.svelte";
   import NameTest from "./NameTest.svelte";
   import { loadPlan, NO_PLAN, type Plan, planText, savePlan } from "./plan.ts";
   import PlanForm from "./PlanForm.svelte";
@@ -23,13 +26,17 @@
 
   const WARMUP = 2;
   const DURATION = 8;
+  const CROWDED = "Other tests were running on this server, so this may read low.";
 
   let phase = $state<Phase | null>(null);
   /** The last test run on this page. */
   let latest = $state.raw<Entry | null>(null);
   /** The result in the address: undefined if there is none, null if broken. */
   let linked = $state.raw(fromHash(location.hash));
+  /** A code in the address, to get another device's tests: undefined if there is none, null if broken. */
+  let incoming = $state(takeCode());
   let history = $state.raw(loadHistory());
+  let crowded = $state.raw(readCrowded());
   let saveFailed = $state(false);
   let message = $state("");
   let live = $state({ ping: 0, download: 0, upload: 0 });
@@ -75,12 +82,43 @@
     : { label: "Ready", value: "0", unit: "Mbps" },
   );
 
+  /** The code works once, so it shouldn't stay in the address. */
+  function takeCode() {
+    const code = fromLink(location.hash);
+    if (code !== undefined) window.history.replaceState(null, "", location.pathname + location.search);
+    return code;
+  }
+  function onhashchange() {
+    const code = takeCode();
+    if (code === undefined) linked = fromHash(location.hash);
+    else incoming = code;
+  }
+
   // Some browsers block storage altogether, and even looking at it throws.
   function loadHistory(): Entry[] {
     try {
       return load(localStorage);
     } catch {
       return [];
+    }
+  }
+  function readCrowded(): Crowded {
+    try {
+      return loadCrowded(localStorage, history);
+    } catch {
+      return new Set();
+    }
+  }
+  function markCrowded(at: number[]) {
+    if (!at.length) return;
+    crowded = new Set([...crowded, ...readCrowded(), ...at]); // another tab may have added some
+    keepCrowded();
+  }
+  function keepCrowded() {
+    try {
+      saveCrowded(localStorage, crowded);
+    } catch {
+      // Shown until the page is closed.
     }
   }
   function readPlan(): Plan {
@@ -145,12 +183,32 @@
       saveFailed = true;
     }
   }
-  function restoreBackup(text: string): string {
-    const r = restore(text, loadOr(history));
-    if (r?.added) setHistory(r.entries);
-    // A plan entered here is newer than one in a file.
-    if (r && !plan.download && !plan.upload) setPlan(r.plan);
-    return restoredText(r);
+  /** Everything saved here, as another tab may have changed it. */
+  const everything = (): Saved => ({ entries: loadOr(history), plan, crowded, watches, found });
+  function keep(s: Saved) {
+    setHistory(s.entries);
+    setPlan(s.plan);
+    if (s.watches !== watches) setWatches(s.watches);
+    if (s.found !== found) setFound(s.found);
+    crowded = s.crowded;
+    keepCrowded();
+  }
+  /** Says what a backup would add, without adding it. */
+  function lookAt(text: string): { text: string; news: boolean } | null {
+    const have = everything();
+    const r = restore(text, have.entries);
+    if (!r) return null;
+    const { news } = combine(have, r);
+    return { text: restoredText(r, news, false), news: news.length > 0 };
+  }
+  /** Adds a backup; `undo` takes it back. */
+  function addBackup(text: string): { text: string; undo: () => void } | null {
+    const before = everything();
+    const r = restore(text, before.entries);
+    if (!r) return null;
+    const { next, news } = combine(before, r);
+    keep(next);
+    return { text: restoredText(r, news), undo: () => keep(takeBack(everything(), before, next)) };
   }
   function clearLink() {
     if (linked === undefined) return;
@@ -203,6 +261,7 @@
       latest = settle({ at: Date.now(), result: fair(r), ...(name && { name }) });
       // Read again first: another tab may have added a test.
       setHistory([latest, ...loadOr(history)]);
+      if (r.crowded) markCrowded([latest.at]);
       return true;
     } catch (e) {
       live = { ping: 0, download: 0, upload: 0 };
@@ -237,8 +296,8 @@
 
 <svelte:window
   bind:online
-  onhashchange={() => (linked = fromHash(location.hash))}
-  onstorage={() => (history = loadHistory())}
+  {onhashchange}
+  onstorage={() => { history = loadHistory(); crowded = readCrowded(); }}
 />
 <svelte:document onvisibilitychange={() => { if (running && document.hidden) wasHidden = true; }} />
 
@@ -250,6 +309,7 @@
     <p class="status" role="status">{status}</p>
     <p class="fine">
       {#if result && !opened}
+        {#if shown && crowded.has(shown.at)}{CROWDED}{/if}
         {#if shared}This site's setup put the whole test on one connection, so fast speeds may read low{site.busyPing ? " and busy ping high" : ""}.{/if}
         {#if wasHidden}This page was in the background for part of the test, so the result may be low.{/if}
       {:else if !running && !result}
@@ -270,7 +330,7 @@
       <p>{dateTime(shown.at)}</p>
       <p class="fine">
         {mine
-          ? comparison ?? "This is one of your earlier tests."
+          ? [comparison ?? "This is one of your earlier tests.", crowded.has(shown.at) && CROWDED].filter(Boolean).join(" ")
           : "Someone sent you this result. It describes their connection, not yours, and links can be edited, so it isn't proof."}
       </p>
       <button class="quiet" onclick={() => { clearLink(); main?.focus(); }}>Close this result</button>
@@ -299,12 +359,16 @@
   <section class="results" aria-labelledby="history">
     <h2 id="history">Your tests</h2>
     {#if saveFailed}<p class="fine">This browser won't let the page save anything, so these will be gone when you close it.</p>{/if}
-    <History entries={history} current={shown?.at ?? null} onchange={setHistory} backup={() => toBackup(history, plan)} onrestore={restoreBackup} />
+    <History entries={history} {crowded} current={shown?.at ?? null} onchange={setHistory} backup={() => toBackup(everything())} onrestore={(text) => addBackup(text)?.text ?? restoredText(null, [])} />
+  </section>
+  <section class="results" aria-labelledby="move">
+    <h2 id="move">Move to another device</h2>
+    <Move bind:incoming any={history.length > 0 || watches.length > 0 || found !== null} backup={() => toBackup(everything())} look={lookAt} add={addBackup} />
   </section>
   {#if history.length > 0 || found}
     <section class="results" aria-labelledby="times">
       <h2 id="times">When it's slow</h2>
-      <Insights entries={history} {plan} {watches} {found} />
+      <Insights entries={history} {crowded} {plan} {watches} {found} />
     </section>
   {/if}
   <section class="results" aria-labelledby="wifi">

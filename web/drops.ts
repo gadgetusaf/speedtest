@@ -139,24 +139,41 @@ const MAX_WATCHES = 20;
 const MAX_DROPS = 300;
 type Store = Pick<Storage, "getItem" | "setItem">;
 
-/** Newest first. Anything unreadable is left out. */
-export function loadWatches(store: Store): Watch[] {
+const once = <T>(xs: T[], key: (x: T) => unknown) => [...new Map(xs.toReversed().map((x) => [key(x), x])).values()].reverse();
+
+/** Files and storage can hold anything, so only what makes sense is copied. */
+export function cleanWatches(from: unknown): Watch[] {
   const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 8.64e15;
-  try {
-    const saved: unknown = JSON.parse(store.getItem(KEY) ?? "[]");
-    if (!Array.isArray(saved)) return [];
-    return (saved as Watch[]).flatMap((w) => {
-      if (![w?.start, w?.end, w?.pings, w?.usual, w?.paused].every(num) || w.end < w.start || !Array.isArray(w.drops)) return [];
-      const drops = w.drops.filter((d) => (d?.kind === "dropout" || (d?.kind === "spike" && num(d.worst))) && num(d.start) && num(d.end) && d.end >= d.start);
-      return [{ start: w.start, end: w.end, pings: w.pings, usual: w.usual, paused: w.paused, drops }];
+  if (!Array.isArray(from)) return [];
+  const watches = (from as Watch[]).flatMap((w) => {
+    if (![w?.start, w?.end, w?.pings, w?.usual, w?.paused].every(num) || w.end < w.start || !Array.isArray(w.drops)) return [];
+    const drops = w.drops.flatMap((d): Drop[] => {
+      if (!num(d?.start) || !num(d.end) || d.end < d.start) return [];
+      if (d.kind === "spike") return num(d.worst) ? [{ kind: d.kind, start: d.start, end: d.end, worst: d.worst }] : [];
+      return d.kind === "dropout" ? [{ kind: d.kind, start: d.start, end: d.end, ...(d.offline === true && { offline: true }) }] : [];
     });
+    return [{ start: w.start, end: w.end, pings: w.pings, usual: w.usual, paused: w.paused, drops: once(drops, (d) => d.start + d.kind).slice(-MAX_DROPS) }];
+  });
+  return once(watches, (w) => w.start);
+}
+/** As they are saved and backed up. */
+export const packWatches = (watches: Watch[]) => watches.slice(0, MAX_WATCHES).map(({ since: _, ...w }) => ({ ...w, drops: w.drops.slice(-MAX_DROPS) }));
+/** Adds those that aren't here yet, as far as they fit. Newest first. */
+export function addWatches(mine: Watch[], more: Watch[]): Watch[] {
+  const here = new Set(mine.map((w) => w.start));
+  const fresh = more.filter((w) => !here.has(w.start)).sort((a, b) => b.start - a.start).slice(0, Math.max(0, MAX_WATCHES - mine.length));
+  return [...mine, ...fresh].sort((a, b) => b.start - a.start);
+}
+
+export function loadWatches(store: Store): Watch[] {
+  try {
+    return cleanWatches(JSON.parse(store.getItem(KEY) ?? "[]"));
   } catch {
     return [];
   }
 }
 export function saveWatches(store: Store, watches: Watch[]): void {
-  const keep = watches.slice(0, MAX_WATCHES).map(({ since: _, ...w }) => ({ ...w, drops: w.drops.slice(-MAX_DROPS) }));
-  store.setItem(KEY, JSON.stringify(keep));
+  store.setItem(KEY, JSON.stringify(packWatches(watches)));
 }
 
 /** 3 s, 1 min 5 s, 2 h 10 min, 3 days 4 h. */

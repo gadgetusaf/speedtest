@@ -16,6 +16,8 @@ export interface Transfer {
   mbps: number;
   ping: Latency | null;
 }
+/** What the server says about a test so far. */
+type Report = Sample & { crowded?: boolean };
 
 /** Runs `task` on parallel connections, forever, until aborted. */
 function runStreams(count: number, signal: AbortSignal, task: () => Promise<void>): Promise<never>[] {
@@ -72,8 +74,9 @@ export async function measureDownload(o: Session, onValue: OnValue): Promise<Tra
  * Measured on the server, because the browser can't tell sent data from data
  * still in its own buffers. Each ping brings back how much has arrived.
  */
-export async function measureUpload(o: Session, onValue: OnValue): Promise<Transfer> {
+export async function measureUpload(o: Session, onValue: OnValue): Promise<Transfer & { crowded: boolean }> {
   const stop = new AbortController();
+  let crowded = false; // since the test began, so the last answer is the one that counts
   const body = randomBlob(UPLOAD_BYTES);
   const samples: Sample[] = [JSON.parse((await probe(o.test)).body)];
   const rtts: number[] = [];
@@ -88,7 +91,8 @@ export async function measureUpload(o: Session, onValue: OnValue): Promise<Trans
     while (elapsed(samples) < (o.warmup + o.duration) * 1000) {
       const warm = elapsed(samples) >= o.warmup * 1000;
       const { rtt, body } = await probe(o.test, stop.signal);
-      const sample = JSON.parse(body) as Sample;
+      const sample = JSON.parse(body) as Report;
+      crowded = sample.crowded === true;
       if (warm) rtts.push(rtt);
       if (sample.bytes > samples.at(-1)!.bytes) moved = performance.now();
       else if (performance.now() - moved > STALL_MS) throw new Error("Upload stalled");
@@ -103,7 +107,7 @@ export async function measureUpload(o: Session, onValue: OnValue): Promise<Trans
     stop.abort();
     await Promise.allSettled([sampling, ...streams]);
   }
-  return { mbps: throughput(samples, o.warmup * 1000), ping: rtts.length > 0 ? latency(rtts) : null };
+  return { mbps: throughput(samples, o.warmup * 1000), ping: rtts.length > 0 ? latency(rtts) : null, crowded };
 }
 
 /** Random, so nothing on the path can compress it. */

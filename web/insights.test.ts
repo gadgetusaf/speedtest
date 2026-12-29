@@ -10,9 +10,11 @@ const ping = { median: 12, min: 10, max: 15, jitter: 1, spikes: 0, count: 20 };
 const result = (download: number, upload = 20) => ({ ping, download, upload, downloadPing: null, uploadPing: null });
 const at = (day: number, hour: number, down: number, up = 20): Entry => ({ at: new Date(2026, 5, day, hour, 5).getTime(), result: result(down, up) });
 
+const none = new Set<number>();
+
 test("finds the slow part of the day", () => {
   const es = [1, 2, 3].flatMap((d) => [at(d, 9, 500 + d), at(d, 20, 300 + d)]);
-  const s = slowTimes(es);
+  const s = slowTimes(es, none);
   assert.ok(s.enough);
   assert.match(s.text, /^Evenings \(.+\) have 40% slower download than mornings: usually 302 Mbps, not 502\. Upload is about the same\.$/);
   const h = byHour(es);
@@ -20,12 +22,20 @@ test("finds the slow part of the day", () => {
 });
 
 test("gives no verdict on thin or mixed evidence", () => {
-  assert.equal(slowTimes([]).enough, false);
+  assert.equal(slowTimes([], none).enough, false);
   // Plenty of tests, but all on one day.
-  assert.equal(slowTimes([6, 7, 8, 18, 19, 20].map((h) => at(1, h, h < 12 ? 500 : 100))).enough, false);
+  assert.equal(slowTimes([6, 7, 8, 18, 19, 20].map((h) => at(1, h, h < 12 ? 500 : 100)), none).enough, false);
   const mixed = [[1, 9, 500], [2, 9, 100], [3, 9, 510], [1, 20, 90], [2, 20, 300], [3, 20, 520]] as const;
-  assert.match(slowTimes(mixed.map((m) => at(...m))).text, /varies too much/);
-  assert.match(slowTimes([1, 2, 3].flatMap((d) => [at(d, 9, 500), at(d, 20, 450)])).text, /^No slow time/);
+  assert.match(slowTimes(mixed.map((m) => at(...m)), none).text, /varies too much/);
+  assert.match(slowTimes([1, 2, 3].flatMap((d) => [at(d, 9, 500), at(d, 20, 450)]), none).text, /^No slow time/);
+});
+
+test("a busy server isn't a slow time of day", () => {
+  const es = [1, 2, 3].flatMap((d) => [at(d, 9, 500), at(d, 20, 490)]);
+  const busy = [4, 5, 6, 7].map((d) => at(d, 20, 100));
+  assert.match(slowTimes([...es, ...busy], none).text, /^Evenings .* slower download/);
+  assert.match(slowTimes([...es, ...busy], new Set(busy.map((e) => e.at))).text, /^No slow time/);
+  assert.equal(slowTimes(busy, new Set(busy.map((e) => e.at))).enough, false);
 });
 
 const check = { ...NEW_CHECK, room: "Attic" };

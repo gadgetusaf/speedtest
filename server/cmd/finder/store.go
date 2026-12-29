@@ -137,10 +137,17 @@ func join(a, b hour) hour {
 		}
 		return (x*float64(a.Rounds) + y*float64(b.Rounds)) / float64(a.Rounds+b.Rounds)
 	}
+	steps := a.Steps
+	for i := range steps {
+		for j := range steps[i] {
+			steps[i][j] += b.Steps[i][j]
+		}
+	}
 	return hour{
 		At: a.At, Watched: a.Watched + b.Watched, Rounds: a.Rounds + b.Rounds, Lost: a.Lost + b.Lost,
 		Router: a.Router + b.Router, Provider: a.Provider + b.Provider, VPN: a.VPN + b.VPN,
 		RouterPing: mean(a.RouterPing, b.RouterPing), InternetPing: mean(a.InternetPing, b.InternetPing),
+		ProviderPing: mean(a.ProviderPing, b.ProviderPing), Steps: steps,
 	}
 }
 

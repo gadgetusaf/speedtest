@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { lasted } from "./drops.ts";
-  import { detailText, faultText, type Found, foundText, MAX_FINDER_FILE, merge, readFinderFile, SIDES, sideOf, since } from "./finder.ts";
+  import { detailText, faultText, type Found, foundText, MAX_FINDER_FILE, merge, readFinderFile, placeText, SIDES, sideOf, since, troubles, troubleText } from "./finder.ts";
   import { dateTime } from "./format.ts";
 
   interface Props {
@@ -13,6 +13,7 @@
 
   const GUIDE = "https://github.com/gadgetusaf/speedtest#problem-finder";
   const FIRST = 8;
+  const LISTED = 100;
   const LANE = 26;
   const LEFT = 112;
   const PERIODS = [{ days: 1, name: "Last day" }, { days: 7, name: "Last 7 days" }, { days: 30, name: "Last 30 days" }, { days: 0, name: "Everything" }];
@@ -32,6 +33,14 @@
   const from = $derived(shown?.hours.length ? Math.max(shown.hours[0]!.at, days ? found!.made - days * 86_400_000 : 0) : 0);
   const to = $derived(Math.max(found?.made ?? 0, from + 1));
   const x = $derived((at: number) => LEFT + ((Math.min(to, Math.max(from, at)) - from) / (to - from)) * (width - LEFT));
+  const slow = $derived(shown && found ? troubleText(shown, found) : []);
+  const lanes = $derived(shown && found && slow.length ? [
+    { name: "Lost pings", what: "of pings lost", hours: troubles(shown, "loss", found) },
+    { name: "Slow pings", what: "of pings slow", hours: troubles(shown, "lag", found) },
+  ] : []);
+  const bad = $derived(lanes.flatMap((l) => l.hours.map((h) => ({ ...h, what: l.what }))).sort((a, b) => b.at - a.at || a.what.localeCompare(b.what)));
+  const rows = $derived(SIDES.length + lanes.length);
+  const pct = (n: number) => `${(n * 100).toFixed(n < 0.1 ? 1 : 0)}%`;
   /** Stretches of hours in a row that were watched, at least in part. */
   const stretches = $derived.by(() => {
     const out: { from: number; to: number }[] = [];
@@ -100,7 +109,7 @@
   <p>{foundText(shown)}</p>
   {#if shown.hours.length}
     <div class="plot" bind:clientWidth={width}>
-      <svg {width} height={LANE * SIDES.length + 20} role="img" aria-label="Timeline of outages by where the problem was. The list below has each one.">
+      <svg {width} height={LANE * rows + 20} role="img" aria-label="Timeline of outages{lanes.length ? ", lost pings and slow pings" : ""} by where the problem was. The lists below have each one.">
         {#each SIDES as s, i (s.side)}
           <text class="lane" y={LANE * i + 17}>{s.name}</text>
           {#each stretches as w (w.from)}<rect class="watched" x={x(w.from)} y={LANE * i + 11} width={wide(w.from, w.to)} height="4" />{/each}
@@ -110,11 +119,20 @@
             <title>{dateTime(o.start)}, {lasted(o.end - o.start)}. {faultText(o)}</title>
           </rect>
         {/each}
-        <text x={LEFT} y={LANE * SIDES.length + 15}>{width < 480 ? new Date(from).toLocaleDateString() : dateTime(from)}</text>
-        <text class="end" x={width} y={LANE * SIDES.length + 15}>{width < 480 ? new Date(to).toLocaleDateString() : dateTime(to)}</text>
+        {#each lanes as l, i (l.name)}
+          <text class="lane" y={LANE * (SIDES.length + i) + 17}>{l.name}</text>
+          {#each stretches as w (w.from)}<rect class="watched" x={x(w.from)} y={LANE * (SIDES.length + i) + 11} width={wide(w.from, w.to)} height="4" />{/each}
+          {#each l.hours as h (h.at)}
+            <rect class={h.side} x={Math.min(width - wide(h.at, h.at + 3_600_000), x(h.at))} y={LANE * (SIDES.length + i) + 2} width={wide(h.at, h.at + 3_600_000)} height="22" rx="1.5">
+              <title>{dateTime(h.at)}, for an hour. {pct(h.share)} {l.what}, {placeText(h.place)}</title>
+            </rect>
+          {/each}
+        {/each}
+        <text x={LEFT} y={LANE * rows + 15}>{width < 480 ? new Date(from).toLocaleDateString() : dateTime(from)}</text>
+        <text class="end" x={width} y={LANE * rows + 15}>{width < 480 ? new Date(to).toLocaleDateString() : dateTime(to)}</text>
       </svg>
     </div>
-    <p class="note">Gray lines show when it was watching.</p>
+    <p class="note">Gray lines show when it was watching.{#if bad.length}{" "}Colors show where: {#each SIDES as s (s.side)}<span class="key"><i class={s.side}></i>{s.name}</span>{" "}{/each}{/if}</p>
   {/if}
   {#if events.length}
     <table>
@@ -127,6 +145,21 @@
     </table>
     {#if events.length > FIRST}<button class="quiet" onclick={() => (all = !all)}>{all ? `Show latest ${FIRST}` : `Show all ${events.length}`}</button>{/if}
   {/if}
+  {#each slow as line (line)}<p class="line">{line}</p>{/each}
+  {#if bad.length}
+    <details>
+      <summary>Hours with lost or slow pings</summary>
+      <table>
+        <thead><tr><th scope="col">Hour from</th><th scope="col">Where the problem was</th><th scope="col">Pings</th></tr></thead>
+        <tbody>
+          {#each bad.slice(0, LISTED) as h (h.at + h.what)}
+            <tr><th scope="row">{dateTime(h.at)}</th><td><i class={h.side}></i>{placeText(h.place).replace(/^./, (c) => c.toUpperCase())}</td><td>{pct(h.share)} {h.what.split(" ").at(-1)}</td></tr>
+          {/each}
+        </tbody>
+      </table>
+      {#if bad.length > LISTED}<p class="note">These are the latest {LISTED} of {bad.length}.</p>{/if}
+    </details>
+  {/if}
   <p class="note">{detailText(shown)} Results up to {dateTime(found.made)}, saved only in this browser.</p>
 {/if}
 
@@ -138,7 +171,7 @@
   table + button, .plot + .note { margin-bottom: 0.75rem; }
   .undo { padding: 0.2rem; border: 0; background: none; font: inherit; color: var(--ink); text-decoration: underline; cursor: pointer; }
   .plot { margin-top: 0.75rem; min-width: 0; }
-  svg { display: block; }
+  svg { display: block; max-width: 100%; }
   text { fill: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
   .end { text-anchor: end; }
   .watched { fill: var(--axis); }
@@ -146,6 +179,10 @@
   rect.provider { fill: var(--at-provider); }
   rect.other { fill: var(--ink-2); }
   i { display: inline-block; width: 10px; height: 10px; margin-right: 0.5rem; border-radius: 2px; }
+  .line { margin-block: 0.4rem; max-width: 46rem; }
+  .key { white-space: nowrap; margin-right: 0.5rem; }
+  .key i { margin-right: 0.3rem; }
+  summary { cursor: pointer; padding-block: 0.4rem; font-size: 0.875rem; }
   i.home { background: var(--at-home); }
   i.provider { background: var(--at-provider); }
   i.other { background: var(--ink-2); }

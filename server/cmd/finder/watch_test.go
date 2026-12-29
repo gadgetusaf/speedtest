@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"math/rand/v2"
 	"net/netip"
 	"testing"
 	"testing/synctest"
@@ -23,6 +24,7 @@ type fakeNet struct {
 	noProvider     bool // nothing recognizable answers
 	providerSilent bool // it was found once, but rarely answers
 	blip           func(i int, t time.Duration) bool
+	drops, slow    func(f *fakeNet) [4]float64 // share lost, or ms added: home, line, beyond, router's own
 }
 
 func (f *fakeNet) cut(whats ...string) bool {
@@ -47,19 +49,41 @@ func (f *fakeNet) answer(ok bool, rtt time.Duration) (time.Duration, bool) {
 	time.Sleep(rtt)
 	return rtt, true
 }
+
+// pass sends a ping through the parts of the way before `end`.
+func (f *fakeNet) pass(end int, ok bool, rtt time.Duration) (time.Duration, bool) {
+	var drops, slow [4]float64
+	if f.drops != nil {
+		drops = f.drops(f)
+	}
+	if f.slow != nil {
+		slow = f.slow(f)
+	}
+	parts := []int{0, 1, 2}[:end]
+	if end == 1 {
+		parts = []int{0, 3}
+	}
+	for _, i := range parts {
+		ok = ok && rand.Float64() >= drops[i]
+		rtt += time.Duration(slow[i] * float64(time.Millisecond))
+	}
+	return f.answer(ok, rtt)
+}
 func (f *fakeNet) network() network {
 	return network{offline: f.cut("unplugged"), router: netip.MustParseAddr("192.168.1.1"), vpn: f.vpn}
 }
 func (f *fakeNet) router(netip.Addr, bool) (time.Duration, bool) {
-	return f.answer(!f.routerIgnores && !f.cut("home"), 3*time.Millisecond)
+	return f.pass(1, !f.routerIgnores && !f.cut("home"), 3*time.Millisecond)
 }
-func (f *fakeNet) step(int) bool {
-	_, ok := f.answer(!f.providerSilent && !f.cut("home", "line"), 8*time.Millisecond)
-	return ok
+func (f *fakeNet) step(int) (time.Duration, bool) {
+	return f.pass(2, !f.providerSilent && !f.cut("home", "line"), 8*time.Millisecond)
 }
 func (f *fakeNet) public(i int, second bool) (time.Duration, bool) {
 	lost := f.blip != nil && !second && f.blip(i, time.Since(f.start))
-	return f.answer(!lost && !f.cut("home", "line", "beyond") && !(i == 0 && f.cut("one")), 15*time.Millisecond)
+	if second { // connecting tries again by itself
+		return f.answer(!f.cut("home", "line", "beyond") && !(i == 0 && f.cut("one")), 15*time.Millisecond)
+	}
+	return f.pass(3, !lost && !f.cut("home", "line", "beyond") && !(i == 0 && f.cut("one")), time.Duration(15+10*i)*time.Millisecond)
 }
 func (f *fakeNet) findProvider(netip.Addr) int {
 	if _, ok := f.answer(!f.noProvider && !f.cut("home", "line"), 8*time.Millisecond); !ok {
@@ -257,4 +281,37 @@ func TestSleep(t *testing.T) {
 			t.Errorf("sleep counted as watched: %s", watched.dur())
 		}
 	})
+}
+
+// Some networks block pings to one of the services. That isn't loss, but real loss is.
+func TestCountsOnlyRealLoss(t *testing.T) {
+	lost := func(f *fakeNet) float64 {
+		n := watch(t, f, 50*time.Minute)
+		if len(n.outages) != 0 {
+			t.Errorf("outages: %v", n.outages)
+		}
+		var l, r int
+		for _, h := range n.hours {
+			l, r = l+h.Lost, r+h.Rounds
+		}
+		return float64(l) / float64(r)
+	}
+	blocked := cut{"one", 0, time.Hour}
+	every := func(n int) func(int, time.Duration) bool {
+		tries := 0
+		return func(int, time.Duration) bool { tries++; return tries%n == 0 }
+	}
+	if l := lost(&fakeNet{cuts: []cut{blocked}}); l != 0 {
+		t.Errorf("one service blocked: %.1f%% lost", 100*l)
+	}
+	// Blocked from some moment on: only the first few may count.
+	if l := lost(&fakeNet{cuts: []cut{{"one", 10 * time.Minute, time.Hour}}}); l > 0.01 {
+		t.Errorf("blocked later: %.1f%% lost", 100*l)
+	}
+	if l := lost(&fakeNet{blip: every(7)}); l < 0.13 || l > 0.15 {
+		t.Errorf("one in seven pings lost: %.1f%%", 100*l)
+	}
+	if l := lost(&fakeNet{cuts: []cut{blocked}, blip: every(7)}); l < 0.12 || l > 0.16 {
+		t.Errorf("both: %.1f%%", 100*l)
+	}
 }

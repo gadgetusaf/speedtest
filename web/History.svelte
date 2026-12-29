@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { download } from "./card.ts";
+  import type { Crowded } from "./crowded.ts";
   import Compare from "./Compare.svelte";
   import { diagnose } from "./diagnose.ts";
   import { MAX_FILE, restoredText } from "./backup.ts";
@@ -13,17 +14,19 @@
     entries: Entry[];
     /** `at` of the entry on screen, if it is in the list. */
     current: number | null;
+    crowded: Crowded;
     onchange: (entries: Entry[]) => void;
     backup: () => string;
     /** Adds a backup's tests and says what happened. */
     onrestore: (text: string) => string;
   }
-  let { entries, current, onchange, backup, onrestore }: Props = $props();
+  let { entries, current, crowded, onchange, backup, onrestore }: Props = $props();
 
   const FIRST = 10;
-  let all = $state(false);
+  const MORE = 100;
+  let shown = $state(FIRST);
   let removed = $state.raw<Entry[]>([]);
-  const rows = $derived((all ? entries : entries.slice(0, FIRST)).map((e) => ({ ...e, busy: diagnose(e.result).busy })));
+  const rows = $derived(entries.slice(0, shown).map((e) => ({ ...e, busy: diagnose(e.result).busy })));
 
   const groups = $derived(byName(entries));
 
@@ -39,10 +42,13 @@
     onchange(entries.filter((e) => !gone.includes(e)));
     await tick();
     undoButton?.focus({ preventScroll: true });
+    undoButton?.scrollIntoView({ block: "nearest" }); // a shorter list pulls it up, in Safari out of view
   }
   async function undo() {
     const back = removed[0]!.at;
-    onchange([...entries, ...removed].sort((a, b) => b.at - a.at));
+    // Some may have come back from another device meanwhile.
+    const here = new Set(entries.map((e) => e.at));
+    onchange([...entries, ...removed.filter((e) => !here.has(e.at))].sort((a, b) => b.at - a.at));
     removed = [];
     await tick();
     (table?.querySelector<HTMLElement>(`[data-at="${back}"]`) ?? table?.querySelector("a"))?.focus({ preventScroll: true });
@@ -52,14 +58,14 @@
     if (!f) return;
     removed = []; // undoing after this could add tests twice
     try {
-      restored = f.size > MAX_FILE ? restoredText(null) : onrestore(await f.text());
+      restored = f.size > MAX_FILE ? restoredText(null, []) : onrestore(await f.text());
     } catch {
       restored = "That file couldn't be opened. Nothing was changed.";
     }
     input.value = ""; // so the same file can be picked again
   }
   const saveBackup = () => download(new Blob([backup()], { type: "application/json" }), `speed-tests-backup-${fileStamp(Date.now())}.json`);
-  const exportCsv = () => download(new Blob([toCsv(entries)], { type: "text/csv" }), `speed-tests-${fileStamp(Date.now())}.csv`);
+  const exportCsv = () => download(new Blob([toCsv(entries, crowded)], { type: "text/csv" }), `speed-tests-${fileStamp(Date.now())}.csv`);
 </script>
 
 <p class="note">
@@ -98,7 +104,7 @@
     <tbody>
       {#each rows as e (e.at)}
         <tr class={{ current: e.at === current }}>
-          <th scope="row"><a data-at={e.at} href={toHash(e)} aria-current={e.at === current ? "true" : undefined}>{dateTime(e.at)}</a>{#if e.name}<span class="name">{e.name}</span>{/if}</th>
+          <th scope="row"><a data-at={e.at} href={toHash(e)} aria-current={e.at === current ? "true" : undefined}>{dateTime(e.at)}</a>{#if e.name}<span class="name">{e.name}</span>{/if}{#if crowded.has(e.at)}<span class="name">Other tests were running</span>{/if}</th>
           <td>{speed(e.result.download)}</td>
           <td>{speed(e.result.upload)}</td>
           <td class="wide">{ms(e.result.ping.median)}</td>
@@ -117,7 +123,8 @@
 <div class="actions">
   {#if entries.length > 0}
     {#if entries.length > FIRST}
-      <button class="quiet" onclick={() => (all = !all)}>{all ? `Show latest ${FIRST}` : `Show all ${entries.length}`}</button>
+      {#if shown < entries.length}<button class="quiet" onclick={() => (shown += MORE)}>{entries.length - shown > MORE ? `Show ${MORE} more of ${entries.length.toLocaleString("en-US")}` : `Show all ${entries.length.toLocaleString("en-US")}`}</button>{/if}
+      {#if shown > FIRST}<button class="quiet" onclick={() => (shown = FIRST)}>Show latest {FIRST}</button>{/if}
     {/if}
     <button class="quiet" onclick={exportCsv}>Export CSV</button>
     <button class="quiet" onclick={saveBackup}>Back up</button>

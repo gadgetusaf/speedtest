@@ -1,9 +1,12 @@
 #!/bin/sh
 # Checks the problem finder on a small network inside Docker: home, router,
-# provider and internet, each cut for 3 and 10 seconds. Takes about a minute.
+# provider and internet, each cut for 3 and 10 seconds. In "silent", one public
+# service that is also the first name server never answers. In "loss-" 3% of pings
+# get lost at that place, and in "lag-" it adds 100 ms. In "loss-inside" that is the
+# line, but the router also drops a fifth of the pings to itself. Takes about a minute.
 # Needs Docker and Go; changes nothing outside its containers.
 set -eu
-cuts="home unplugged line beyond dns one"
+cuts=${CUTS:-home unplugged line beyond dns one silent loss- loss-home loss-line loss-beyond loss-inside lag-home lag-line lag-beyond}
 
 if [ "${1:-}" != inside ]; then
   cd "$(dirname "$0")/../server"
@@ -11,6 +14,7 @@ if [ "${1:-}" != inside ]; then
   trap 'rm -rf "$dir"' EXIT
   arch=$(docker version --format '{{.Server.Arch}}')
   CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -o "$dir/finder" ./cmd/finder
+  CGO_ENABLED=0 GOOS=linux GOARCH=$arch go test -c -o "$dir/finder.test" ./cmd/finder
   cp ../scripts/finder-net.sh "$dir/"
   printf 'FROM alpine:3.23\nRUN apk add --no-cache iproute2 iptables dnsmasq coreutils jq setpriv\n' | docker build -q -t finder-net - >/dev/null
   for c in $cuts; do
@@ -49,6 +53,10 @@ for a in 1.1.1.1 8.8.8.8 9.9.9.9; do at internet ip addr add $a/32 dev lo; done
 at internet dnsmasq --no-resolv --no-hosts --bind-interfaces --listen-address=9.9.9.9 --address=/example.com/
 mkdir -p /etc/netns/home /results
 echo nameserver 9.9.9.9 >/etc/netns/home/resolv.conf
+if [ "$cut" = silent ]; then
+  printf 'nameserver 8.8.8.8\nnameserver 9.9.9.9\n' >/etc/netns/home/resolv.conf
+  at internet iptables -I INPUT -d 8.8.8.8 -j DROP
+fi
 at home sysctl -qw net.ipv4.ping_group_range="0 2147483647"
 chown 1000 /results
 
@@ -68,6 +76,32 @@ change() { # -I cuts, -D restores
 
 # As an ordinary user without any special rights.
 run="at home setpriv --reuid 1000 --regid 1000 --clear-groups --bounding-set=-all --inh-caps=-all"
+
+worse() { # place, and what tc's netem should do there
+  case $1 in
+    home) at home tc qdisc add dev to-router root netem $2 ;;
+    line|inside) at router tc qdisc add dev to-provider root netem $2 ;;
+    beyond) at provider tc qdisc add dev to-internet root netem $2 ;;
+  esac
+}
+place=${cut#*-}
+case $cut in
+  loss-*)
+    # An hour of pings in seconds is more than a router normally answers.
+    at provider sysctl -qw net.ipv4.icmp_ratelimit=0
+    worse "$place" "loss 3%"
+    [ "$place" != inside ] || at router iptables -I INPUT -p icmp -m statistic --mode random --probability 0.2 -j DROP
+    if $run env FINDER_NET="$place" /f/finder.test -test.run TestOnNetwork -test.v >/results.txt 2>&1; then echo "ok   $cut"
+    else echo "BAD  $cut"; cat /results.txt; fi
+    exit ;;
+  lag-*)
+    (sleep 20; worse "$place" "delay 100ms") &
+    $run /f/finder lag >/results.txt 2>&1 || true
+    case $place in home) want="between this computer and the router" ;; line) want="on the line to your provider" ;; beyond) want="provider's network or beyond" ;; esac
+    if grep -q "Ping rose by \(9[5-9]\|10[0-9]\) ms.*$want" /results.txt; then echo "ok   $cut"
+    else echo "BAD  $cut"; cat /results.txt; fi
+    exit ;;
+esac
 $run /f/finder run -dir /results >/results.txt 2>&1 &
 sleep 26
 expected=
@@ -82,7 +116,9 @@ pkill -TERM finder; wait || true
 $run /f/finder export -dir /results -o /results/out.json >/dev/null
 
 case $cut in unplugged) want=home ;; *) want=$cut ;; esac
-if [ "$cut" = one ]; then
+if [ "$cut" = silent ]; then
+  verdict=$(jq -r 'if (.outages | length) == 0 and ([.hours[].lost] | add) == 0 then "ok" else "BAD" end' /results/out.json)
+elif [ "$cut" = one ]; then
   verdict=$(jq -r '.outages | if length == 0 then "ok" else "BAD" end' /results/out.json)
 else
   limit=3000; [ "$cut" = dns ] && limit=13000

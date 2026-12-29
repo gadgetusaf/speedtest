@@ -54,6 +54,9 @@ type hour struct {
 	// Typical ping in ms; 0 if there is none.
 	RouterPing   float64 `json:"routerPing"`
 	InternetPing float64 `json:"internetPing"`
+	ProviderPing float64 `json:"providerPing,omitempty"`
+	// Steps counts first pings while the internet worked, to find lag and loss.
+	Steps tally `json:"steps,omitzero"`
 }
 
 // ms is a time since 1970, or a length, in milliseconds, as the page uses.
@@ -80,6 +83,10 @@ func (h *habit) add(ok bool) {
 func (h *habit) reliable() bool {
 	return h.n >= 10 && bits.OnesCount64(h.past)*10 >= h.n*9
 }
+
+// silent means none of the last ten tries was answered. Even a bad connection gets
+// one through, so this is a step that ignores pings, or was never tried.
+func (h *habit) silent() bool { return h.past&(1<<10-1) == 0 }
 
 // open is an outage that is still going on.
 type open struct {
@@ -115,6 +122,8 @@ type watcher struct {
 	lastRun time.Time
 	lastOK  time.Time
 	turn    int // whose turn of the public services it is
+	// Some networks block pings to one of them.
+	publics [len(publicServices)]habit
 
 	routerAddr  netip.Addr
 	router      habit
@@ -125,8 +134,7 @@ type watcher struct {
 	down        *open
 	slow        [2]*slowCheck
 	cur         hour
-	routerPings []float64
-	publicPings []float64
+	times       timings
 	saved       time.Time
 }
 
@@ -182,9 +190,24 @@ func (w *watcher) stop(t time.Time) {
 
 type seen struct {
 	net              network
+	asked            int // the public service that was pinged first
 	router, provider bool
 	public           bool
 	routerRTT, rtt   time.Duration
+	providerRTT      time.Duration
+}
+
+// whose picks the public service to ping. Those that ignore pings only get one
+// now and then, to notice if that changes.
+func (w *watcher) whose() int {
+	const n = len(publicServices)
+	for i := range n {
+		at := (w.turn + i) % n
+		if h := &w.publics[at]; h.n < 10 || !h.silent() || w.turn/n%20 == 0 {
+			return at
+		}
+	}
+	return w.turn % n
 }
 
 // look checks every step at once.
@@ -197,9 +220,10 @@ func (w *watcher) look(second bool) seen {
 	var mu sync.Mutex
 	wg.Go(func() { s.routerRTT, s.router = w.p.router(s.net.router, second) })
 	if w.providerAt > 0 && !s.net.vpn {
-		wg.Go(func() { s.provider = w.p.step(w.providerAt) })
+		wg.Go(func() { s.providerRTT, s.provider = w.p.step(w.providerAt) })
 	}
-	try := []int{w.turn % len(publicServices)}
+	s.asked = w.whose()
+	try := []int{s.asked}
 	if second {
 		try = []int{0, 1, 2}
 	}
@@ -224,13 +248,14 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 		w.stop(w.lastRun)
 		w.woke = start
 		w.discovered = time.Time{}
+		w.times = timings{} // it may be on another network now
 		gap = 0
 	}
 	w.lastRun = start
 	w.turn++
 
 	s := w.look(w.down != nil)
-	first := s.public
+	one, first, asked := s, s.public, s.asked
 	if !first && w.down == nil {
 		// One lost ping is no outage. Give it a second, then ask everyone.
 		select {
@@ -244,6 +269,8 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 		s = w.look(true)
 	}
 	if s.net.router.IsValid() && s.net.router != w.routerAddr {
+		w.endHour()
+		w.times = timings{}
 		w.routerAddr, w.router = s.net.router, habit{}
 		w.providerAt, w.discovered = 0, time.Time{}
 	}
@@ -257,7 +284,13 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 		}
 		w.woke, gap = time.Time{}, 0
 	}
-	w.count(start, max(0, gap), s, first)
+	if s.public && w.down == nil {
+		w.publics[asked].add(first)
+	}
+	w.count(start, max(0, gap), s, !first && s.public && !w.publics[asked].silent())
+	if s.public && w.down == nil {
+		w.time(one)
+	}
 
 	if !s.public {
 		if w.down == nil {
@@ -409,7 +442,7 @@ func (w *watcher) endSlow(t time.Time) {
 	}
 }
 
-func (w *watcher) count(now time.Time, gap time.Duration, s seen, first bool) {
+func (w *watcher) count(now time.Time, gap time.Duration, s seen, lost bool) {
 	if h := at(now.Truncate(time.Hour)); h != w.cur.At {
 		w.endHour()
 		w.cur.At = h
@@ -417,7 +450,7 @@ func (w *watcher) count(now time.Time, gap time.Duration, s seen, first bool) {
 	c := &w.cur
 	c.Watched += ms(gap.Milliseconds())
 	c.Rounds++
-	if s.public && !first {
+	if lost {
 		c.Lost++
 	}
 	if s.net.vpn {
@@ -429,12 +462,17 @@ func (w *watcher) count(now time.Time, gap time.Duration, s seen, first bool) {
 	if w.providerAt > 0 && !s.net.vpn && w.provider.reliable() {
 		c.Provider++
 	}
-	if first {
-		w.publicPings = append(w.publicPings, millis(s.rtt))
-		if s.router {
-			w.routerPings = append(w.routerPings, millis(s.routerRTT))
-		}
+}
+
+// time notes the first ping to each step, once it is clear that there is no outage.
+func (w *watcher) time(s seen) {
+	if s.net.router.IsValid() {
+		w.times.add(0, millis(s.routerRTT), s.router)
 	}
+	if w.providerAt > 0 && !s.net.vpn {
+		w.times.add(1, millis(s.providerRTT), s.provider)
+	}
+	w.times.add(2+s.asked, millis(s.rtt), s.public)
 }
 
 func millis(d time.Duration) float64 {
@@ -443,7 +481,8 @@ func millis(d time.Duration) float64 {
 
 func (w *watcher) summary() hour {
 	h := w.cur
-	h.RouterPing, h.InternetPing = median(w.routerPings), median(w.publicPings)
+	h.RouterPing, h.InternetPing = median(w.times.pings[0]), median(w.times.public())
+	h.ProviderPing, h.Steps = median(w.times.pings[1]), w.times.tally()
 	return h
 }
 
@@ -451,7 +490,8 @@ func (w *watcher) endHour() {
 	if w.cur.Rounds > 0 {
 		w.j.hour(w.summary())
 	}
-	w.cur, w.routerPings, w.publicPings = hour{}, nil, nil
+	w.cur = hour{}
+	w.times.next()
 }
 
 func median(v []float64) float64 {

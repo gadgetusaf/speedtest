@@ -42,6 +42,8 @@ export interface Result {
   uploadPing: Latency | null;
   /** All transfers had to share one connection, so fast links read low. */
   shared?: boolean;
+  /** Other people's tests may have slowed this one. */
+  crowded?: boolean;
 }
 
 /** Live update: ms for the ping phase, Mbps for the others. */

@@ -1,5 +1,6 @@
 import { median } from "../engine/stats.ts";
 import { lasted } from "./drops.ts";
+import { PARTS, partOf } from "./hours.ts";
 
 /** Results of the problem finder, a program people run at home. It writes the
  * file that is read here; server/cmd/finder/store.go has the other end. */
@@ -14,6 +15,8 @@ export interface Outage {
   offline?: boolean;
   vpn?: boolean;
 }
+/** Pings sent, lost and answered slowly: to the router, the provider and the internet. */
+export type Steps = number[][];
 export interface Hour {
   at: number;
   /** ms of this hour that were watched. */
@@ -28,6 +31,9 @@ export interface Hour {
   /** Typical ping, ms; 0 if there is none. */
   routerPing: number;
   internetPing: number;
+  /** Newer finders only. */
+  providerPing?: number;
+  steps?: Steps;
 }
 export interface Found {
   /** Of the finder, so its next file adds to this one. */
@@ -67,6 +73,9 @@ export const sideOf = (o: Outage): Side =>
 
 const num = (v: unknown, max = 8.64e15): v is number => typeof v === "number" && v >= 0 && v <= max;
 
+const goodSteps = (s: unknown): s is Steps =>
+  Array.isArray(s) && s.length === 3 && s.every((c) => Array.isArray(c) && c.length === 3 && c.every((n) => num(n, 1e5) && Number.isInteger(n)) && c[1] + c[2] <= c[0]);
+
 /** Files and storage can hold anything, so only what makes sense is copied. */
 function clean(from: unknown): Found | null {
   const f = from as Partial<Record<keyof Found, unknown>> | null;
@@ -78,16 +87,18 @@ function clean(from: unknown): Found | null {
     if (!num(h?.at) || !num(h.watched, 2 * HOUR) || !num(h.rounds, 1e5) || h.rounds < 1) return [];
     if (![h.lost, h.router, h.provider, h.vpn].every((n) => num(n, h.rounds)) || ![h.routerPing, h.internetPing].every((n) => num(n, 1e5))) return [];
     const { at, watched, rounds, lost, router, provider, vpn, routerPing, internetPing } = h;
-    return [{ at, watched, rounds, lost, router, provider, vpn, routerPing, internetPing }];
+    return [{ at, watched, rounds, lost, router, provider, vpn, routerPing, internetPing, ...(num(h.providerPing, 1e5) && { providerPing: h.providerPing }), ...(goodSteps(h.steps) && { steps: h.steps.map((s) => [...s]) }) }];
   });
   return trim({ id: f.id, made: f.made, outages, hours });
 }
 
+/** Of two with the same time, the later one stays. */
+const join = <T>(key: (x: T) => number, ...lists: T[][]) => [...new Map(lists.flat().map((x) => [key(x), x])).values()];
 function trim(f: Found): Found {
   return {
     ...f,
-    outages: f.outages.toSorted((a, b) => a.start - b.start).slice(-MAX_OUTAGES),
-    hours: f.hours.toSorted((a, b) => a.at - b.at).slice(-MAX_HOURS),
+    outages: join((o) => o.start, f.outages).toSorted((a, b) => a.start - b.start).slice(-MAX_OUTAGES),
+    hours: join((h) => h.at, f.hours).toSorted((a, b) => a.at - b.at).slice(-MAX_HOURS),
   };
 }
 
@@ -106,7 +117,6 @@ export function readFinderFile(text: string): Found | null {
 export function merge(have: Found | null, file: Found): Found {
   if (have?.id !== file.id) return file;
   const [older, newer] = have.made <= file.made ? [have, file] : [file, have];
-  const join = <T>(key: (x: T) => number, a: T[], b: T[]) => [...new Map([...a, ...b].map((x) => [key(x), x])).values()];
   return trim({ id: file.id, made: newer.made, outages: join((o) => o.start, older.outages, newer.outages), hours: join((h) => h.at, older.hours, newer.hours) });
 }
 
@@ -134,18 +144,109 @@ export function foundText(f: Found): string {
 /** Typical pings, and what the finder couldn't check. */
 export function detailText(f: Found): string {
   const sum = (key: "rounds" | "lost" | "router" | "provider" | "vpn") => f.hours.reduce((t, h) => t + h[key], 0);
-  const typical = (key: "routerPing" | "internetPing") => median(f.hours.flatMap((h) => h[key] || []));
+  const typical = (key: "routerPing" | "internetPing" | "providerPing") => median(f.hours.flatMap((h) => h[key] || []));
   const rounds = sum("rounds");
   if (!rounds) return "";
-  const [router, internet] = [typical("routerPing"), typical("internetPing")];
   const show = (n: number) => (n < 10 ? n.toFixed(1) : `${Math.round(n)}`);
+  const [router, provider, internet] = [typical("routerPing"), typical("providerPing"), typical("internetPing")];
+  const steps = [router && `${show(router)} ms to the router`, provider && `${show(provider)} ms to the provider`].filter(Boolean);
   return [
-    internet && `Typical ping ${show(internet)} ms to the internet${router ? ` and ${show(router)} ms to the router` : ""}, with ${((100 * sum("lost")) / rounds).toFixed(1)}% of pings lost.`,
+    internet && `Typical ping ${show(internet)} ms to the internet${steps.length > 1 ? ", " : steps.length ? " and " : ""}${steps.join(" and ")}, with ${((100 * sum("lost")) / rounds).toFixed(1)}% of pings lost.`,
     sum("router") < rounds / 2 && "The router didn't answer reliably, so problems at home may be listed as unclear.",
     sum("vpn") > rounds / 2
       ? "The finder's computer used a VPN, which hides the provider."
       : sum("provider") < rounds / 2 && "The provider's first step didn't answer reliably, so problems there are listed as after your router.",
   ].filter(Boolean).join(" ");
+}
+
+export type Place = "home" | "line" | "beyond" | "inside" | "after" | "unclear";
+const PLACES: Record<Place, string> = {
+  home: "at home", line: "on the line to the provider", after: "after the router", inside: "at home or on the line", beyond: "in the provider's network or beyond", unclear: "unclear where",
+};
+export const placeText = (p: Place) => PLACES[p];
+export const placeSide = (p: Place, vpn: boolean): Side =>
+  p === "home" ? "home" : p === "line" || p === "beyond" || (p === "after" && !vpn) ? "provider" : "other";
+
+/** The finder places these the same way; server/cmd/finder/place.go says why. */
+export type Kind = "loss" | "lag";
+const WORTH: Record<Kind, number> = { loss: 0.01, lag: 0.05 };
+const MIN_PINGS = 300;
+function rate(s: Steps, step: number, kind: Kind): number {
+  const [sent = 0, lost = 0, slow = 0] = s[step]!;
+  return kind === "loss" ? (sent ? lost / sent : 0) : sent > lost ? slow / (sent - lost) : 0;
+}
+/** Whether the router and the provider can be used as evidence. */
+function judges(hours: Steps[], kind: Kind): boolean[] {
+  const calm = hours.filter((s) => s[2]![0]! >= MIN_PINGS && rate(s, 2, kind) < WORTH[kind] / 2);
+  const sum = [0, 1, 2].map((i) => [0, 1, 2].map((j) => calm.reduce((t, s) => t + s[i]![j]!, 0)));
+  return [0, 1].map((i) => rate(sum, i, kind) - rate(sum, 2, kind) < WORTH[kind] / 2);
+}
+function placeOf(s: Steps, kind: Kind, judge: boolean[]): Place | null {
+  const all = rate(s, 2, kind);
+  if (s[2]![0]! < MIN_PINGS || all < WORTH[kind]) return null;
+  const [byRouter, byProvider] = [0, 1].map((i) => judge[i] && s[i]![0]! >= Math.floor(s[2]![0]! / 2) && rate(s, i, kind) <= all * 1.5 + WORTH[kind]);
+  const provider = byProvider ? Math.min(rate(s, 1, kind), all) : all;
+  const router = Math.min(rate(s, 0, kind), provider);
+  const enough = (all * 2) / 3;
+  if (!byRouter && !byProvider) return "unclear";
+  if (!byRouter && provider >= enough) return "inside";
+  if (byRouter && router >= enough) return "home";
+  if (all - provider >= enough) return "beyond";
+  if (byRouter && provider - router >= enough) return byProvider ? "line" : "after";
+  return "unclear";
+}
+/** Where each hour's pings got lost or slow; null where that isn't worth a word. */
+export function places(hours: Steps[], kind: Kind): (Place | null)[] {
+  const judge = judges(hours, kind);
+  return hours.map((s) => placeOf(s, kind, judge));
+}
+
+export interface Trouble { at: number; place: Place; side: Side; /** Of the pings, 0 to 1. */ share: number }
+const measured = (f: Found) => f.hours.filter((h) => (h.steps?.[2]![0] ?? 0) >= MIN_PINGS);
+/** Hours with much loss or lag. `all` is everything known, which shows which steps to trust. */
+export function troubles(f: Found, kind: Kind, all = f): Trouble[] {
+  const from = f.hours[0]?.at ?? 0;
+  const hours = measured(all);
+  const where = places(hours.map((h) => h.steps!), kind);
+  return hours.flatMap((h, i) => {
+    const place = where[i];
+    return place && h.at >= from ? [{ at: h.at, place, side: placeSide(place, h.vpn > h.rounds / 2), share: rate(h.steps!, 2, kind) }] : [];
+  });
+}
+
+const WHAT: Record<Kind, string> = { loss: "at least 1% of pings got lost", lag: "at least 5% of pings took 60 ms longer than usual" };
+const MAYBE_OWN = "Slow pings on the line often come from big downloads or uploads at home, not from the provider.";
+
+/** One line each. None if the finder is too old to tell. */
+export function troubleText(f: Found, all = f): string[] {
+  const total = measured(f).length;
+  if (!total) return [];
+  const out = (["loss", "lag"] as const).map((kind) => {
+    const bad = troubles(f, kind, all);
+    if (!bad.length) return `In none of ${total} hours ${WHAT[kind]}.`;
+    const where = (Object.keys(PLACES) as Place[]).flatMap((p) => {
+      const n = bad.filter((t) => t.place === p).length;
+      return n ? [`${n} ${PLACES[p]}`] : [];
+    });
+    // The same rule of two thirds, and more than one day, before naming a time.
+    const part = PARTS.find((p) => {
+      const those = bad.filter((t) => partOf(t.at) === p);
+      return those.length >= 3 && those.length * 3 >= bad.length * 2 && new Set(those.map((t) => new Date(t.at).toDateString())).size > 1;
+    });
+    return `In ${bad.length} of ${total} hours ${WHAT[kind]}: ${where.join(", ")}.${part ? ` Mostly ${part.toLowerCase()}.` : ""}`;
+  });
+  if (troubles(f, "lag", all).some((t) => t.place === "line" || t.place === "after" || t.place === "inside")) out.push(MAYBE_OWN);
+  return out;
+}
+
+/** For the report: loss and lag after the home router. */
+export function providerTroubles(f: Found, all = f): string {
+  const total = measured(f).length;
+  return (["loss", "lag"] as const).flatMap((kind) => {
+    const n = troubles(f, kind, all).filter((t) => t.side === "provider").length;
+    if (!n) return [];
+    return [`In ${n} of ${total} hours, ${WHAT[kind]} after the home router.${kind === "lag" ? " Heavy use at home can cause this too." : ""}`];
+  }).join(" ");
 }
 
 /** For the report: outages the provider can't blame on this home. */
@@ -162,23 +263,29 @@ export function providerOutages(f: Found): { text: string; longest: Outage[] } |
 const KEY = "speedtest.finder";
 type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
-/** Hours are saved as plain lists, a third of the size. */
+/** Hours are saved and backed up as plain lists, a third of the size. */
+export const packFound = (f: Found) => ({
+  ...f, hours: f.hours.map((h) => [h.at, h.watched, h.rounds, h.lost, h.router, h.provider, h.vpn, h.routerPing, h.internetPing, ...(h.steps ? [h.providerPing ?? 0, ...h.steps.flat()] : [])]),
+});
+export function unpackFound(from: unknown): Found | null {
+  const s = from as { hours?: unknown } | null | undefined;
+  if (!Array.isArray(s?.hours)) return null;
+  const hours = (s.hours as unknown[]).flatMap((h) => {
+    if (!Array.isArray(h)) return [];
+    const [at, watched, rounds, lost, router, provider, vpn, routerPing, internetPing, providerPing, ...s] = h as unknown[];
+    return [{ at, watched, rounds, lost, router, provider, vpn, routerPing, internetPing, providerPing, steps: [s.slice(0, 3), s.slice(3, 6), s.slice(6)] }];
+  });
+  return clean({ ...s, hours });
+}
+
 export function loadFound(store: Store): Found | null {
   try {
-    const s = JSON.parse(store.getItem(KEY) ?? "null") as { hours?: unknown } | null;
-    if (!Array.isArray(s?.hours)) return null;
-    const hours = (s.hours as unknown[]).flatMap((h) => {
-      if (!Array.isArray(h)) return [];
-      const [at, watched, rounds, lost, router, provider, vpn, routerPing, internetPing] = h as unknown[];
-      return [{ at, watched, rounds, lost, router, provider, vpn, routerPing, internetPing }];
-    });
-    return clean({ ...s, hours });
+    return unpackFound(JSON.parse(store.getItem(KEY) ?? "null"));
   } catch {
     return null;
   }
 }
 export function saveFound(store: Store, f: Found | null): void {
   if (!f) return store.removeItem(KEY);
-  const hours = f.hours.map((h) => [h.at, h.watched, h.rounds, h.lost, h.router, h.provider, h.vpn, h.routerPing, h.internetPing]);
-  store.setItem(KEY, JSON.stringify({ ...f, hours }));
+  store.setItem(KEY, JSON.stringify(packFound(f)));
 }

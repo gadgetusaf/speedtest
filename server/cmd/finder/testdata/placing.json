@@ -1,0 +1,16 @@
+[
+  {"name": "a clean connection", "hours": [[[1800,2,0],[1800,3,1],[1800,4,2]]], "loss": [""], "lag": [""]},
+  {"name": "loss at home", "hours": [[[1800,55,0],[1800,53,0],[1800,56,0]]], "loss": ["home"], "lag": [""]},
+  {"name": "loss on the line", "hours": [[[1800,1,0],[1800,55,0],[1800,54,0]]], "loss": ["line"], "lag": [""]},
+  {"name": "loss beyond", "hours": [[[1800,0,0],[1800,2,0],[1800,54,0]]], "loss": ["beyond"], "lag": [""]},
+  {"name": "loss at home and on the line", "hours": [[[1800,36,0],[1800,71,0],[1800,70,0]]], "loss": ["unclear"], "lag": [""]},
+  {"name": "lag on the line", "hours": [[[1800,0,3],[1800,0,400],[1800,0,410]]], "loss": [""], "lag": ["line"]},
+  {"name": "lag at home", "hours": [[[1800,0,390],[1800,0,400],[1800,0,410]]], "loss": [""], "lag": ["home"]},
+  {"name": "a router that drops its own pings", "hours": [[[1800,360,0],[1800,55,0],[1800,54,0]]], "loss": ["inside"], "lag": [""]},
+  {"name": "the same, only visible in a calm hour", "hours": [[[1800,60,0],[1800,55,0],[1800,54,0]], [[1800,58,0],[1800,0,0],[1800,1,0]]], "loss": ["inside", ""], "lag": ["", ""]},
+  {"name": "a router that ignores pings, loss beyond", "hours": [[[1800,1800,0],[1800,1,0],[1800,54,0]]], "loss": ["beyond"], "lag": [""]},
+  {"name": "a provider behind a VPN", "hours": [[[1800,1,0],[0,0,0],[1800,54,0]]], "loss": ["after"], "lag": [""]},
+  {"name": "the same, loss at home", "hours": [[[1800,52,0],[0,0,0],[1800,54,0]]], "loss": ["home"], "lag": [""]},
+  {"name": "no step answers", "hours": [[[1800,1800,0],[1800,1800,0],[1800,54,0]]], "loss": ["unclear"], "lag": [""]},
+  {"name": "too few pings", "hours": [[[200,20,0],[200,20,0],[200,20,0]]], "loss": [""], "lag": [""]}
+]

@@ -1,0 +1,90 @@
+<script lang="ts">
+  import { axisTicks, speed } from "./format.ts";
+  import { type Month, monthName } from "./trends.ts";
+
+  /** Oldest first. */
+  let { months }: { months: Month[] } = $props();
+
+  const HEIGHT = 150;
+  const M = { top: 10, right: 4, bottom: 24, left: 46 };
+  const SERIES = ["download", "upload"] as const;
+  let width = $state(600);
+  let hover = $state<number | null>(null);
+
+  const ticks = $derived(axisTicks(Math.max(...months.flatMap((m) => [m.download, m.upload]))));
+  const slot = $derived(Math.min(120, (width - M.left - M.right) / months.length));
+  const bar = $derived(Math.max(3, Math.min(22, slot / 2 - 4)));
+  const x = $derived((i: number) => M.left + slot * (i + 0.5));
+  const y = $derived((v: number) => HEIGHT - M.bottom - (v / ticks.at(-1)!) * (HEIGHT - M.top - M.bottom));
+  const at = $derived(hover === null ? undefined : months[hover]);
+
+  /** Rounded at the top only; 2 px between the pair. */
+  function shape(i: number, side: number, mbps: number): string {
+    const [left, top, base] = [x(i) + (side ? 1 : -1 - bar), y(mbps), y(0)];
+    const r = Math.min(4, bar / 2, base - top);
+    return `M${left} ${base}V${top + r}q0 ${-r} ${r} ${-r}h${bar - 2 * r}q${r} 0 ${r} ${r}V${base}Z`;
+  }
+  function onmove(e: PointerEvent) {
+    const i = Math.floor((e.offsetX - M.left) / slot);
+    hover = i >= 0 && i < months.length ? i : null;
+  }
+</script>
+
+<p class="title">Typical speed by month, at all hours, Mbps <span><i class="download"></i>Download</span> <span><i class="upload"></i>Upload</span></p>
+<div class="plot" bind:clientWidth={width}>
+  <svg viewBox="0 0 {width} {HEIGHT}" preserveAspectRatio="xMinYMid" role="img" aria-label="Typical download and upload speed for each month, in Mbps. The table below has every value." onpointermove={onmove} onpointerdown={onmove} onpointerleave={() => (hover = null)}>
+    {#each ticks as t (t)}
+      <line class={t === 0 ? "axis" : "grid"} x1={M.left} x2={width - M.right} y1={y(t)} y2={y(t)} />
+      <text class="ytick" x={M.left - 8} y={y(t)} dy="4">{t >= 10000 ? `${t / 1000}K` : t.toLocaleString("en-US")}</text>
+    {/each}
+    {#each months as m, i (m.month)}
+      {#if slot >= 44 || (months.length - 1 - i) % 3 === 0}<text class="month" x={x(i)} y={HEIGHT - 5}>{monthName(m.month, true)}</text>{/if}
+      {#each SERIES as s, side (s)}<path class={[s, { dim: hover !== null && hover !== i }]} d={shape(i, side, m[s])} />{/each}
+    {/each}
+  </svg>
+  {#if at}
+    <div class="tip" style:left="{Math.max(90, Math.min(width - 90, x(hover!)))}px">
+      <span>{monthName(at.month, true)}, {at.count} {at.count === 1 ? "test" : "tests"}</span>
+      <span>Down <b>{speed(at.download)}</b>, up <b>{speed(at.upload)}</b></span>
+    </div>
+  {/if}
+</div>
+<details>
+  <summary>Show as a table</summary>
+  <table>
+    <thead><tr><th scope="col">Month</th><th scope="col">Down Mbps</th><th scope="col">Up Mbps</th><th scope="col">Tests</th></tr></thead>
+    <tbody>
+      {#each months as m (m.month)}
+        <tr><th scope="row">{monthName(m.month, true)}</th><td>{speed(m.download)}</td><td>{speed(m.upload)}</td><td>{m.count}</td></tr>
+      {/each}
+    </tbody>
+  </table>
+</details>
+
+<style>
+  .title { font-size: 0.875rem; color: var(--ink-2); margin-top: 0.75rem; }
+  .plot { position: relative; margin-top: 0.5rem; min-width: 0; }
+  svg { display: block; width: 100%; touch-action: pan-y; }
+  text { fill: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .ytick { text-anchor: end; }
+  .grid { stroke: var(--grid); }
+  .axis { stroke: var(--axis); }
+  .month { text-anchor: middle; }
+  path.download, i.download { fill: var(--download); background: var(--download); }
+  path.upload, i.upload { fill: var(--upload); background: var(--upload); }
+  .title span { margin-left: 0.75rem; white-space: nowrap; }
+  .title i { display: inline-block; width: 10px; height: 10px; margin-right: 0.4rem; border-radius: 2px; }
+  .dim { opacity: 0.5; }
+  .tip {
+    position: absolute; top: 0; transform: translateX(-50%); pointer-events: none;
+    padding: 0.4rem 0.6rem; border-radius: 6px; font-size: 0.8125rem; line-height: 1.4; white-space: nowrap;
+    background: var(--surface); color: var(--ink-2); box-shadow: 0 0 0 1px var(--axis), 0 4px 12px #0002;
+  }
+  .tip span { display: block; }
+  .tip b { color: var(--ink); }
+  details { margin-block: 0.5rem 0.75rem; font-size: 0.875rem; color: var(--ink-2); }
+  summary { cursor: pointer; padding-block: 0.4rem; }
+  table { width: 100%; max-width: 30rem; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { padding: 0.3rem 0.4rem; text-align: right; font-weight: 400; border-bottom: 1px solid var(--grid); }
+  th:first-child { text-align: left; padding-left: 0; }
+</style>

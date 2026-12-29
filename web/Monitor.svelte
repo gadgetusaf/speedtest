@@ -41,7 +41,7 @@
       }
       if (watch.pings === 0) return;
       // The same watch each time, only longer.
-      onchange(watches[0]?.start === started ? [watch, ...watches.slice(1)] : [watch, ...watches]);
+      onchange([watch, ...watches.filter((w) => w.start !== watch.start)]);
       started = watch.start;
       if (worker && watch.end - watch.start > HOURS * 3_600_000) stop();
     };

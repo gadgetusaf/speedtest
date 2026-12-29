@@ -77,6 +77,7 @@ func report(out io.Writer, r results, days int, now time.Time) {
 	var sum hour
 	var routerPings, publicPings []float64
 	var first ms
+	var hours []hour
 	for _, h := range r.Hours {
 		if h.At+ms(time.Hour.Milliseconds()) <= from {
 			continue
@@ -85,6 +86,7 @@ func report(out io.Writer, r results, days int, now time.Time) {
 			first = h.At
 		}
 		sum = join(sum, h)
+		hours = append(hours, h)
 		if h.RouterPing > 0 {
 			routerPings = append(routerPings, h.RouterPing)
 		}
@@ -136,6 +138,9 @@ func report(out io.Writer, r results, days int, now time.Time) {
 			fmt.Fprintf(out, ", %.1f ms to your router", median(routerPings))
 		}
 		fmt.Fprintf(out, ". Lost pings: %.1f%%.\n", 100*float64(sum.Lost)/float64(sum.Rounds))
+	}
+	for _, line := range troubles(hours) {
+		fmt.Fprintln(out, line)
 	}
 	if sum.Rounds < settled {
 		fmt.Fprintln(out, "It has only just started, so it can't yet tell which steps it can check.")

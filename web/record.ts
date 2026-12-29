@@ -74,7 +74,8 @@ export const fromHash = (hash: string) => {
 };
 
 const KEY = "speedtest.history";
-export const MAX_ENTRIES = 500;
+/** Three months of a test every 30 minutes, 12 hours a day. */
+export const MAX_ENTRIES = 5000;
 type Store = Pick<Storage, "getItem" | "setItem">;
 
 /** Newest first. Unreadable and repeated entries are skipped. */
@@ -145,10 +146,10 @@ export function byName(entries: Entry[]): Group[] {
 /** Quoted, and never something a spreadsheet would run as a formula. */
 const csvText = (s: string) => `"${/^[=+\-@]/.test(s) ? "'" : ""}${s.replaceAll('"', '""')}"`;
 
-export function toCsv(entries: Entry[]): string {
+export function toCsv(entries: Entry[], crowded: ReadonlySet<number> = new Set()): string {
   const header = [
     "time_utc", "download_mbps", "upload_mbps", "ping_ms", "jitter_ms", "ping_max_ms", "ping_spikes", "ping_count",
-    "ping_while_downloading_ms", "ping_while_uploading_ms", "busy_ping_grade", "streaming", "video_calls", "online_games", "name",
+    "ping_while_downloading_ms", "ping_while_uploading_ms", "busy_ping_grade", "streaming", "video_calls", "online_games", "name", "other_tests_running",
   ];
   const rows = entries.map(({ at, result, name }) => {
     const r = fair(result);
@@ -157,7 +158,7 @@ export function toCsv(entries: Entry[]): string {
       new Date(at).toISOString(), round(r.download), round(r.upload), round(r.ping.median), round(r.ping.jitter),
       round(r.ping.max), r.ping.spikes, r.ping.count, r.downloadPing ? round(r.downloadPing.median) : "",
       r.uploadPing ? round(r.uploadPing.median) : "", d.busy?.grade ?? "", ...d.ratings.map((x) => x.level),
-      name ? csvText(name) : "",
+      name ? csvText(name) : "", crowded.has(at) ? "yes" : "",
     ];
   });
   return [header, ...rows].map((row) => row.join(",")).join("\r\n") + "\r\n";

@@ -1,7 +1,7 @@
 # Wave 8: find out whose fault it is
 
 Planned December 28, 2026. The problem finder and three smaller features, in build
-order. Features 1 and 2 are built; the others aren't yet.
+order. All five are built. The last still has to be tried through NetBird.
 
 ## 1. Problem finder
 
@@ -88,7 +88,7 @@ The provider report gets the provider's outages, with the router's state as evid
 ## 3. "Server was busy" note
 
 If other people's tests used at least 10% of the server's test traffic during a test,
-the result says "Other tests were running, so this may read low."
+the result says "Other tests were running on this server, so this may read low."
 
 - The server already counts this traffic. It sends only yes or no with the test's
   pings, never who or how many. It can't see other programs using the server's connection.
@@ -103,8 +103,8 @@ the result says "Other tests were running, so this may read low."
 A line per month, such as "Evenings in December were 30% slower than in November", with
 a small chart of the typical speed each month.
 
-- The history keeps 500 tests, only 10 days when repeating every 30 minutes. It goes up
-  to 5,000, about 3 months at that rate, and backups may be bigger to match.
+- The history kept 500 tests, only 10 days when repeating every 30 minutes. It now keeps
+  5,000, about 3 months at that rate, and backups may be bigger to match. The list shows 100 more at a time.
 - It compares like with like: the same part of the day, and one name at a time. It needs
   at least 10 tests on 5 days in each month, and most tests must agree, as in "When
   it's slow". Otherwise it says what is missing.
@@ -125,6 +125,10 @@ and the tests, names, plan, drop logs and finder results are added there. No acc
 - Typing matters on iPhones, where the installed app and Safari keep separate histories
   and scanning opens Safari.
 - A code works once, for 10 minutes. Size, attempts and transfers at once are limited.
+- The server gets only a fingerprint of the code, which names the room but can't be turned
+  back into the code. The sender waits with plain requests of 20 seconds, so it carries on
+  by itself after a phone's screen was off.
+- Results from another finder never replace ones that are already there.
 - Backup files get the drop logs and finder results too. Old backups still open.
 - *Done when:* it works from computer to phone and back through NetBird; a wrong, used or
   expired code gives nothing away; and the server's memory and logs never hold the
@@ -144,5 +148,5 @@ and the tests, names, plan, drop logs and finder results are added there. No acc
   a lot of data. The page's repeated tests do this.
 - **Live finder results on the page:** needs a port open at home or results on the server.
 - **Phone version of the finder:** phones stop programs in the background.
-- **Lag under load, packet loss, call and gaming test:** Wave 9. These need a route
+- **Lag under load, packet loss, call and gaming test:** later. These need a route
   that skips NetBird, which is the owner's decision.
