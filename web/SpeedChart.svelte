@@ -18,6 +18,7 @@
   const M = { top: 12, right: 10, bottom: 26, left: 46 };
   let width = $state(600);
   let hover = $state<number | null>(null);
+  let tip = $state(0); // its width, rounded
 
   const series = $derived([
     { name: "Download", key: "download", points: download },
@@ -98,7 +99,7 @@
     {/if}
   </svg>
   {#if hover !== null && readout.some((r) => r.point)}
-    <div class="tip" role="status" style:left="{Math.max(64, Math.min(width - 72, x(hover)))}px">
+    <div class="tip" role="status" bind:offsetWidth={tip} style:left="{Math.max(tip / 2 + 1, Math.min(width - tip / 2 - 1, x(hover)))}px">
       <span>{hover.toFixed(1)} s</span>
       {#each readout as r (r.key)}
         {#if r.point}<span><i class={r.key}></i><b>{speed(r.point.mbps)}</b> {r.name}</span>{/if}

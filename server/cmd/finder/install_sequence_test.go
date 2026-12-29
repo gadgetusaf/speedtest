@@ -721,7 +721,7 @@ func TestSequenceCommandKeepsArgumentsWhole_fndinstallSequence(t *testing.T) {
 func TestSequenceCommandThatIsMissing_fndinstallSequence(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "systool")
 	err := command(path, "enable")
-	if !errors.Is(err, fs.ErrNotExist) || !strings.HasPrefix(err.Error(), "systool: ") {
+	if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, exec.ErrNotFound) || !strings.HasPrefix(err.Error(), "systool: ") {
 		t.Errorf("said %v", err)
 	}
 }

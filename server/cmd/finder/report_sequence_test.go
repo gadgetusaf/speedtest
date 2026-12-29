@@ -478,8 +478,15 @@ Sat Jan 1 00:00:59   1 min 40 s   Modem, line or provider
 	run("a power cut during an outage, then started again", func(t *testing.T, dir string) {
 		after := filepath.Join(dir, "after")
 		fndreportSequenceRun(t, filepath.Join(dir, "before"), fndreportSequenceCut("line", seconds(59), time.Hour), seconds(200), seconds(185.5), func() {
-			if err := os.CopyFS(after, os.DirFS(filepath.Join(dir, "before"))); err != nil {
-				t.Error(err)
+			os.Mkdir(after, 0o700)
+			for _, name := range []string{logName, nowName} { // not the lock, which Windows lets nobody read
+				b, err := os.ReadFile(filepath.Join(dir, "before", name))
+				if err == nil {
+					err = os.WriteFile(filepath.Join(after, name), b, 0o600)
+				}
+				if err != nil {
+					t.Error(err)
+				}
 			}
 		})
 		fndreportSequenceRun(t, after, &fndreportSequenceNet{fakeNet: &fakeNet{}}, 2*time.Minute, 0, nil)

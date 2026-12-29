@@ -78,10 +78,27 @@ func defaultDir() (string, error) {
 	return filepath.Join(base, "speedtest-finder"), err
 }
 
+// patient tries again for a moment on Windows, which refuses to open or replace a
+// file while a finder and a report are both using it.
+func patient(use func() error) (err error) {
+	for range 20 {
+		if err = use(); err == nil || runtime.GOOS != "windows" || errors.Is(err, fs.ErrNotExist) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return err
+}
+
+func read(path string) (b []byte, err error) {
+	err = patient(func() (err error) { b, err = os.ReadFile(path); return err })
+	return b, err
+}
+
 // load reads the log. A line cut short by a power cut is skipped.
 func load(dir string, now time.Time) (results, error) {
 	r := results{App: "speedtest-finder", Version: 1, Made: at(now), Outages: []outage{}, Hours: []hour{}}
-	b, err := os.ReadFile(filepath.Join(dir, logName))
+	b, err := read(filepath.Join(dir, logName))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return r, err
 	}
@@ -106,7 +123,7 @@ func load(dir string, now time.Time) (results, error) {
 	}
 	// What was going on when it was last saved. It may be in the log by now.
 	var last note
-	if b, err := os.ReadFile(filepath.Join(dir, nowName)); err == nil && json.Unmarshal(b, &last) == nil {
+	if b, err := read(filepath.Join(dir, nowName)); err == nil && json.Unmarshal(b, &last) == nil {
 		for _, o := range append(last.Outages, last.Outage) {
 			add(entry{Outage: o})
 		}
@@ -228,7 +245,7 @@ func replace(path string, b []byte, mode os.FileMode) error {
 		err = e
 	}
 	if err == nil {
-		err = os.Rename(path+".new", path)
+		err = patient(func() error { return os.Rename(path+".new", path) })
 	}
 	if err != nil {
 		os.Remove(path + ".new")

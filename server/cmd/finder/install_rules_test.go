@@ -368,7 +368,7 @@ func TestRulesCommand_fndinstallRules(t *testing.T) {
 	})
 	t.Run("a tool that is missing is named", func(t *testing.T) {
 		err := command(filepath.Join(t.TempDir(), "no-such-tool"))
-		if !errors.Is(err, fs.ErrNotExist) || !strings.HasPrefix(err.Error(), "no-such-tool: ") {
+		if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, exec.ErrNotFound) || !strings.HasPrefix(err.Error(), "no-such-tool: ") {
 			t.Errorf("got %v", err)
 		}
 	})

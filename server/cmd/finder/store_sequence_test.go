@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -570,6 +571,9 @@ func TestSequenceSavingFailsfndstore(t *testing.T) {
 		})
 	})
 	t.Run("the folder disappears and comes back", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("Windows doesn't let go of a folder with an open file")
+		}
 		fndstoreSequenceIn(t, func(b *fndstoreSequenceBox) {
 			s, unlock := b.open()
 			b.must(os.Rename(b.dir, b.dir+"-unplugged"))
@@ -612,11 +616,13 @@ func TestSequenceReadingWhileWritingfndstore(t *testing.T) {
 					case <-done:
 						return
 					default:
+						time.Sleep(time.Millisecond) // the clock is made up: this lets all three go on together
 					}
 				}
 			})
 		}
 		for i := range ms(40) {
+			time.Sleep(time.Millisecond)
 			s.append(entry{Outage: &outage{Start: b.base + i, End: b.base + i, Fault: atHome}})
 			saved.Add(1)
 			if i%4 == 0 {

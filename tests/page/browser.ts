@@ -196,7 +196,7 @@ export async function browser(...siteArgs: string[]) {
     await sleep(15);
   }
 
-  const chrome = spawn(CHROME, ["--headless=new", "--remote-debugging-port=0", "--no-first-run", "--disable-breakpad", "--disable-crash-reporter", "--disable-component-update", "--disable-background-networking", "--disable-gpu", "--mute-audio",
+  const chrome = spawn(CHROME, ["--headless=new", "--remote-debugging-port=0", "--no-first-run", "--disable-breakpad", "--disable-crash-reporter", "--disable-component-update", "--disable-background-networking", "--disable-gpu", "--mute-audio", "--hide-scrollbars",
     ...(process.env.CI ? ["--no-sandbox"] : []), `--user-data-dir=${dir}`, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
   kids.push(chrome);
   const socket = await new Promise<string>((ok, no) => {

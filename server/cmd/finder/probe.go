@@ -82,6 +82,12 @@ func (realProber) public(i int, second bool) (time.Duration, bool) {
 	return ask(publicServices[i], second, 443)
 }
 
+// stopwatch starts one. Windows has its own.
+var stopwatch = func() (elapsed func() time.Duration) {
+	start := time.Now()
+	return func() time.Duration { return time.Since(start) }
+}
+
 // ask pings, and on a second try also connects. Being refused is an answer too.
 func ask(a netip.Addr, second bool, ports ...uint16) (time.Duration, bool) {
 	if !a.IsValid() {
@@ -101,12 +107,12 @@ func ask(a netip.Addr, second bool, ports ...uint16) (time.Duration, bool) {
 		for _, port := range ports {
 			n++
 			go func() {
-				start := time.Now()
+				elapsed := stopwatch()
 				c, err := net.DialTimeout("tcp4", netip.AddrPortFrom(a, port).String(), pingWait)
 				if err == nil {
 					c.Close()
 				}
-				answers <- answer{time.Since(start), err == nil || refused(err)}
+				answers <- answer{elapsed(), err == nil || refused(err)}
 			}()
 		}
 	}

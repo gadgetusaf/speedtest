@@ -126,7 +126,7 @@ func TestSequencePing_fndprobe(t *testing.T) {
 		t.Helper()
 		start := time.Now()
 		r, err := ping(fndprobeSequenceSelf, plentySize, pingWait)
-		if err != nil || r.expired || r.from != fndprobeSequenceSelf || r.rtt <= 0 || r.rtt > time.Since(start) {
+		if err != nil || r.expired || r.from != fndprobeSequenceSelf || r.rtt <= 0 || r.rtt > time.Since(start)+20*time.Millisecond { // Go's clock moves in steps on Windows
 			t.Errorf("%s: %+v, %v", what, r, err)
 		}
 	}
