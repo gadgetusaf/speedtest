@@ -2,6 +2,7 @@
   import { onDestroy } from "svelte";
   import { dateTime, ms } from "./format.ts";
   import { type Drop, lasted, type Watch, watchText } from "./drops.ts";
+  import { monitorNews, type State } from "./tools.ts";
   import type { FromMonitor, ToMonitor } from "./monitor.worker.ts";
 
   interface Props {
@@ -10,8 +11,9 @@
     onchange: (w: Watch[]) => void;
     /** A speed test fills the connection, which would look like trouble. */
     testing: boolean;
+    report: (s: State) => void;
   }
-  let { watches, onchange, testing }: Props = $props();
+  let { watches, onchange, testing, report }: Props = $props();
 
   const HOURS = 12;
   let worker = $state.raw<Worker | null>(null);
@@ -62,6 +64,12 @@
   $effect(() => {
     if (worker) tell(testing ? "pause" : "resume");
   });
+  const status = $derived(problem || (worker ? (testing ? "Paused during the speed test." : shown?.since && shown.start === started ? "No answer right now." : "Watching.") : ""));
+  $effect(() => report({
+    on: worker ? (testing ? "Paused" : "Watching") : "",
+    news: problem ? "It stopped. Open this to see why" : monitorNews(worker && !started ? [] : watches, worker !== null),
+    say: testing ? "" : status,
+  }));
   onDestroy(() => worker?.terminate());
 </script>
 
@@ -70,7 +78,7 @@
 </p>
 <div class="row">
   <button class="quiet" onclick={() => (worker ? stop() : start())}>{worker ? "Stop watching" : "Start watching"}</button>
-  <span class="note" role="status">{problem || (worker ? (testing ? "Paused during the speed test." : shown?.since && shown.start === started ? "No answer right now." : "Watching.") : "")}</span>
+  <span class="note" role="status">{status}</span>
 </div>
 
 {#if shown}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { type Snippet, untrack } from "svelte";
   import { RefusedError, runSpeedTest, type Latency, type Phase } from "../engine/index.ts";
   import { combine, restore, restoredText, type Saved, takeBack, toBackup } from "./backup.ts";
   import Finder from "./Finder.svelte";
@@ -22,6 +23,8 @@
   import Repeat from "./Repeat.svelte";
   import { site } from "./site.ts";
   import Share from "./Share.svelte";
+  import ToolRow from "./Tool.svelte";
+  import { finderNews, historyNews, loadOpen, saveOpen, type State, timesNews, type Tool, TOOLS } from "./tools.ts";
   import WifiCheck from "./WifiCheck.svelte";
 
   const WARMUP = 2;
@@ -48,6 +51,11 @@
   let repeating = $state(false);
   let watches = $state.raw(readWatches());
   let found = $state.raw(readFound());
+  let open = $state(readOpen());
+  /** What the tools that keep their own state say about it. */
+  let states = $state<Partial<Record<Tool, State>>>({});
+  /** News of closed rows, for screen readers. */
+  let said = $state("");
   let online = $state(true);
   let abort: AbortController | null = null;
   let main = $state<HTMLButtonElement>();
@@ -94,6 +102,28 @@
     else incoming = code;
   }
 
+  function hear(tool: Tool, s: State) {
+    // Called from the tools' effects, which shouldn't run again because of this.
+    untrack(() => {
+      if (!open[tool] && s.say && s.say !== states[tool]?.say) said = `${TOOLS[tool]}: ${s.say}`;
+      states[tool] = s;
+    });
+  }
+  const reports = {
+    wifi: (s: State) => hear("wifi", s),
+    monitor: (s: State) => hear("monitor", s),
+    repeat: (s: State) => hear("repeat", s),
+    move: (s: State) => hear("move", s),
+  };
+  function choose(tool: Tool, now: boolean) {
+    said = "";
+    try {
+      saveOpen(localStorage, tool, now);
+    } catch {
+      // It still opens.
+    }
+  }
+
   // Some browsers block storage altogether, and even looking at it throws.
   function loadHistory(): Entry[] {
     try {
@@ -119,6 +149,13 @@
       saveCrowded(localStorage, crowded);
     } catch {
       // Shown until the page is closed.
+    }
+  }
+  function readOpen() {
+    try {
+      return loadOpen(localStorage);
+    } catch {
+      return loadOpen(null);
     }
   }
   function readPlan(): Plan {
@@ -356,47 +393,43 @@
     </dl>
     {#if !opened || mine}<PlanForm {plan} onchange={setPlan} />{/if}
   </section>
-  <section class="results" aria-labelledby="history">
-    <h2 id="history">Your tests</h2>
-    {#if saveFailed}<p class="fine">This browser won't let the page save anything, so these will be gone when you close it.</p>{/if}
-    <History entries={history} {crowded} current={shown?.at ?? null} onchange={setHistory} backup={() => toBackup(everything())} onrestore={(text) => addBackup(text)?.text ?? restoredText(null, [])} />
-  </section>
-  <section class="results" aria-labelledby="move">
-    <h2 id="move">Move to another device</h2>
-    <Move bind:incoming any={history.length > 0 || watches.length > 0 || found !== null} backup={() => toBackup(everything())} look={lookAt} add={addBackup} />
-  </section>
-  {#if history.length > 0 || found}
-    <section class="results" aria-labelledby="times">
-      <h2 id="times">When it's slow</h2>
-      <Insights entries={history} {crowded} {plan} {watches} {found} />
-    </section>
-  {/if}
-  <section class="results" aria-labelledby="wifi">
-    <h2 id="wifi">Wi-Fi check</h2>
-    <WifiCheck entries={history} {plan} busy={running || repeating} {message} run={runCheck} stop={() => abort?.abort()} />
-  </section>
-  <section class="results" aria-labelledby="monitor">
-    <h2 id="monitor">Drop monitor</h2>
-    <Monitor {watches} onchange={setWatches} testing={running} />
-  </section>
-  <section class="results" aria-labelledby="finder">
-    <h2 id="finder">Problem finder</h2>
-    <Finder {found} onchange={setFound} />
-  </section>
-  <section class="results" aria-labelledby="repeat">
-    <h2 id="repeat">Repeat the test</h2>
-    <Repeat recent={history.slice(0, 10).map((e) => e.result)} {plan} {running} blocked={running} run={repeat} bind:active={repeating} />
-  </section>
+  <div class="tools">
+    {#snippet tool(id: Tool, state: Partial<State> | undefined, children: Snippet)}
+      <ToolRow {id} {state} bind:open={open[id]} onchoose={(now) => choose(id, now)} {children} />
+    {/snippet}
+    {#snippet tests()}
+      {#if saveFailed}<p class="fine">This browser won't let the page save anything, so these will be gone when you close it.</p>{/if}
+      <History entries={history} {crowded} current={shown?.at ?? null} onchange={setHistory} backup={() => toBackup(everything())} onrestore={(text) => addBackup(text)?.text ?? restoredText(null, [])} />
+    {/snippet}
+    {#snippet times()}<Insights entries={history} {crowded} {plan} {watches} {found} />{/snippet}
+    {#snippet wifi()}<WifiCheck entries={history} {plan} busy={running || repeating} {message} run={runCheck} stop={() => abort?.abort()} report={reports.wifi} />{/snippet}
+    {#snippet monitor()}<Monitor {watches} onchange={setWatches} testing={running} report={reports.monitor} />{/snippet}
+    {#snippet finder()}<Finder {found} onchange={setFound} />{/snippet}
+    {#snippet repeated()}<Repeat recent={history.slice(0, 10).map((e) => e.result)} {plan} {running} blocked={running} run={repeat} bind:active={repeating} report={reports.repeat} />{/snippet}
+    {#snippet move()}<Move bind:incoming any={history.length > 0 || watches.length > 0 || found !== null} backup={() => toBackup(everything())} look={lookAt} add={addBackup} report={reports.move} show={() => (open.move = true)} />{/snippet}
+    {@render tool("history", { news: historyNews(history) }, tests)}
+    {#if history.length > 0 || found}{@render tool("times", { news: timesNews(history, crowded) }, times)}{/if}
+    {@render tool("wifi", states.wifi, wifi)}
+    {@render tool("monitor", states.monitor, monitor)}
+    {@render tool("finder", { news: finderNews(found) }, finder)}
+    {@render tool("repeat", states.repeat, repeated)}
+    {@render tool("move", states.move, move)}
+    <p class="sr" role="status">{said}</p>
+  </div>
   <footer><a href="/privacy">Privacy policy</a></footer>
 </main>
 
 <style>
+  /* What the page scrolls to stays clear of the bars that float over it in Safari on an iPhone. */
+  :global(html) { scroll-padding-block: 4rem 6rem; }
   main {
     display: grid; gap: 1.5rem 3rem; max-width: 66rem; margin: 0 auto; padding: 1.25rem 1.25rem 3rem;
     grid-template-columns: minmax(0, 1fr);
   }
   h1 { font-size: 1.125rem; font-weight: 600; overflow-wrap: anywhere; }
   h2 { font-size: 0.9375rem; font-weight: 600; margin-bottom: 0.5rem; }
+  .tools { border-bottom: 1px solid var(--grid); }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   footer { font-size: 0.875rem; color: var(--ink-2); }
   .meter { text-align: center; }
   button:not(.quiet) {
@@ -419,7 +452,7 @@
   .note { grid-column: 1 / -1; font-size: 0.875rem; color: var(--ink-2); }
   @media (min-width: 56rem) {
     main { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); padding-block: 2rem 4rem; }
-    h1, .diagnosis, .results, footer { grid-column: 1 / -1; }
+    h1, .diagnosis, .results, .tools, footer { grid-column: 1 / -1; }
     .chart { grid-area: 2 / 2; }
     dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 3rem; }
   }

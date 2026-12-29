@@ -3,6 +3,7 @@
   import type { Plan } from "./plan.ts";
   import { type Entry, MAX_NAME, tidyName } from "./record.ts";
   import { gb, testGB } from "./repeat.ts";
+  import type { State } from "./tools.ts";
   import { type Check, EACH, loadCheck, nearName, NEW_CHECK, roomName, saveCheck, wifiVerdict } from "./wifi.ts";
 
   interface Props {
@@ -15,8 +16,9 @@
     /** Runs a test; null if it didn't finish. */
     run: (name: string) => Promise<Entry | null>;
     stop: () => void;
+    report: (s: State) => void;
   }
-  let { entries, plan, busy, message, run, stop }: Props = $props();
+  let { entries, plan, busy, message, run, stop, report }: Props = $props();
 
   let check = $state.raw(read());
   let spot = $state<"near" | "far" | null>(null);
@@ -46,6 +48,15 @@
   const far = $derived(results(check.far));
   const verdict = $derived(spot ? null : wifiVerdict(near, far, check, plan));
   const last = $derived(entries[0]?.result);
+  $effect(() => report({
+    on: spot ? "Testing" : "",
+    news: verdict ? verdict.headline
+      : spot ? `Stay where you are: test ${done + 1} of ${EACH}`
+      : failed ? "The last test didn't finish. Open this to try again"
+      : near.length >= EACH ? "Halfway there: now test in the other room"
+      : "Is it your Wi-Fi or your provider? Test two spots to find out",
+    say: verdict ? verdict.headline : failed ? message : "",
+  }));
 
   async function measure(where: "near" | "far") {
     spot = where;

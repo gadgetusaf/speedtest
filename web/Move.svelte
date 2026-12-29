@@ -2,6 +2,7 @@
   import { onDestroy, tick } from "svelte";
   import { LIFE, MoveError, newCode, readCode, receive, send, showCode, toLink } from "./move.ts";
   import { qr } from "./qr.ts";
+  import type { State } from "./tools.ts";
 
   interface Props {
     /** A code from the address; null if it was broken. */
@@ -11,8 +12,11 @@
     backup: () => string;
     look: (text: string) => { text: string; news: boolean } | null;
     add: (text: string) => { text: string; undo: () => void } | null;
+    report: (s: State) => void;
+    /** Opens this tool, as it needs an answer. */
+    show: () => void;
   }
-  let { incoming = $bindable(), any, backup, look, add }: Props = $props();
+  let { incoming = $bindable(), any, backup, look, add, report, show }: Props = $props();
 
   type Step =
     | { at: "start" } | { at: "typing" }
@@ -40,6 +44,7 @@
   async function go(next: Step, say = "") {
     step = next;
     message = say;
+    if (next.at === "asking") show();
     await tick();
     (box?.querySelector<HTMLElement>("input") ?? box)?.focus({ preventScroll: true });
     box?.scrollIntoView({ block: "nearest" }); // tests just added push this down, in Safari out of view
@@ -98,11 +103,17 @@
     if (incoming === undefined) return;
     const code = incoming;
     incoming = undefined;
-    box?.scrollIntoView({ block: "center" });
+    show();
+    void tick().then(() => box?.scrollIntoView({ block: "center" }));
     if (!works) return;
     if (code) void get(code);
     else cancel("That link's code is damaged. Scan it again, or type the code.");
   });
+  $effect(() => report({
+    on: step.at === "waiting" ? "Waiting" : step.at === "sending" || step.at === "getting" ? "Moving" : "",
+    news: step.at === "waiting" ? `For the other device, until ${step.until}` : message || "Copies everything saved here to your phone or another computer",
+    say: message,
+  }));
   onDestroy(() => stop?.abort());
 </script>
 

@@ -2,7 +2,8 @@
 
 Planned December 28, 2026. Three features, in build order. The first is built.
 
-Lag by location comes first, as the guide uses its results.
+Lag by location comes first, as the guide uses its results. Folded tools from Wave 10 comes before
+the guide, whose buttons open them.
 
 ## 1. Lag and loss by location
 

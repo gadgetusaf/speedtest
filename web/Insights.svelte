@@ -171,10 +171,11 @@
   @media (max-width: 40rem) { .report { padding: 1rem; } table { font-size: 0.875rem; } }
   /* With a report open, only the report prints, in light colors. */
   @media print {
-    :global(:root:has(.report)) { color-scheme: light; background: none; font-size: 10pt; }
-    :global(:root:has(.report) main) { display: block; padding: 0; }
-    :global(:root:has(.report) main > :not(:has(.report))), :global(:root:has(.report) section:has(.report) > h2) { display: none; }
-    :global(:root:has(.report)) .screen { display: none; }
+    :global(:root:has([open] .report)) { color-scheme: light; background: none; font-size: 10pt; }
+    :global(:root:has([open] .report) main) { display: block; padding: 0; }
+    :global(:root:has([open] .report) main > :not(:has(.report))), :global(:root:has([open] .report) .tool:not(:has(.report))), :global(:root:has([open] .report) .tool summary) { display: none; }
+    :global(:root:has([open] .report) .tool), :global(:root:has([open] .report) .tool .body) { padding: 0; border: 0; }
+    :global(:root:has([open] .report)) .screen { display: none; }
     .report { max-width: none; padding: 0; border: 0; }
     th, td { padding-block: 0.1rem; }
     table { margin-block: 0.4rem; }

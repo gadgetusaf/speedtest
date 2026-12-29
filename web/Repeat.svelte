@@ -4,6 +4,7 @@
   import type { Entry } from "./record.ts";
   import { speed } from "./format.ts";
   import type { Plan } from "./plan.ts";
+  import type { State } from "./tools.ts";
   import { CHOICES, dataText, HOURS } from "./repeat.ts";
 
   interface Props {
@@ -16,8 +17,9 @@
     /** Runs a test; null if it didn't finish. */
     run: () => Promise<Entry | null>;
     active: boolean;
+    report: (s: State) => void;
   }
-  let { recent, plan, running, blocked, run, active = $bindable() }: Props = $props();
+  let { recent, plan, running, blocked, run, active = $bindable(), report }: Props = $props();
 
   const last = $derived(recent[0]);
   let alerting = $state(false);
@@ -80,6 +82,16 @@
     }
   }
   const count = $derived(`${done} ${done === 1 ? "test" : "tests"} done${failed ? `, ${failed} couldn't run` : ""}.`);
+  const status = $derived(active ? `${running ? "Testing now." : `Next test at ${time(Math.max(next, Date.now()))}.`} ${count}` : finished ? `Finished after ${HOURS} hours. ${count}` : "");
+  $effect(() => {
+    const low = slow.at(-1);
+    report({
+      on: active ? "Repeating" : "",
+      news: status ? `${status}${slow.length ? ` ${slow.length} below your limit.` : ""}` : "Every 15, 30 or 60 minutes, to see when it slows down",
+      // The page itself says when a test runs.
+      say: finished ? status : low ? `Below your limit at ${time(low.at)}: ${speed(low.result.download)} Mbps.` : "",
+    });
+  });
 </script>
 
 <p class="note">See when your connection slows down. Keep this page open and your device awake. It stops after {HOURS} hours.</p>
@@ -96,10 +108,7 @@
 {:else if alerting && !limit}<p class="note">Enter a limit to get alerts.</p>{/if}
 {#if slow.length}<div class="slow" role="status"><b>Below your limit:</b> {slow.map((e) => `${time(e.at)}, ${speed(e.result.download)} Mbps`).join("; ")}</div>{/if}
 {#if !active && last}<p class="note">{dataText(last, minutes)}</p>{/if}
-<p class="note" role="status">
-  {#if active}{running ? "Testing now." : `Next test at ${time(Math.max(next, Date.now()))}.`} {count}
-  {:else if finished}Finished after {HOURS} hours. {count}{/if}
-</p>
+<p class="note" role="status">{status}</p>
 
 <style>
   .note { font-size: 0.875rem; color: var(--ink-2); max-width: 46rem; }

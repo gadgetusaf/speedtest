@@ -32,7 +32,7 @@ export function quarter(es: Entry[], key: Key, q: number): number {
   return v[Math.round((v.length - 1) * q)]!;
 }
 
-function verdict(parts: { name: string; es: Entry[] }[], key: Key): { slow: boolean; text: string } {
+function verdict(parts: { name: string; es: Entry[] }[], key: Key): { slow: boolean; text: string; brief?: string } {
   const sorted = parts.map((p) => ({ ...p, mbps: typical(p.es, key) })).sort((a, b) => a.mbps - b.mbps);
   const [slow, fast] = [sorted[0]!, sorted.at(-1)!];
   const gap = fast.mbps > 0 ? 1 - slow.mbps / fast.mbps : 0;
@@ -41,21 +41,23 @@ function verdict(parts: { name: string; es: Entry[] }[], key: Key): { slow: bool
   if (quarter(slow.es, key, 0.75) >= fast.mbps || quarter(fast.es, key, 0.25) <= slow.mbps)
     return { slow: false, text: `${key} varies too much to say` };
   const range = PARTS.indexOf(slow.name) * 6;
+  const brief = `${slow.name} have ${Math.round(gap * 100)}% slower ${key} than ${fast.name.toLowerCase()}`;
   return {
     slow: true,
+    brief,
     text: `${slow.name.toLowerCase()} (${hourName(range)} to ${hourName((range + 6) % 24)}) have ${Math.round(gap * 100)}% slower ${key} than ${fast.name.toLowerCase()}: usually ${speed(slow.mbps)} Mbps, not ${speed(fast.mbps)}`,
   };
 }
 
 /** Says when the connection is slow, or what is missing to tell. */
-export function slowTimes(entries: Entry[], crowded: Crowded): { enough: boolean; text: string } {
+export function slowTimes(entries: Entry[], crowded: Crowded): { enough: boolean; text: string; /** In a few words. */ brief: string } {
   const groups = Map.groupBy(alone(entries, crowded), (e) => partOf(e.at));
   const parts = [...groups].map(([name, es]) => ({ name, es })).filter((p) => p.es.length >= MIN_TESTS && days(p.es) >= MIN_DAYS);
   if (parts.length < 2)
-    return { enough: false, text: `Not enough tests to compare times of day yet. It takes ${MIN_TESTS} tests on at least ${MIN_DAYS} days in two parts of the day, such as mornings and evenings.` };
+    return { enough: false, brief: "", text: `Not enough tests to compare times of day yet. It takes ${MIN_TESTS} tests on at least ${MIN_DAYS} days in two parts of the day, such as mornings and evenings.` };
   const [down, up] = [verdict(parts, "download"), verdict(parts, "upload")];
   const cap = (s: string) => s[0]!.toUpperCase() + s.slice(1);
   const names = parts.sort((a, b) => PARTS.indexOf(a.name) - PARTS.indexOf(b.name)).map((p) => p.name.toLowerCase()).join(", ");
   const text = [down, up].map((v) => cap(v.text) + ".").join(" ");
-  return { enough: true, text: down.slow || up.slow ? text : `No slow time of day stands out. ${text} Compared: ${names}.` };
+  return { enough: true, brief: down.brief ?? up.brief ?? "No slow time of day stands out", text: down.slow || up.slow ? text : `No slow time of day stands out. ${text} Compared: ${names}.` };
 }
