@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"cmp"
 	"crypto/rand"
@@ -27,6 +26,10 @@ type store struct {
 	shown  func(string)
 	pruned time.Time
 	broken bool // saving failed, and that has been said
+	// unsaved holds lines that the log couldn't take, to try again.
+	unsaved []byte
+	part    string // names the hour in now.json, so that it is counted once
+	open    bool   // now.json holds an outage that is still going on
 }
 
 const (
@@ -39,6 +42,16 @@ type entry struct {
 	ID     string  `json:"id,omitempty"`
 	Outage *outage `json:"outage,omitempty"`
 	Hour   *hour   `json:"hour,omitempty"`
+	// Part comes with an hour that was in now.json too, which may still be there.
+	Part string `json:"part,omitempty"`
+}
+
+// note is what now.json holds. Older finders saved one outage.
+type note struct {
+	Outage  *outage   `json:"outage,omitempty"`
+	Outages []*outage `json:"outages,omitempty"`
+	Hour    *hour     `json:"hour,omitempty"`
+	Part    string    `json:"part,omitempty"`
 }
 
 // results is everything known, oldest first. It is also the export format.
@@ -50,6 +63,8 @@ type results struct {
 	Made    ms       `json:"made"`
 	Outages []outage `json:"outages"`
 	Hours   []hour   `json:"hours"`
+
+	part string // of the hour that came from now.json
 }
 
 func defaultDir() (string, error) {
@@ -81,23 +96,26 @@ func load(dir string, now time.Time) (results, error) {
 			r.Hours = append(r.Hours, *h)
 		}
 	}
-	lines := bufio.NewScanner(bytes.NewReader(b))
-	for lines.Scan() {
+	parts := map[string]bool{}
+	for line := range bytes.Lines(b) {
 		var e entry
-		if json.Unmarshal(lines.Bytes(), &e) == nil {
+		if json.Unmarshal(line, &e) == nil {
 			add(e)
+			parts[e.Part] = e.Part != ""
 		}
 	}
 	// What was going on when it was last saved. It may be in the log by now.
-	var last struct {
-		Outage *outage `json:"outage"`
-		Hour   *hour   `json:"hour"`
-	}
+	var last note
 	if b, err := os.ReadFile(filepath.Join(dir, nowName)); err == nil && json.Unmarshal(b, &last) == nil {
-		add(entry{Outage: last.Outage, Hour: last.Hour})
+		for _, o := range append(last.Outages, last.Outage) {
+			add(entry{Outage: o})
+		}
+		if r.part = last.Part; !parts[last.Part] {
+			add(entry{Hour: last.Hour})
+		}
 	}
 	r.tidy(now)
-	return r, lines.Err()
+	return r, nil
 }
 
 // tidy sorts, drops what is old and joins parts of the same hour.
@@ -179,7 +197,7 @@ func (s *store) prune(now time.Time) error {
 	}
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)
-	enc.Encode(entry{ID: r.ID})
+	enc.Encode(entry{ID: r.ID, Part: r.part})
 	for i := range r.Outages {
 		enc.Encode(entry{Outage: &r.Outages[i]})
 	}
@@ -209,24 +227,52 @@ func replace(path string, b []byte, mode os.FileMode) error {
 	if e := f.Close(); err == nil {
 		err = e
 	}
-	if err != nil {
-		return err
+	if err == nil {
+		err = os.Rename(path+".new", path)
 	}
-	return os.Rename(path+".new", path)
+	if err != nil {
+		os.Remove(path + ".new")
+	}
+	return err
 }
 
 func (s *store) append(e entry) {
+	if e.Hour != nil {
+		e.Part, s.part = s.part, ""
+	}
 	b, err := json.Marshal(e)
 	if err == nil {
-		var f *os.File
-		if f, err = os.OpenFile(filepath.Join(s.dir, logName), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600); err == nil {
-			_, err = f.Write(append(b, '\n'))
-			if e := f.Close(); err == nil {
-				err = e
-			}
-		}
+		s.unsaved = append(append(s.unsaved, b...), '\n')
+		err = s.flush()
 	}
 	s.check(err)
+}
+
+// flush adds the unsaved lines to the log: all of them, or none if there is no room.
+func (s *store) flush() error {
+	f, err := os.OpenFile(filepath.Join(s.dir, logName), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	b, size := s.unsaved, info.Size()
+	last := []byte{'\n'}
+	if size > 0 {
+		f.ReadAt(last, size-1)
+	}
+	if last[0] != '\n' { // a power cut left half a line
+		b = append([]byte{'\n'}, b...)
+	}
+	if _, err := f.WriteAt(b, size); err != nil {
+		f.Truncate(size)
+		return err
+	}
+	s.unsaved = nil
+	return f.Close()
 }
 
 // check complains once, and goes on: the disk may have room again later.
@@ -239,25 +285,35 @@ func (s *store) check(err error) {
 
 func (s *store) outage(o outage) {
 	s.append(entry{Outage: &o})
+	s.open = false
 	s.say("Outage over after %s. %s", lasted(o.End-o.Start), explain(o.Fault, o.VPN))
 }
 
 func (s *store) hour(h hour) {
 	s.append(entry{Hour: &h})
-	// The log has it now, so it mustn't be counted twice.
-	if err := os.Remove(filepath.Join(s.dir, nowName)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		s.check(err)
+	if s.broken {
+		return // now.json has the only copy
+	}
+	if !s.open {
+		if err := os.Remove(filepath.Join(s.dir, nowName)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			s.check(err)
+		}
 	}
 	if now := time.Now(); now.Sub(s.pruned) > 24*time.Hour {
 		s.check(s.prune(now))
 	}
 }
 
-func (s *store) now(h hour, o *outage) {
-	b, err := json.Marshal(struct {
-		Outage *outage `json:"outage,omitempty"`
-		Hour   *hour   `json:"hour,omitempty"`
-	}{o, &h})
+func (s *store) now(h hour, open ...*outage) {
+	if len(s.unsaved) > 0 {
+		if err := s.flush(); err != nil {
+			s.check(err)
+			return // now.json may have the only copy of the last hour
+		}
+	}
+	open = slices.DeleteFunc(open, func(o *outage) bool { return o == nil })
+	s.part, s.open = cmp.Or(s.part, rand.Text()), len(open) > 0
+	b, err := json.Marshal(note{Outages: open, Hour: &h, Part: s.part})
 	if err == nil {
 		err = replace(filepath.Join(s.dir, nowName), b, 0o600)
 	}

@@ -5,7 +5,8 @@
   "scripts": {
     "typecheck": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
     "build": "npm run typecheck && vite build",
-    "test": "node --test engine/*.test.ts web/*.test.ts && cd server && go test ./...",
+    "test": "node --test engine/*.test.ts web/*.test.ts tests/unit/*.test.ts && cd server && go test ./...",
+    "test:page": "npm run build && cd server && go build -o ../node_modules/.cache/speedtest-site . && cd .. && node --test --test-concurrency=4 --test-timeout=120000 tests/page/*.test.ts",
     "start": "npm run build && cd server && go run .",
     "accuracy": "npm run build && node scripts/accuracy.mjs",
     "dev": "vite"

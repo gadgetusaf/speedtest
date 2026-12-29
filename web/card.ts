@@ -17,21 +17,25 @@ const MARKS: Record<Level, [number, number][][]> = {
   Poor: [[[-5, -5], [5, 5]], [[5, -5], [-5, 5]]],
 };
 
+const FAILED = "The image couldn't be created";
+
 /** Draws a result as a PNG, 1200 x 630, the size most apps preview. */
-export function drawCard(entry: Entry): Promise<Blob> {
+export async function drawCard(entry: Entry): Promise<Blob> {
   const canvas = document.createElement("canvas");
   canvas.width = W;
   canvas.height = H;
-  const c = canvas.getContext("2d")!;
+  const c = canvas.getContext("2d");
+  if (!c) throw new Error(FAILED);
   const { result: r, at } = entry;
   const d = diagnose(r);
 
-  const text = (s: string, x: number, y: number, size: number, color = INK, weight = 400, align: CanvasTextAlign = "left") => {
+  /** Text wider than `max` is squeezed. */
+  const text = (s: string, x: number, y: number, size: number, color = INK, weight = 400, align: CanvasTextAlign = "left", max = W) => {
     c.font = `${weight} ${size}px ${FONT}`;
     c.fillStyle = color;
     c.textAlign = align;
-    c.fillText(s, x, y);
-    return c.measureText(s).width;
+    c.fillText(s, x, y, max);
+    return Math.min(c.measureText(s).width, max);
   };
   const dot = (x: number, y: number, radius: number, color: string) => {
     c.fillStyle = color;
@@ -42,13 +46,13 @@ export function drawCard(entry: Entry): Promise<Blob> {
 
   c.fillStyle = "#121212";
   c.fillRect(0, 0, W, H);
-  text(site.name, PAD, 92, 30, INK, 600);
-  text(dateTime(at), W - PAD, 92, 26, INK_2, 400, "right");
+  const date = text(dateTime(at), W - PAD, 92, 26, INK_2, 400, "right");
+  text(site.name, PAD, 92, 30, INK, 600, "left", W - PAD * 2 - date - 24);
 
   const figure = (label: string, value: string, unit: string, x: number, color?: string) => {
     if (color) dot(x + 9, 172, 9, color);
     text(label, x + (color ? 30 : 0), 181, 28, INK_2);
-    const width = text(value, x - 4, 288, 104, INK, 600);
+    const width = text(value, x - 4, 288, 104, INK, 600, "left", 300);
     text(unit, x + width + 8, 288, 30, INK_2);
   };
   figure("Download", speed(r.download), "Mbps", PAD, "#338ced");
@@ -78,7 +82,7 @@ export function drawCard(entry: Entry): Promise<Blob> {
   if (!/^(localhost|[\d.]+|\[.*\])$/.test(location.hostname)) text(location.host, PAD, 592, 24, INK_2);
 
   return new Promise((resolve, reject) =>
-    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("The image couldn't be created"))), "image/png"),
+    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error(FAILED))), "image/png"),
   );
 }
 

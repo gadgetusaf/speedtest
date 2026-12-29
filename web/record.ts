@@ -57,9 +57,18 @@ function readName(text = ""): string {
     return "";
   }
 }
-/** Cut by character, so an emoji is never split. Half an emoji, which a damaged
- * file may hold, can't be saved, so it is replaced. */
-export const tidyName = (s: string) => [...s.toWellFormed().replace(/\s+/g, " ").trim()].slice(0, MAX_NAME).join("").trim();
+/** Cut so that an emoji is never split. Half an emoji, which a damaged file may
+ * hold, can't be saved, so it is replaced. */
+export function tidyName(s: string): string {
+  const name = s.toWellFormed().replace(/\s+/g, " ").trim();
+  if ([...name].length <= MAX_NAME) return name;
+  let cut = "";
+  for (const { segment } of new Intl.Segmenter().segment(name)) {
+    if ([...cut + segment].length > MAX_NAME) break;
+    cut += segment;
+  }
+  return cut.trim();
+}
 
 /** Rounds a new test once, so it reads the same live, saved and shared. */
 export const settle = (e: Entry): Entry => decode(encode(e, true)) ?? e;
@@ -100,7 +109,16 @@ export function save(store: Store, entries: Entry[]): boolean {
   }
 }
 
-/** How a test compares with the tests before it, or null if there are too few. */
+/** What is saved now, with what changed here since `before` was read or saved:
+ * another tab may have changed it too. New and changed ones come first. */
+export function rebase<T>(saved: T[], before: T[], after: T[], at: (x: T) => number): T[] {
+  const old = new Map(before.map((x) => [at(x), x]));
+  const mine = after.filter((x) => old.get(at(x)) !== x);
+  const [changed, here] = [new Set(mine.map(at)), new Set(after.map(at))];
+  return [...mine, ...saved.filter((x) => !changed.has(at(x)) && (here.has(at(x)) || !old.has(at(x))))];
+}
+
+/** How a test compares with the tests before it, or null if they can't tell. */
 export function compare(entry: Entry, history: Entry[]): string | null {
   // A named test is compared with others of that name, if there are enough.
   const earlier = history.filter((e) => e.at < entry.at);
@@ -116,7 +134,7 @@ export function compare(entry: Entry, history: Entry[]): string | null {
     return `${key} is ${how} your usual ${speed(usual)} Mbps${named ? ` for “${entry.name}”` : ""}`;
   };
   const text = [part("download"), part("upload")].filter((p) => p !== null).join(", and ");
-  return text && `${text[0]!.toUpperCase()}${text.slice(1)}.`;
+  return text ? `${text[0]!.toUpperCase()}${text.slice(1)}.` : null;
 }
 
 export interface Group {

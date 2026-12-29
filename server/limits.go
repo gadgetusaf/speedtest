@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"maps"
@@ -39,6 +40,8 @@ var refusalReasons = []string{"busy", "client_busy", "hourly", "daily"}
 type speedTest struct {
 	client string
 	start  time.Time
+	over   context.Context // done once the visitor ends the test
+	end    context.CancelFunc
 	// Always counted before the server's totals, so that a test alone never
 	// seems to have company.
 	sent, received atomic.Int64
@@ -87,7 +90,7 @@ func (g *registry) begin(client string, now time.Time) (string, *refusal) {
 		return "", &refusal{reason, max(1, int(math.Ceil(wait.Seconds())))}
 	}
 
-	if g.limits.DailyBytes > 0 && g.today(now) >= g.limits.DailyBytes {
+	if today := g.today(now); g.limits.DailyBytes > 0 && today >= g.limits.DailyBytes {
 		return refuse("daily", now.UTC().Truncate(24*time.Hour).Add(24*time.Hour).Sub(now))
 	}
 	if reason := g.full(client, now); reason != "" {
@@ -105,7 +108,8 @@ func (g *registry) begin(client string, now time.Time) (string, *refusal) {
 	raw := make([]byte, 16)
 	rand.Read(raw)
 	id := hex.EncodeToString(raw)
-	g.tests[id] = &speedTest{client: client, start: now, seen: now, sentBefore: g.sent.Load(), receivedBefore: g.received.Load()}
+	over, end := context.WithCancel(context.Background())
+	g.tests[id] = &speedTest{client: client, start: now, over: over, end: end, seen: now, sentBefore: g.sent.Load(), receivedBefore: g.received.Load()}
 	g.started.Add(1)
 	return id, nil
 }
@@ -165,7 +169,9 @@ func (g *registry) active(client string, now time.Time) (all, mine int) {
 // today returns the bytes moved since midnight UTC.
 func (g *registry) today(now time.Time) int64 {
 	total := g.sent.Load() + g.received.Load()
-	if day := now.UTC().Format(time.DateOnly); day != g.day {
+	day, next := now.UTC().Format(time.DateOnly), now.UTC().AddDate(0, 0, 1).Format(time.DateOnly)
+	// A time from just before midnight may come late, and mustn't start the day over.
+	if day != g.day && next != g.day {
 		if g.day != "" { // the first day began with the server
 			g.dayStart = total
 			g.dayStarted = g.started.Load()
@@ -208,11 +214,13 @@ func (g *registry) transfer(t *speedTest) (release func(), ok bool) {
 	}, true
 }
 
+// finish ends a test and its transfers, which would otherwise run on without a place.
 func (g *registry) finish(id string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if t := g.tests[id]; t != nil {
 		delete(g.tests, id)
+		t.end()
 		if t.received.Load() > 0 {
 			g.completed.Add(1)
 		}
@@ -235,14 +243,14 @@ func (g *registry) sweep(now time.Time) {
 // clientKey identifies who is asking: an IPv4 address, or an IPv6 /64, since
 // one home normally has a whole /64 to itself.
 func clientKey(r *http.Request, trustProxy bool) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		host = r.RemoteAddr
-	}
+	host := r.RemoteAddr
 	// Only the last entry was written by our own proxy; the rest can be forged.
 	if v := r.Header.Values("X-Forwarded-For"); trustProxy && len(v) > 0 {
 		list := strings.Split(v[len(v)-1], ",")
 		host = strings.TrimSpace(list[len(list)-1])
+	}
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
 	}
 	ip, err := netip.ParseAddr(host)
 	if err != nil {

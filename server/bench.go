@@ -40,8 +40,8 @@ button.onclick = async () => {
   }
   report.live = live;
   out.textContent = JSON.stringify(report.result ?? report.error, null, 2);
-  const res = await fetch("/api/report", { method: "POST", body: JSON.stringify(report) });
-  out.textContent += res.ok ? "\n\nSent. Thank you!" : "\n\nCould not send the report.";
+  const res = await fetch("/api/report", { method: "POST", body: JSON.stringify(report) }).catch(() => null);
+  out.textContent += res?.ok ? "\n\nSent. Thank you!" : "\n\nCould not send the report.";
   button.disabled = false;
 };
 if (params.has("auto")) button.click();

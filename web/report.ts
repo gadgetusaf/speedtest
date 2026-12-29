@@ -1,10 +1,17 @@
 import { median } from "../engine/stats.ts";
 import { DIRECTIONS, LOW_SHARE, type Plan } from "./plan.ts";
 import type { Entry } from "./record.ts";
+import type { Watch } from "./drops.ts";
 
 export const PERIODS = [{ days: 7, name: "Last 7 days" }, { days: 30, name: "Last 30 days" }, { days: 0, name: "All tests" }];
 export const within = (entries: Entry[], days: number, now: number) =>
   days ? entries.filter((e) => e.at > now - days * 86_400_000 && e.at <= now) : entries;
+/** A session that began before the period counts, but not its events from before. */
+export function watchedWithin(watches: Watch[], days: number, now: number): Watch[] {
+  if (!days) return watches;
+  const from = now - days * 86_400_000;
+  return watches.filter((w) => w.end > from && w.start <= now).map((w) => ({ ...w, drops: w.drops.filter((d) => d.end > from) }));
+}
 
 export interface Line {
   name: string;

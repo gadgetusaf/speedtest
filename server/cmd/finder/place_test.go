@@ -182,7 +182,7 @@ Slow pings on the line often come from big downloads or uploads at home, not fro
 	if got != want {
 		t.Error(got)
 	}
-	if got := troubles([]hour{calm}); len(got) != 2 || !strings.HasPrefix(got[0], "In none of 1 hours") {
+	if got := troubles([]hour{calm}); len(got) != 2 || !strings.HasPrefix(got[0], "In none of 1 hour") {
 		t.Errorf("%q", got)
 	}
 }

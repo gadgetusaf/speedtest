@@ -18,7 +18,7 @@
       <p>You don't need an account, and this site has no ads, cookies or trackers. We don't keep your test results.</p>
 
       <h2>Who runs this site</h2>
-      {{if or .Operator .Named}}<p>{{or .Operator .Name}}.{{if .Contact}} Contact: {{if .ContactLink}}<a href="{{.ContactLink}}">{{.Contact}}</a>{{else}}{{.Contact}}{{end}}.{{end}}</p>{{else}}<p>The person running this copy of the speed test hasn't added their details yet.</p>{{end}}
+      {{if or .Operator .Named .Contact}}<p>{{if or .Operator .Named}}{{or .Operator .Name}}.{{end}}{{if .Contact}} Contact: {{if .ContactLink}}<a href="{{.ContactLink}}">{{.Contact}}</a>{{else}}{{.Contact}}{{end}}.{{end}}</p>{{else}}<p>The person running this copy of the speed test hasn't added their details yet.</p>{{end}}
 
       <h2>What we use when you run a test</h2>
       <p>Your browser and our server send each other random data and time how long it takes. The data has nothing to do with you or your files.</p>

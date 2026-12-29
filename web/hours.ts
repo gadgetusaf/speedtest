@@ -25,7 +25,7 @@ export const days = (es: Entry[]) => new Set(es.map((e) => new Date(e.at).toDate
 /** Our own judgment: fewer tests than this could be one bad evening. */
 export const MIN_TESTS = 3;
 export const MIN_DAYS = 2;
-const GAP = 0.2;
+const GAP = 0.2 - 1e-9; // 1 - 80 / 100 comes out a hair under 0.2
 
 export function quarter(es: Entry[], key: Key, q: number): number {
   const v = es.map((e) => e.result[key]).sort((a, b) => a - b);

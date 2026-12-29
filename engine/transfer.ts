@@ -92,6 +92,8 @@ export async function measureUpload(o: Session, onValue: OnValue): Promise<Trans
       const warm = elapsed(samples) >= o.warmup * 1000;
       const { rtt, body } = await probe(o.test, stop.signal);
       const sample = JSON.parse(body) as Report;
+      if (!Number.isFinite(sample.t) || !Number.isFinite(sample.bytes) || sample.bytes < samples.at(-1)!.bytes)
+        throw new Error("The server sent a damaged report");
       crowded = sample.crowded === true;
       if (warm) rtts.push(rtt);
       if (sample.bytes > samples.at(-1)!.bytes) moved = performance.now();

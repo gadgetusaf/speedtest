@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { DIRECTIONS, type Plan } from "./plan.ts";
+  import { cleanPlan, DIRECTIONS, type Plan } from "./plan.ts";
   import { speed } from "./format.ts";
 
   let { plan, onchange }: { plan: Plan; onchange: (p: Plan) => void } = $props();
@@ -14,7 +14,7 @@
     {#each DIRECTIONS as key (key)}
       <label>{NAMES[key]}, Mbps
         <input type="number" inputmode="decimal" min="0" max="1000000" step="any" value={plan[key] || null}
-          onchange={(e) => onchange({ ...plan, [key]: e.currentTarget.valueAsNumber || 0 })} />
+          onchange={(e) => onchange(cleanPlan({ ...plan, [key]: e.currentTarget.valueAsNumber }))} />
       </label>
     {/each}
   </div>

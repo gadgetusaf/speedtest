@@ -39,7 +39,7 @@ func (c *Config) tidyBrand() error {
 	if c.SiteName == "" {
 		c.SiteName = defaultName
 	}
-	if utf8.RuneCountInString(c.SiteName) > maxSiteName || strings.ContainsFunc(c.SiteName, unicode.IsControl) {
+	if utf8.RuneCountInString(c.SiteName) > maxSiteName || strings.ContainsFunc(c.SiteName, breaksLine) {
 		return errors.New("-site-name must be one line of at most 40 characters")
 	}
 	if c.Accent == "" {
@@ -56,6 +56,8 @@ func (c *Config) tidyBrand() error {
 	c.Accent = "#" + h
 	return nil
 }
+
+func breaksLine(r rune) bool { return unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp) }
 
 func brandPage(page []byte, c Config) []byte {
 	name := html.EscapeString(c.SiteName)

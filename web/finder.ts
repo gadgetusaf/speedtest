@@ -31,7 +31,7 @@ export interface Hour {
   /** Typical ping, ms; 0 if there is none. */
   routerPing: number;
   internetPing: number;
-  /** Newer finders only. */
+  /** Newer finders only, and only if there is one. */
   providerPing?: number;
   steps?: Steps;
 }
@@ -81,13 +81,13 @@ function clean(from: unknown): Found | null {
   const f = from as Partial<Record<keyof Found, unknown>> | null;
   if (typeof f?.id !== "string" || !/^[\w-]{1,64}$/.test(f.id) || !num(f.made) || !Array.isArray(f.outages) || !Array.isArray(f.hours)) return null;
   const outages = (f.outages as Outage[]).flatMap((o) =>
-    num(o?.start) && num(o.end) && o.end >= o.start && Object.hasOwn(FAULTS, o.fault)
+    num(o?.start) && num(o.end) && o.end >= o.start && typeof o.fault === "string" && Object.hasOwn(FAULTS, o.fault)
       ? [{ start: o.start, end: o.end, fault: o.fault, ...(o.offline === true && { offline: true }), ...(o.vpn === true && { vpn: true }) }] : []);
   const hours = (f.hours as Hour[]).flatMap((h) => {
     if (!num(h?.at) || !num(h.watched, 2 * HOUR) || !num(h.rounds, 1e5) || h.rounds < 1) return [];
     if (![h.lost, h.router, h.provider, h.vpn].every((n) => num(n, h.rounds)) || ![h.routerPing, h.internetPing].every((n) => num(n, 1e5))) return [];
     const { at, watched, rounds, lost, router, provider, vpn, routerPing, internetPing } = h;
-    return [{ at, watched, rounds, lost, router, provider, vpn, routerPing, internetPing, ...(num(h.providerPing, 1e5) && { providerPing: h.providerPing }), ...(goodSteps(h.steps) && { steps: h.steps.map((s) => [...s]) }) }];
+    return [{ at, watched, rounds, lost, router, provider, vpn, routerPing, internetPing, ...(num(h.providerPing, 1e5) && h.providerPing > 0 && { providerPing: h.providerPing }), ...(goodSteps(h.steps) && { steps: h.steps.map((s) => [...s]) }) }];
   });
   return trim({ id: f.id, made: f.made, outages, hours });
 }
@@ -120,15 +120,16 @@ export function merge(have: Found | null, file: Found): Found {
   return trim({ id: file.id, made: newer.made, outages: join((o) => o.start, older.outages, newer.outages), hours: join((h) => h.at, older.hours, newer.hours) });
 }
 
-/** What happened in the last `days`, or ever if 0. */
-export function since(f: Found, days: number, now: number): Found {
+/** What happened in the last `days`, or ever if 0. Dates after `now` stay, as the
+ * finder's clock may have been set back, unless there is an `end`. */
+export function since(f: Found, days: number, now: number, end = Infinity): Found {
   if (!days) return f;
   const from = now - days * 24 * HOUR;
-  return { ...f, outages: f.outages.filter((o) => o.end > from), hours: f.hours.filter((h) => h.at + HOUR > from) };
+  return { ...f, outages: f.outages.filter((o) => o.end > from && o.start <= end), hours: f.hours.filter((h) => h.at + HOUR > from && h.at <= end) };
 }
 
 const total = (os: Outage[]) => os.reduce((t, o) => t + o.end - o.start, 0);
-const count = (n: number) => `${n} ${n === 1 ? "outage" : "outages"}`;
+const count = (n: number, what = "outage") => `${n} ${what}${n === 1 ? "" : "s"}`;
 
 export function foundText(f: Found): string {
   const watched = f.hours.reduce((t, h) => t + h.watched, 0);
@@ -184,10 +185,11 @@ function judges(hours: Steps[], kind: Kind): boolean[] {
 function placeOf(s: Steps, kind: Kind, judge: boolean[]): Place | null {
   const all = rate(s, 2, kind);
   if (s[2]![0]! < MIN_PINGS || all < WORTH[kind]) return null;
-  const [byRouter, byProvider] = [0, 1].map((i) => judge[i] && s[i]![0]! >= Math.floor(s[2]![0]! / 2) && rate(s, i, kind) <= all * 1.5 + WORTH[kind]);
+  // One that never answered proves nothing: not even that it wasn't slow.
+  const [byRouter, byProvider] = [0, 1].map((i) => judge[i] && s[i]![1]! < s[i]![0]! && s[i]![0]! >= Math.floor(s[2]![0]! / 2) && rate(s, i, kind) <= all * 1.5 + WORTH[kind]);
   const provider = byProvider ? Math.min(rate(s, 1, kind), all) : all;
   const router = Math.min(rate(s, 0, kind), provider);
-  const enough = (all * 2) / 3;
+  const enough = (all * 2) / 3 - 1e-9; // shares are rarely exact
   if (!byRouter && !byProvider) return "unclear";
   if (!byRouter && provider >= enough) return "inside";
   if (byRouter && router >= enough) return "home";
@@ -205,7 +207,7 @@ export interface Trouble { at: number; place: Place; side: Side; /** Of the ping
 const measured = (f: Found) => f.hours.filter((h) => (h.steps?.[2]![0] ?? 0) >= MIN_PINGS);
 /** Hours with much loss or lag. `all` is everything known, which shows which steps to trust. */
 export function troubles(f: Found, kind: Kind, all = f): Trouble[] {
-  const from = f.hours[0]?.at ?? 0;
+  const from = f.hours[0]?.at ?? Infinity;
   const hours = measured(all);
   const where = places(hours.map((h) => h.steps!), kind);
   return hours.flatMap((h, i) => {
@@ -223,7 +225,7 @@ export function troubleText(f: Found, all = f): string[] {
   if (!total) return [];
   const out = (["loss", "lag"] as const).map((kind) => {
     const bad = troubles(f, kind, all);
-    if (!bad.length) return `In none of ${total} hours ${WHAT[kind]}.`;
+    if (!bad.length) return `In none of ${count(total, "hour")} ${WHAT[kind]}.`;
     const where = (Object.keys(PLACES) as Place[]).flatMap((p) => {
       const n = bad.filter((t) => t.place === p).length;
       return n ? [`${n} ${PLACES[p]}`] : [];
@@ -233,7 +235,7 @@ export function troubleText(f: Found, all = f): string[] {
       const those = bad.filter((t) => partOf(t.at) === p);
       return those.length >= 3 && those.length * 3 >= bad.length * 2 && new Set(those.map((t) => new Date(t.at).toDateString())).size > 1;
     });
-    return `In ${bad.length} of ${total} hours ${WHAT[kind]}: ${where.join(", ")}.${part ? ` Mostly ${part.toLowerCase()}.` : ""}`;
+    return `In ${bad.length} of ${count(total, "hour")} ${WHAT[kind]}: ${where.join(", ")}.${part ? ` Mostly ${part.toLowerCase()}.` : ""}`;
   });
   if (troubles(f, "lag", all).some((t) => t.place === "line" || t.place === "after" || t.place === "inside")) out.push(MAYBE_OWN);
   return out;
@@ -245,7 +247,7 @@ export function providerTroubles(f: Found, all = f): string {
   return (["loss", "lag"] as const).flatMap((kind) => {
     const n = troubles(f, kind, all).filter((t) => t.side === "provider").length;
     if (!n) return [];
-    return [`In ${n} of ${total} hours, ${WHAT[kind]} after the home router.${kind === "lag" ? " Heavy use at home can cause this too." : ""}`];
+    return [`In ${n} of ${count(total, "hour")}, ${WHAT[kind]} after the home router.${kind === "lag" ? " Heavy use at home can cause this too." : ""}`];
   }).join(" ");
 }
 
@@ -265,7 +267,7 @@ type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 /** Hours are saved and backed up as plain lists, a third of the size. */
 export const packFound = (f: Found) => ({
-  ...f, hours: f.hours.map((h) => [h.at, h.watched, h.rounds, h.lost, h.router, h.provider, h.vpn, h.routerPing, h.internetPing, ...(h.steps ? [h.providerPing ?? 0, ...h.steps.flat()] : [])]),
+  ...f, hours: f.hours.map((h) => [h.at, h.watched, h.rounds, h.lost, h.router, h.provider, h.vpn, h.routerPing, h.internetPing, ...(h.steps || h.providerPing ? [h.providerPing ?? 0, ...(h.steps ?? []).flat()] : [])]),
 });
 export function unpackFound(from: unknown): Found | null {
   const s = from as { hours?: unknown } | null | undefined;

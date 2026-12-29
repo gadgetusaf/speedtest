@@ -19,6 +19,8 @@ const (
 	lagProvider = 5
 )
 
+var errStopped = errors.New("stopped before the end")
+
 // showLag pings every step for a minute while the connection gets busy, and says
 // where the delay builds up.
 func showLag(ctx context.Context, p prober, out io.Writer) error {
@@ -37,6 +39,8 @@ func showLag(ctx context.Context, p prober, out io.Writer) error {
 		}
 		if _, ok := p.public(try%len(publicServices), false); ok {
 			service = try % len(publicServices)
+		} else if ctx.Err() != nil {
+			return errStopped
 		}
 	}
 
@@ -71,7 +75,7 @@ func showLag(ctx context.Context, p prober, out io.Writer) error {
 		select {
 		case <-ctx.Done():
 			wg.Wait()
-			return errors.New("stopped before the end")
+			return errStopped
 		case <-tick.C:
 		}
 	}
@@ -85,7 +89,7 @@ func showLag(ctx context.Context, p prober, out io.Writer) error {
 	}
 	from, worst := lagQuiet, 0.0
 	for i := lagQuiet; i+lagWindow <= lagPings; i++ {
-		if v := answers(steps[2][i : i+lagWindow]); len(v) >= lagWindow/3 && median(v) > worst {
+		if v := answers(steps[2][i : i+lagWindow]); len(v)*3 >= lagWindow && median(v) > worst {
 			from, worst = i, median(v)
 		}
 	}

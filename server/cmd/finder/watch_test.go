@@ -109,10 +109,10 @@ type notes struct {
 	hours   []hour
 }
 
-func (n *notes) outage(o outage)    { n.outages = append(n.outages, o) }
-func (n *notes) hour(h hour)        { n.hours = append(n.hours, h) }
-func (n *notes) now(hour, *outage)  {}
-func (n *notes) say(string, ...any) {}
+func (n *notes) outage(o outage)      { n.outages = append(n.outages, o) }
+func (n *notes) hour(h hour)          { n.hours = append(n.hours, h) }
+func (n *notes) now(hour, ...*outage) {}
+func (n *notes) say(string, ...any)   {}
 
 func watch(t *testing.T, f *fakeNet, length time.Duration) (n notes) {
 	synctest.Test(t, func(t *testing.T) {

@@ -21,6 +21,7 @@
   let width = $state(600);
   let all = $state(false);
   let started = $state(0);
+  let button = $state<HTMLElement>();
 
   const shown = $derived(watches[0]);
   const events = $derived((shown?.drops ?? []).toReversed());
@@ -49,10 +50,15 @@
     };
     w.onerror = () => {
       problem = "The monitor stopped unexpectedly.";
+      w.terminate(); // an error alone doesn't end it
       worker = null;
     };
     worker = w;
     if (testing) tell("pause");
+  }
+  function clear() {
+    onchange([]);
+    button?.focus({ preventScroll: true }); // the one just pressed disappears
   }
   const tell = (m: ToMonitor) => worker?.postMessage(m);
   function stop() {
@@ -77,7 +83,7 @@
   Catches dropouts and lag that a speed test misses, by checking the connection every 2 seconds. Uses very little data. Keep this page open and your device awake; it stops after {HOURS} hours.
 </p>
 <div class="row">
-  <button class="quiet" onclick={() => (worker ? stop() : start())}>{worker ? "Stop watching" : "Start watching"}</button>
+  <button class="quiet" bind:this={button} onclick={() => (worker ? stop() : start())}>{worker ? "Stop watching" : "Start watching"}</button>
   <span class="note" role="status">{status}</span>
 </div>
 
@@ -106,7 +112,7 @@
   <p class="note">A dropout can also be this site's server or its proxy restarting. If other sites kept working at that time, it wasn't your connection.</p>
   <div class="row">
     {#if events.length > 8}<button class="quiet" onclick={() => (all = !all)}>{all ? "Show latest 8" : `Show all ${events.length}`}</button>{/if}
-    {#if !worker}<button class="quiet" onclick={() => onchange([])}>Delete monitor history</button>{/if}
+    {#if !worker}<button class="quiet" onclick={clear}>Delete monitor history</button>{/if}
   </div>
   {#if watches.length > 1}
     <details>

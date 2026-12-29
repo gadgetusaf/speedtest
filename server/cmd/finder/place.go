@@ -91,8 +91,9 @@ func (t tally) where(k kind, judge [2]bool) place {
 		return fine
 	}
 	for i := range judge {
-		// More than on the whole way can only be the step's own doing.
-		judge[i] = judge[i] && t[i][0] >= t[2][0]/2 && t.share(i, k) <= all*1.5+k.worth()
+		// A step that never answered shows nothing, and more than on the whole way can
+		// only be the step's own doing.
+		judge[i] = judge[i] && t[i][0] >= t[2][0]/2 && t[i][0] > t[i][1] && t.share(i, k) <= all*1.5+k.worth()
 	}
 	return locate(t.share(0, k), t.share(1, k), all, judge)
 }
@@ -104,7 +105,7 @@ func locate(router, provider, all float64, judge [2]bool) place {
 	}
 	provider = min(provider, all)
 	router = min(router, provider)
-	enough := all * 2 / 3
+	enough := all*2/3 - 1e-9 // shares are rarely exact
 	switch {
 	case !judge[0] && !judge[1]:
 		return nowhere
@@ -151,7 +152,7 @@ func troubles(hours []hour) []string {
 			mayBeOwn = counts[onTheLine]+counts[afterHome]+counts[homeLine] > 0
 		}
 		if n == 0 {
-			out = append(out, fmt.Sprintf("In none of %d hours %s.", len(ts), what))
+			out = append(out, fmt.Sprintf("In none of %s %s.", hoursText(len(ts)), what))
 			continue
 		}
 		var parts []string
@@ -160,7 +161,7 @@ func troubles(hours []hour) []string {
 				parts = append(parts, fmt.Sprintf("%d %s", c, p.name))
 			}
 		}
-		out = append(out, fmt.Sprintf("In %d of %d hours %s: %s.", n, len(ts), what, strings.Join(parts, ", ")))
+		out = append(out, fmt.Sprintf("In %d of %s %s: %s.", n, hoursText(len(ts)), what, strings.Join(parts, ", ")))
 	}
 	if mayBeOwn {
 		out = append(out, "Slow pings on the line often come from big downloads or uploads at home, not from the provider.")
@@ -205,10 +206,11 @@ func (m *timings) tally() (t tally) {
 		}
 	}
 	t[0], t[1] = each[0], each[1]
-	// One service that is far worse than both others has a problem of its own.
+	// A service that ignores pings shows nothing. One that is far worse than both others
+	// has a problem of its own.
 	public := each[2:]
 	for i, s := range public {
-		odd := false
+		odd := s[0] == s[1]
 		for _, k := range []kind{loss, lag} {
 			worst := 0.0
 			for j, o := range public {
@@ -236,4 +238,11 @@ func (m *timings) next() {
 		}
 		m.sent[i], m.pings[i] = 0, nil
 	}
+}
+
+func hoursText(n int) string {
+	if n == 1 {
+		return "1 hour"
+	}
+	return fmt.Sprintf("%d hours", n)
 }

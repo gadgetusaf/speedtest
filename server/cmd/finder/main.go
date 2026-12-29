@@ -11,8 +11,10 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
+	"unicode"
 )
 
 const usage = `Finds out whose fault it is when the internet drops out. Leave it running on a
@@ -60,7 +62,8 @@ func start(args []string) error {
 		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
 	}
 	if *site != "" {
-		if u, err := url.Parse(*site); err != nil || u.Host == "" || u.Scheme != "https" && u.Scheme != "http" {
+		// Parse overlooks line breaks after a #, which would end up in the service's settings.
+		if u, err := url.Parse(*site); err != nil || strings.ContainsFunc(*site, unicode.IsControl) || u.Hostname() == "" || u.Scheme != "https" && u.Scheme != "http" {
 			return fmt.Errorf("%q isn't a web address", *site)
 		}
 	}
@@ -71,8 +74,9 @@ func start(args []string) error {
 	if *dir != "" && installs {
 		return errors.New("an installed finder always uses its usual folder, so leave out -dir")
 	}
-	if *dir == "" {
-		if err := elsewhere(); err != nil && (command == "report" || command == "export") {
+	reads := command == "report" || command == "export"
+	if *dir == "" && (reads || command == "run" || command == "background") {
+		if err := elsewhere(); err != nil && reads {
 			return err
 		}
 		d, err := defaultDir()

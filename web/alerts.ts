@@ -7,7 +7,7 @@ import { speed } from "./format.ts";
 export function suggestLimit(recent: Result[], plan: Plan): number {
   const full = plan.download || (recent.length ? median(recent.slice(0, 10).map((r) => r.download)) : 0);
   const v = full * LOW_SHARE;
-  return v >= 10 ? Math.round(v) : +v.toFixed(1);
+  return v >= 10 ? Math.round(v) : +v.toFixed(v < 1 ? 2 : 1);
 }
 export const isSlow = (r: Result, limit: number) => limit > 0 && r.download < limit;
 

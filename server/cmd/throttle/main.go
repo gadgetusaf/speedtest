@@ -109,6 +109,9 @@ func main() {
 	rough := flag.Bool("rough", false, "unstable link: swinging rate, outages and stalled connections")
 	bloat := flag.Duration("bloat", 0, "queueing delay when the link is full")
 	flag.Parse()
+	if !(*down > 0 && *up > 0) { // also catches NaN
+		log.Fatal("-down and -up must be above 0")
+	}
 
 	ln, err := net.Listen("tcp", *listen)
 	if err != nil {

@@ -25,7 +25,9 @@
   let room = $state<HTMLElement>();
   let outcome = $state<HTMLElement>();
   let done = $state(0);
-  let failed = $state<"near" | "far" | null>(null);
+  /** Kept here, as `message` changes with any later test. */
+  let failed = $state.raw<{ where: "near" | "far"; why: string } | null>(null);
+  let first = $state<HTMLInputElement>();
 
   function read(): Check {
     try {
@@ -55,7 +57,7 @@
       : failed ? "The last test didn't finish. Open this to try again"
       : near.length >= EACH ? "Halfway there: now test in the other room"
       : "Is it your Wi-Fi or your provider? Test two spots to find out",
-    say: verdict ? verdict.headline : failed ? message : "",
+    say: verdict ? verdict.headline : failed ? failed.why : "",
   }));
 
   async function measure(where: "near" | "far") {
@@ -65,7 +67,7 @@
     for (done = 0; done < EACH; done++) {
       const e = await run(where === "near" ? nearName(check) : roomName(check));
       if (!e) {
-        failed = where;
+        failed = { where, why: message };
         break;
       }
       set({ [where]: [...check[where], e.at] });
@@ -74,6 +76,13 @@
     // The results above appear and push this down, which Safari doesn't make up for.
     await tick();
     (where === "near" ? room : outcome)?.scrollIntoView({ block: "center" });
+  }
+  async function restart() {
+    failed = null;
+    set(NEW_CHECK);
+    // The button just pressed disappears, so move focus rather than lose it.
+    await tick();
+    first?.focus();
   }
   const label = (where: "near" | "far", n: number) => (n >= EACH ? "Test this spot again" : where === "near" ? "I'm there, test it" : "I'm in the room, test it");
 </script>
@@ -86,7 +95,7 @@
     <h3>Start at the router</h3>
     <fieldset disabled={spot !== null || check.near.length > 0}>
       <legend class="note">A cable gives the clearest answer, if your device has a port for one.</legend>
-      <label><input type="radio" name="near" checked={!check.cable} onchange={() => set({ cable: false })} /> Beside it, on Wi-Fi</label>
+      <label><input bind:this={first} type="radio" name="near" checked={!check.cable} onchange={() => set({ cable: false })} /> Beside it, on Wi-Fi</label>
       <label><input type="radio" name="near" checked={check.cable} onchange={() => set({ cable: true })} /> Plugged in with a cable</label>
     </fieldset>
     {@render action("near", near.length)}
@@ -102,11 +111,11 @@
 </ol>
 {#snippet action(where: "near" | "far", n: number)}
   <div class="row">
-    {#if spot === where}<button class="quiet" onclick={stop}>Stop</button>
-    {:else}<button class="quiet" disabled={busy || spot !== null || (where === "far" && near.length < EACH)} onclick={() => measure(where)}>{label(where, n)}</button>{/if}
+    <!-- One button for both, so that it keeps the focus. -->
+    <button class="quiet" disabled={spot !== where && (busy || spot !== null || (where === "far" && near.length < EACH))} onclick={() => (spot === where ? stop() : measure(where))}>{spot === where ? "Stop" : label(where, n)}</button>
     <span class="note" role="status">
       {#if spot === where}Testing, {done + 1} of {EACH}. Stay where you are.
-      {:else if failed === where}{message}
+      {:else if failed?.where === where}{failed.why}
       {:else if n >= EACH}Done.{/if}
     </span>
   </div>
@@ -119,7 +128,7 @@
     </div>
   {/if}
 </div>
-{#if !spot && (check.near.length || check.far.length)}<button class="quiet" onclick={() => { failed = null; set(NEW_CHECK); }}>Start a new check</button>{/if}
+{#if !spot && (check.near.length || check.far.length)}<button class="quiet" onclick={restart}>Start a new check</button>{/if}
 
 <style>
   .note { font-size: 0.875rem; color: var(--ink-2); max-width: 46rem; }
@@ -131,6 +140,6 @@
   .room { flex-wrap: wrap; font-size: 0.875rem; color: var(--ink-2); }
   .room input { width: 13rem; min-height: 2.5rem; padding: 0.4rem 0.6rem; font: inherit; font-size: 1rem; color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 0.5rem; }
   .row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; margin-top: 0.5rem; }
-  .verdict { max-width: 46rem; margin-bottom: 1rem; padding: 1rem; background: var(--surface); border-radius: 0.75rem; }
+  .verdict { max-width: 46rem; overflow-wrap: anywhere; margin-bottom: 1rem; padding: 1rem; background: var(--surface); border-radius: 0.75rem; }
   .verdict p + p { margin-top: 0.5rem; }
 </style>

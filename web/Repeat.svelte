@@ -33,7 +33,8 @@
     alerting = on;
     // Fixed now, or each slow test would lower it.
     if (on) chosen = limit;
-    permission = on ? await askPermission() : null;
+    const answer = on ? await askPermission() : null;
+    permission = alerting ? answer : null; // may be off again by now
   }
 
   let minutes = $state(30);
@@ -63,6 +64,9 @@
   });
   async function tick() {
     const now = Date.now();
+    // If the clock was set back, don't wait for the old time.
+    next = Math.min(next, now + minutes * 60_000);
+    ends = Math.min(ends, now + HOURS * 3_600_000);
     if (now < next || running) return;
     if (now >= ends) {
       active = false;
@@ -105,7 +109,7 @@
 </div>
 {#if permission === "denied"}<p class="note">This browser is blocking notifications for this site, so slow tests will only be marked here. You can change that in the browser's site settings.</p>
 {:else if permission === "unsupported"}<p class="note">This browser can't show notifications here, so slow tests will only be marked on this page. On an iPhone or iPad, add the site to your Home Screen and open it from there.</p>
-{:else if alerting && !limit}<p class="note">Enter a limit to get alerts.</p>{/if}
+{:else if alerting && !(limit > 0)}<p class="note">Enter a limit to get alerts.</p>{/if}
 {#if slow.length}<div class="slow" role="status"><b>Below your limit:</b> {slow.map((e) => `${time(e.at)}, ${speed(e.result.download)} Mbps`).join("; ")}</div>{/if}
 {#if !active && last}<p class="note">{dataText(last, minutes)}</p>{/if}
 <p class="note" role="status">{status}</p>

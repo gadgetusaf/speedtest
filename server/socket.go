@@ -64,6 +64,9 @@ func (a *api) socket(w http.ResponseWriter, r *http.Request) (*speedTest, net.Co
 		return nil, nil, nil, nil
 	}
 	conn.SetDeadline(t.start.Add(testLife))
+	if t.over.Err() != nil {
+		conn.Close() // the test ended just before that deadline was set
+	}
 	return t, conn, in, func() { conn.Close(); release() }
 }
 
@@ -158,7 +161,9 @@ func readFrames(r *bufio.Reader, received func(int)) {
 		}
 		for size > 0 {
 			n, err := r.Read(buf[:min(size, uint64(len(buf)))])
-			received(n)
+			if n > 0 {
+				received(n)
+			}
 			size -= uint64(n)
 			if err != nil {
 				return

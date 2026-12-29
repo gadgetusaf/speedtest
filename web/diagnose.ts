@@ -47,14 +47,15 @@ const SPIKY = { overall: 0.05, idle: 0.15 };
 const LEVELS: Level[] = ["Poor", "Fair", "Good"];
 const worst = (...levels: Level[]) => LEVELS[Math.min(...levels.map((l) => LEVELS.indexOf(l)))]!;
 const byPing = (ping: number, limit: { good: number; fair: number }): Level =>
-  ping <= limit.good ? "Good" : ping <= limit.fair ? "Fair" : "Poor";
+  ping < limit.good ? "Good" : ping <= limit.fair ? "Fair" : "Poor";
 
 function busyPing(r: Result): Diagnosis["busy"] {
   const down = r.downloadPing?.median ?? -1;
   const up = r.uploadPing?.median ?? -1;
   const ping = Math.max(down, up);
   if (ping < 0) return null;
-  const added = Math.max(0, ping - r.ping.median);
+  // Rounded, as 35.3 - 5.3 is a hair under 30.
+  const added = Math.max(0, +(ping - r.ping.median).toFixed(6));
   // Blame one direction only if it is clearly worse than the other.
   const alike = Math.min(down, up) - r.ping.median >= added * 0.7;
   const during = alike ? "busy" : up > down ? "uploading" : "downloading";
@@ -111,6 +112,10 @@ function gaming(r: Result, busy: number): Rating {
   return { name, level: "Good", why: `Ping is low${r.downloadPing || r.uploadPing ? " and stays low when the connection is busy" : " when idle"}.` };
 }
 
+/** High ping that is mostly there when idle too, even if it takes some load to pass the limit. */
+const distant = (r: Result, busy: Diagnosis["busy"]) =>
+  r.ping.median > GAME_PING.fair || (busy !== null && busy.added < 60 && busy.ping > GAME_PING.fair);
+
 /** Spikes over the whole test, or null if the connection was steady. */
 function unsteady(r: Result): { spikes: number; count: number; max: number } | null {
   const pings = [r.ping, r.downloadPing, r.uploadPing].filter((p) => p !== null);
@@ -143,7 +148,7 @@ function advise(r: Result, busy: Diagnosis["busy"], plan: Plan): Advice[] {
       detail: `${jumps.spikes} of ${jumps.count} pings spiked, which often means weak or crowded Wi-Fi. If you use a VPN, test with it off too.`,
     });
   }
-  if (r.ping.median > GAME_PING.fair) {
+  if (distant(r, busy)) {
     advice.push({
       title: "Turn off any VPN and test again",
       detail: "High ping when idle usually means a long route: a VPN, a satellite link or a distant server.",
@@ -182,7 +187,7 @@ function headline(r: Result, busy: Diagnosis["busy"]): string {
   const jumps = unsteady(r);
   if (busy && busy.added >= 60)
     return `${use}. When the connection is busy, ping climbs from ${ms(r.ping.median)} to ${ms(busy.ping)} ms, so calls and games may stutter.`;
-  if (r.ping.median > GAME_PING.fair)
+  if (distant(r, busy))
     return `${use}. But ping is ${ms(r.ping.median)} ms even when idle, so calls and games will feel delayed.`;
   if (jumps) return `${use}. But it's unsteady: ping jumps as high as ${ms(jumps.max)} ms.`;
   return busy && d >= UHD ? `${use}, and it stays responsive when busy.` : `${use}.`;

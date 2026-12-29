@@ -11,6 +11,7 @@ to saved tests. [docs/wave-8.md](docs/wave-8.md) has the latest plan.
     npm start            # http://127.0.0.1:8080
     npm run dev          # live-reloading page; needs `npm start` running too
     npm test             # unit tests
+    npm run test:page    # uses the page in Chrome, about 2 min
     npm run accuracy     # engine vs iperf3 on simulated links, about 50 s
 
 ## Running it with Docker
@@ -197,6 +198,8 @@ in the terminal. Anyone on the same network can reach it while it runs.
   and the finder's downloads
 - `server/cmd/finder/`: the problem finder; `scripts/finder-net.sh` tests it on a small
   simulated network in Docker, and `scripts/finder-build.sh` builds the downloads
+- `tests/`: more unit tests, and tests of the page in Chrome
+- `scripts/mutate.mjs FILE`: puts small faults in a file and lists those no test notices
 - `server/cmd/throttle/`: proxy that imitates a slower link, dev only
 - `server/cmd/h2proxy/`: HTTPS proxy that speaks HTTP/2, dev only
 - `web/`: the page (Svelte, built with Vite)

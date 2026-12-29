@@ -19,7 +19,9 @@ function run(url: string, signal: AbortSignal, use: (ws: WebSocket) => void): Pr
 
 export const socketDownload = (test: string, signal: AbortSignal, received: (bytes: number) => void) =>
   run(`${test}/socket/download`, signal, (ws) => {
-    ws.onmessage = ({ data }: MessageEvent<ArrayBuffer>) => received(data.byteLength);
+    ws.onmessage = ({ data }: MessageEvent<ArrayBuffer | string>) => {
+      if (typeof data !== "string") received(data.byteLength); // text can only come from something in between
+    };
   });
 
 export const socketUpload = (test: string, signal: AbortSignal) =>
@@ -41,12 +43,12 @@ export async function sharesConnection(test: string): Promise<boolean> {
   return /^h[23]/.test((await probe(test)).protocol);
 }
 
-/** Whether WebSockets get through: some proxies block them. */
+/** Whether WebSockets get through: some proxies and browsers block them. */
 export function socketsWork(test: string): Promise<boolean> {
-  return new Promise((resolve) => {
+  return new Promise<boolean>((resolve) => {
     const ws = new WebSocket(`${test}/socket/upload`.replace(/^http/, "ws"));
     const timer = setTimeout(() => ws.close(), 5_000);
     ws.onopen = () => { resolve(true); ws.close(); };
     ws.onclose = () => { clearTimeout(timer); resolve(false); };
-  });
+  }).catch(() => false);
 }

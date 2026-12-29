@@ -40,12 +40,15 @@
   const works = typeof crypto.subtle === "object";
   const trouble = (e: unknown) => (e instanceof MoveError ? TROUBLE[e.why] : "Something went wrong. Nothing was added.");
 
-  // The button just pressed disappears, so move focus rather than lose it.
+  // The button just pressed disappears, so move focus rather than lose it, but not from elsewhere on the page.
   async function go(next: Step, say = "") {
+    const here = document.activeElement;
+    const ours = !here || here === document.body || !!box?.closest("details")?.contains(here);
     step = next;
     message = say;
     if (next.at === "asking") show();
     await tick();
+    if (!ours) return;
     (box?.querySelector<HTMLElement>("input") ?? box)?.focus({ preventScroll: true });
     box?.scrollIntoView({ block: "nearest" }); // tests just added push this down, in Safari out of view
   }

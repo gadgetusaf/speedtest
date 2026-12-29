@@ -3,7 +3,7 @@
   import { RefusedError, runSpeedTest, type Latency, type Phase } from "../engine/index.ts";
   import { combine, restore, restoredText, type Saved, takeBack, toBackup } from "./backup.ts";
   import Finder from "./Finder.svelte";
-  import { type Found, loadFound, saveFound } from "./finder.ts";
+  import { type Found, loadFound, merge, packFound, saveFound } from "./finder.ts";
   import { type Crowded, loadCrowded, saveCrowded } from "./crowded.ts";
   import Gauge from "./Gauge.svelte";
   import SpeedChart, { type Point } from "./SpeedChart.svelte";
@@ -17,9 +17,9 @@
   import { fromLink } from "./move.ts";
   import Move from "./Move.svelte";
   import NameTest from "./NameTest.svelte";
-  import { loadPlan, NO_PLAN, type Plan, planText, savePlan } from "./plan.ts";
+  import { cleanPlan, loadPlan, NO_PLAN, type Plan, planText, savePlan } from "./plan.ts";
   import PlanForm from "./PlanForm.svelte";
-  import { compare, type Entry, fromHash, load, save, settle, tidyName } from "./record.ts";
+  import { compare, encode, type Entry, fromHash, load, rebase, save, settle, tidyName } from "./record.ts";
   import Repeat from "./Repeat.svelte";
   import { site } from "./site.ts";
   import Share from "./Share.svelte";
@@ -31,6 +31,23 @@
   const DURATION = 8;
   const CROWDED = "Other tests were running on this server, so this may read low.";
 
+  /** Some browsers block storage altogether, and even looking at it throws. */
+  function stored<T>(use: () => T, or: T): T {
+    try {
+      return use();
+    } catch {
+      return or;
+    }
+  }
+  const readHistory = () => stored(() => load(localStorage), []);
+  const readCrowded = (es: Entry[]): Crowded => stored(() => loadCrowded(localStorage, es), new Set<number>());
+  const readPlan = () => stored(() => loadPlan(localStorage), NO_PLAN);
+  const readWatches = () => stored(() => loadWatches(localStorage), []);
+  const readFound = () => stored(() => loadFound(localStorage), null);
+  /** What was last read or saved, to tell what changed here from what another tab changed. */
+  const disk = { history: readHistory(), crowded: [] as number[], plan: readPlan(), watches: readWatches(), found: readFound() };
+  disk.crowded = [...readCrowded(disk.history)];
+
   let phase = $state<Phase | null>(null);
   /** The last test run on this page. */
   let latest = $state.raw<Entry | null>(null);
@@ -38,8 +55,8 @@
   let linked = $state.raw(fromHash(location.hash));
   /** A code in the address, to get another device's tests: undefined if there is none, null if broken. */
   let incoming = $state(takeCode());
-  let history = $state.raw(loadHistory());
-  let crowded = $state.raw(readCrowded());
+  let history = $state.raw(disk.history);
+  let crowded = $state.raw<Crowded>(new Set(disk.crowded));
   let saveFailed = $state(false);
   let message = $state("");
   let live = $state({ ping: 0, download: 0, upload: 0 });
@@ -47,11 +64,11 @@
   let upload = $state.raw<Point[]>([]);
   let wasHidden = $state(false);
   let shared = $state(false);
-  let plan = $state.raw(readPlan());
+  let plan = $state.raw(disk.plan);
   let repeating = $state(false);
-  let watches = $state.raw(readWatches());
-  let found = $state.raw(readFound());
-  let open = $state(readOpen());
+  let watches = $state.raw(disk.watches);
+  let found = $state.raw(disk.found);
+  let open = $state(stored(() => loadOpen(localStorage), loadOpen(null)));
   /** What the tools that keep their own state say about it. */
   let states = $state<Partial<Record<Tool, State>>>({});
   /** News of closed rows, for screen readers. */
@@ -64,9 +81,9 @@
   const shown = $derived(running ? null : (linked ?? latest));
   const result = $derived(shown?.result ?? null);
   /** Opened from a link or the history, not just measured. */
-  const opened = $derived(shown !== null && shown === linked && shown.at !== latest?.at);
+  const opened = $derived(shown !== null && shown === linked && !same(shown, latest));
   /** The one on screen as saved, with its name; undefined if it isn't ours. */
-  const saved = $derived(shown ? history.find((e) => e.at === shown.at) : undefined);
+  const saved = $derived(shown ? history.find((e) => same(e, shown)) : undefined);
   const mine = $derived(saved !== undefined);
   const comparison = $derived(saved ? compare(saved, history) : null);
   // Someone else's result says nothing about this person's plan.
@@ -90,6 +107,10 @@
     : { label: "Ready", value: "0", unit: "Mbps" },
   );
 
+  /** Links can be edited, so the time alone doesn't tell. Names aren't in them. */
+  function same(a: Entry, b: Entry | null): boolean {
+    return a.at === b?.at && encode(a) === encode(b);
+  }
   /** The code works once, so it shouldn't stay in the address. */
   function takeCode() {
     const code = fromLink(location.hash);
@@ -124,111 +145,78 @@
     }
   }
 
-  // Some browsers block storage altogether, and even looking at it throws.
-  function loadHistory(): Entry[] {
-    try {
-      return load(localStorage);
-    } catch {
-      return [];
-    }
+  // Another tab may have saved something since, so these four read again first,
+  // and only bring in what changed here. Without `write` they just catch up.
+  // What can't be saved stays until the page is closed.
+  function setHistory(entries: Entry[], write = true) {
+    const mineOpen = linked && saved;
+    const now = readHistory();
+    const next = rebase(now, disk.history, entries, (e) => e.at).sort((a, b) => b.at - a.at);
+    history = next;
+    disk.history = now;
+    const marks = [...readCrowded(next)];
+    const here = new Set(next.map((e) => e.at));
+    if (mineOpen && !here.has(linked!.at)) clearLink(); // it was deleted
+    const gone = [...crowded].filter((t) => !here.has(t)); // these stay, for Undo
+    crowded = new Set([...rebase(marks, disk.crowded, [...crowded], (t) => t), ...gone]);
+    disk.crowded = marks;
+    if (!write) return;
+    saveFailed = !stored(() => save(localStorage, next), false);
+    if (!saveFailed) disk.history = next;
+    if (stored(() => (saveCrowded(localStorage, crowded), true), false)) disk.crowded = [...crowded];
   }
-  function readCrowded(): Crowded {
-    try {
-      return loadCrowded(localStorage, history);
-    } catch {
-      return new Set();
-    }
+  function setPlan(p: Plan, write = true) {
+    const [now, want] = [readPlan(), cleanPlan(p)];
+    const pick = (key: keyof Plan) => (want[key] === disk.plan[key] ? now : want)[key];
+    plan = { download: pick("download"), upload: pick("upload") };
+    disk.plan = now;
+    if (write && stored(() => (savePlan(localStorage, plan), true), false)) disk.plan = plan;
   }
-  function markCrowded(at: number[]) {
-    if (!at.length) return;
-    crowded = new Set([...crowded, ...readCrowded(), ...at]); // another tab may have added some
-    keepCrowded();
+  function setWatches(w: Watch[], write = true) {
+    const now = readWatches();
+    watches = rebase(now, disk.watches, w, (x) => x.start);
+    disk.watches = now;
+    if (!write) return;
+    // The one being watched is on show, even if the clock was set back since the others.
+    watches.sort((a, b) => +(b === w[0]) - +(a === w[0]) || b.start - a.start);
+    if (stored(() => (saveWatches(localStorage, watches), true), false)) disk.watches = watches;
   }
-  function keepCrowded() {
-    try {
-      saveCrowded(localStorage, crowded);
-    } catch {
-      // Shown until the page is closed.
-    }
+  /** False if it couldn't be saved. */
+  function setFound(f: Found | null, write = true): boolean {
+    const text = (x: Found | null) => JSON.stringify(x && packFound(x));
+    let now = readFound();
+    if (text(now) === text(disk.found)) now = disk.found;
+    found = f === disk.found ? now : f && now !== disk.found ? merge(now, f) : f;
+    disk.found = now;
+    if (!write) return true;
+    const kept = stored(() => (saveFound(localStorage, found), true), false);
+    if (kept) disk.found = found;
+    return kept;
   }
-  function readOpen() {
-    try {
-      return loadOpen(localStorage);
-    } catch {
-      return loadOpen(null);
-    }
+  function catchUp() {
+    setHistory(history, false);
+    setPlan(plan, false);
+    // While watching here, this happens at each ping, and the session on show stays.
+    if (!states.monitor?.on) setWatches(watches, false);
+    setFound(found, false);
   }
-  function readPlan(): Plan {
-    try {
-      return loadPlan(localStorage);
-    } catch {
-      return NO_PLAN;
-    }
-  }
-  function readWatches(): Watch[] {
-    try {
-      return loadWatches(localStorage);
-    } catch {
-      return [];
-    }
-  }
-  function setWatches(w: Watch[]) {
-    watches = w;
-    try {
-      saveWatches(localStorage, w);
-    } catch {
-      // Shown until the page is closed.
-    }
-  }
-  function readFound(): Found | null {
-    try {
-      return loadFound(localStorage);
-    } catch {
-      return null;
-    }
-  }
-  function setFound(f: Found | null): boolean {
-    found = f;
-    try {
-      saveFound(localStorage, f);
-      return true;
-    } catch {
-      return false;
-    }
-  }
-  function setPlan(p: Plan) {
-    plan = p;
-    try {
-      savePlan(localStorage, p);
-    } catch {
-      // It still works until the page is closed.
-    }
-  }
+
   function rename(at: number, text: string) {
     const name = tidyName(text);
-    setHistory(loadOr(history).map((e) => (e.at === at ? { at, result: e.result, ...(name && { name }) } : e)));
-  }
-  /** What is saved now, as another tab may have changed it. */
-  const loadOr = (fallback: Entry[]) => (saveFailed ? fallback : loadHistory());
-  function setHistory(entries: Entry[]) {
-    const gone = (e: Entry) => history.some((h) => h.at === e.at) && !entries.some((h) => h.at === e.at);
-    if (linked && gone(linked)) clearLink(); // it was deleted while open
-    history = entries;
-    try {
-      saveFailed = !save(localStorage, entries);
-    } catch {
-      saveFailed = true;
-    }
+    setHistory(history.map((e) => (e.at === at ? { at, result: e.result, ...(name && { name }) } : e)));
   }
   /** Everything saved here, as another tab may have changed it. */
-  const everything = (): Saved => ({ entries: loadOr(history), plan, crowded, watches, found });
-  function keep(s: Saved) {
+  function everything(): Saved {
+    catchUp();
+    return { entries: history, plan, crowded, watches, found };
+  }
+  /** Says so if the problem finder's results couldn't be saved; the list of tests does so itself. */
+  function keep(s: Saved): string {
+    crowded = s.crowded;
     setHistory(s.entries);
     setPlan(s.plan);
     if (s.watches !== watches) setWatches(s.watches);
-    if (s.found !== found) setFound(s.found);
-    crowded = s.crowded;
-    keepCrowded();
+    return s.found === found || setFound(s.found) ? "" : " This browser couldn't save the problem finder results, so they'll be gone when you close the page.";
   }
   /** Says what a backup would add, without adding it. */
   function lookAt(text: string): { text: string; news: boolean } | null {
@@ -244,8 +232,8 @@
     const r = restore(text, before.entries);
     if (!r) return null;
     const { next, news } = combine(before, r);
-    keep(next);
-    return { text: restoredText(r, news), undo: () => keep(takeBack(everything(), before, next)) };
+    const warning = keep(next);
+    return { text: restoredText(r, news) + warning, undo: () => void keep(takeBack(everything(), before, next)) };
   }
   function clearLink() {
     if (linked === undefined) return;
@@ -261,12 +249,13 @@
   const runCheck = async (name: string) => ((await run(name)) ? latest : null);
   /** Repeated tests carry on the name given to the one before. */
   async function repeat(): Promise<Entry | null> {
-    if (!(await run(repeats > 0 ? history[0]?.name : undefined))) return null;
-    repeats++;
+    const mine = round; // it may be stopped, and another begun, before this test ends
+    if (!(await run(history.find((e) => e.at === mine.last)?.name))) return null;
+    mine.last = latest?.at;
     return latest;
   }
-  let repeats = 0;
-  $effect(() => { if (!repeating) repeats = 0; });
+  let round: { last?: number } = {};
+  $effect(() => { if (!repeating) round = {}; });
 
   /** Runs a test and says whether it finished. */
   async function run(name?: string): Promise<boolean> {
@@ -296,9 +285,8 @@
       clearLink(); // a history link may have been clicked meanwhile
       shared = r.shared ?? false;
       latest = settle({ at: Date.now(), result: fair(r), ...(name && { name }) });
-      // Read again first: another tab may have added a test.
-      setHistory([latest, ...loadOr(history)]);
-      if (r.crowded) markCrowded([latest.at]);
+      if (r.crowded) crowded = new Set([...crowded, latest.at]);
+      setHistory([latest, ...history]);
       return true;
     } catch (e) {
       live = { ping: 0, download: 0, upload: 0 };
@@ -334,7 +322,7 @@
 <svelte:window
   bind:online
   {onhashchange}
-  onstorage={() => { history = loadHistory(); crowded = readCrowded(); }}
+  onstorage={catchUp}
 />
 <svelte:document onvisibilitychange={() => { if (running && document.hidden) wasHidden = true; }} />
 
@@ -399,7 +387,7 @@
     {/snippet}
     {#snippet tests()}
       {#if saveFailed}<p class="fine">This browser won't let the page save anything, so these will be gone when you close it.</p>{/if}
-      <History entries={history} {crowded} current={shown?.at ?? null} onchange={setHistory} backup={() => toBackup(everything())} onrestore={(text) => addBackup(text)?.text ?? restoredText(null, [])} />
+      <History entries={history} {crowded} current={saved?.at ?? null} onchange={setHistory} backup={() => toBackup(everything())} onrestore={(text) => addBackup(text)?.text ?? restoredText(null, [])} />
     {/snippet}
     {#snippet times()}<Insights entries={history} {crowded} {plan} {watches} {found} />{/snippet}
     {#snippet wifi()}<WifiCheck entries={history} {plan} busy={running || repeating} {message} run={runCheck} stop={() => abort?.abort()} report={reports.wifi} />{/snippet}

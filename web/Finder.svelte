@@ -11,6 +11,7 @@
   }
   let { found, onchange }: Props = $props();
 
+  const UNSAVED = "This browser couldn't save them, so they'll be gone when you close the page.";
   const GUIDE = "https://github.com/gadgetusaf/speedtest#problem-finder";
   const FIRST = 8;
   const LISTED = 100;
@@ -21,11 +22,16 @@
   let width = $state(600);
   let all = $state(false);
   let message = $state("");
+  /** The results that `message` is about. It goes when others come, such as from a backup. */
+  let about = $state.raw<Found | null>(null);
   /** What was here before the last change, to undo it. */
   let before = $state.raw<{ found: Found | null } | null>(null);
   let input = $state<HTMLInputElement>();
   let undoButton = $state<HTMLButtonElement>();
   let opener = $state<HTMLButtonElement>();
+  /** Files are counted, as a slow one may be read after one that was chosen later. */
+  let chosen = 0;
+  let latest = 0;
 
   // Counted back from when the file was written: nothing is known after that.
   const shown = $derived(found && since(found, days, found.made));
@@ -56,6 +62,7 @@
   async function pick(el: HTMLInputElement) {
     const file = el.files?.[0];
     if (!file) return;
+    const nth = ++chosen;
     let read: Found | null = null;
     try {
       if (file.size <= MAX_FINDER_FILE) read = readFinderFile(await file.text());
@@ -64,29 +71,35 @@
     }
     el.value = ""; // so the same file can be picked again
     if (!read) {
+      about = found;
       message = "That file isn't from the problem finder, or it's damaged. Nothing was changed.";
       return;
     }
-    const other = found && found.id !== read.id;
-    before = other ? { found } : null;
+    const had = found;
+    const other = had && had.id !== read.id;
+    if (other && nth < latest) return;
+    latest = Math.max(latest, nth);
+    before = other ? { found: had } : null;
     all = false;
-    const kept = onchange(merge(found, read));
+    about = merge(had, read);
+    const kept = onchange(about);
     message = [
-      other ? "These results are from another finder, so they replaced the ones here." : found ? "Results updated." : "Results added.",
-      !kept && "This browser couldn't save them, so they'll be gone when you close the page.",
+      other ? "These results are from another finder, so they replaced the ones here." : had ? "Results updated." : "Results added.",
+      !kept && UNSAVED,
     ].filter(Boolean).join(" ");
   }
   async function remove() {
     before = { found };
+    about = null;
     onchange(null);
     message = "Finder results removed.";
     await tick();
     undoButton?.focus({ preventScroll: true });
   }
   async function undo() {
-    onchange(before!.found);
+    about = before!.found;
+    message = onchange(about) ? "" : UNSAVED;
     before = null;
-    message = "";
     await tick();
     opener?.focus({ preventScroll: true });
   }
@@ -102,7 +115,7 @@
     <label>Period <select bind:value={days}>{#each PERIODS as p (p.days)}<option value={p.days}>{p.name}</option>{/each}</select></label>
     <button class="quiet" onclick={remove}>Remove results</button>
   {/if}
-  <span class="note" role="status">{message}{#if before}{" "}<button bind:this={undoButton} class="undo" onclick={undo}>Undo</button>{/if}</span>
+  <span class="note" role="status">{#if about === found}{message}{#if before}{" "}<button bind:this={undoButton} class="undo" onclick={undo}>Undo</button>{/if}{/if}</span>
 </div>
 
 {#if found && shown}
@@ -124,7 +137,7 @@
           {#each stretches as w (w.from)}<rect class="watched" x={x(w.from)} y={LANE * (SIDES.length + i) + 11} width={wide(w.from, w.to)} height="4" />{/each}
           {#each l.hours as h (h.at)}
             <rect class={h.side} x={Math.min(width - wide(h.at, h.at + 3_600_000), x(h.at))} y={LANE * (SIDES.length + i) + 2} width={wide(h.at, h.at + 3_600_000)} height="22" rx="1.5">
-              <title>{dateTime(h.at)}, for an hour. {pct(h.share)} {l.what}, {placeText(h.place)}</title>
+              <title>{dateTime(h.at)}, for an hour. {pct(h.share)}{" "}{l.what}, {placeText(h.place)}</title>
             </rect>
           {/each}
         {/each}

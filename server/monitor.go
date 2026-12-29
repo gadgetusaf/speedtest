@@ -81,7 +81,7 @@ func privateHandler(g *registry, name string) http.Handler {
 			"Started": t.started, "Completed": t.completed, "Unfinished": t.unfinished, "Sent": size(t.sent), "Received": size(t.received),
 		}
 		if l := g.limits.DailyBytes; l > 0 {
-			v["Limit"], v["Percent"] = size(l), t.today*100/l
+			v["Limit"], v["Percent"] = size(l), int64(float64(t.today)*100/float64(l))
 		}
 		var rs []refused
 		for i, reason := range refusalReasons {

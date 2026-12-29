@@ -109,7 +109,7 @@ type journal interface {
 	outage(outage)
 	hour(hour)
 	// now is called about once a minute, so that little is lost in a power cut.
-	now(hour, *outage)
+	now(hour, ...*outage)
 	say(format string, args ...any)
 }
 
@@ -247,7 +247,7 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 	if gap > asleep || gap < -asleep { // asleep, or the clock was changed
 		w.stop(w.lastRun)
 		w.woke = start
-		w.discovered = time.Time{}
+		w.discovered, w.saved = time.Time{}, time.Time{}
 		w.times = timings{} // it may be on another network now
 		gap = 0
 	}
@@ -257,22 +257,25 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 	s := w.look(w.down != nil)
 	one, first, asked := s, s.public, s.asked
 	if !first && w.down == nil {
+		slept := func() bool { return clock().Sub(start) > asleep }
 		// One lost ping is no outage. Give it a second, then ask everyone.
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(start.Add(pingWait).Sub(clock())):
+		case <-time.After(min(pingWait, start.Add(pingWait).Sub(clock()))):
 		}
-		if clock().Sub(start) > asleep {
-			return // it slept meanwhile; the next round sees the gap
+		if slept() {
+			return // the next round sees the gap
 		}
-		s = w.look(true)
+		if s = w.look(true); slept() {
+			return
+		}
 	}
 	if s.net.router.IsValid() && s.net.router != w.routerAddr {
 		w.endHour()
 		w.times = timings{}
 		w.routerAddr, w.router = s.net.router, habit{}
-		w.providerAt, w.discovered = 0, time.Time{}
+		w.providerAt, w.discovered, w.discovering = 0, time.Time{}, nil
 	}
 
 	if !w.woke.IsZero() {
@@ -322,12 +325,18 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 	}
 	if start.Sub(w.saved) >= time.Minute {
 		w.saved = start
-		var o *outage
+		var going []*outage
 		if w.down != nil {
-			x := w.down.close(start)
-			o = &x
+			o := w.down.close(start)
+			going = append(going, &o)
 		}
-		w.j.now(w.summary(), o)
+		for _, c := range w.slow {
+			if c != nil && c.down != nil {
+				o := c.down.close(c.down.last)
+				going = append(going, &o)
+			}
+		}
+		w.j.now(w.summary(), going...)
 	}
 }
 
@@ -400,6 +409,7 @@ func (w *watcher) checkSlow(now time.Time) {
 				if ok {
 					if c.down != nil {
 						w.j.outage(c.down.close(middle(c.down.last, c.asked)))
+						w.saved = time.Time{}
 					}
 					c.down, c.failed, c.good = nil, time.Time{}, c.asked
 					break
@@ -411,6 +421,7 @@ func (w *watcher) checkSlow(now time.Time) {
 					}
 				} else if c.down == nil {
 					c.down = &open{start: c.failed, votes: map[fault]int{c.fault: 1}}
+					w.saved = time.Time{}
 					w.j.say("%s", explain(c.fault, false))
 				}
 				if c.down != nil {

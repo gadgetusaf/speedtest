@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
@@ -169,7 +170,7 @@ func (a *api) download(w http.ResponseWriter, r *http.Request) {
 	defer release()
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Length", strconv.FormatInt(n, 10))
-	for n > 0 {
+	for n > 0 && r.Method != http.MethodHead { // GET routes get HEAD too
 		sent, err := w.Write(payload[:min(n, int64(len(payload)))])
 		t.sent.Add(int64(sent))
 		a.sent.Add(int64(sent))
@@ -201,7 +202,7 @@ func (a *api) upload(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// startTransfer lets a transfer run until its test expires, and no longer.
+// startTransfer lets a transfer run until its test is over, and no longer.
 func (a *api) startTransfer(w http.ResponseWriter, r *http.Request) (*speedTest, func()) {
 	t := a.running(w, r)
 	if t == nil {
@@ -213,5 +214,15 @@ func (a *api) startTransfer(w http.ResponseWriter, r *http.Request) (*speedTest,
 		return nil, nil
 	}
 	setDeadline(w, t.start.Add(testLife))
-	return t, release
+	cut := make(chan struct{})
+	stop := context.AfterFunc(t.over, func() {
+		setDeadline(w, time.Now())
+		close(cut)
+	})
+	return t, func() {
+		if !stop() {
+			<-cut // or it might hit the connection's next request
+		}
+		release()
+	}
 }

@@ -37,6 +37,17 @@ export interface Watch {
   since?: number;
 }
 
+/** The device's clock, but one that is set back goes on from where it was. */
+export function steady(): () => number {
+  let last = 0;
+  let behind = 0;
+  return () => {
+    const now = Date.now();
+    behind = Math.max(behind, last - now);
+    return (last = now + behind);
+  };
+}
+
 /** Turns pings and silences into events. Knows nothing about networks, so it can be tested. */
 export class DropLog {
   readonly watch: Watch;
@@ -55,15 +66,17 @@ export class DropLog {
   ping(now: number): void {
     if (!this.sent) this.sent = now;
   }
-  /** Any reply proves the connection works. `rtt` is of the ping that was answered. */
-  reply(now: number, rtt: number): void {
+  /** Any reply proves the connection works, unless it waited while the device slept: then
+   * this returns true, like tick(). `rtt` is of the ping that was answered. */
+  reply(now: number, rtt: number): boolean {
     const w = this.watch;
-    if (!this.sent) return;
+    if (!this.sent) return false;
+    if (this.slept(now)) return true;
     if (this.woke) {
       w.end = now;
       this.skip(0);
       this.heard = now;
-      return;
+      return false;
     }
     const waited = now - this.sent;
     w.pings++;
@@ -84,17 +97,13 @@ export class DropLog {
     this.heard = now;
     this.offline = false;
     delete w.since;
+    return false;
   }
   /** Call often. Returns true if the device slept, which makes any silence meaningless. */
   tick(now: number, online: boolean): boolean {
     const w = this.watch;
-    const gap = now - this.ticked;
+    if (this.slept(now)) return true;
     this.ticked = w.end = now;
-    if (gap > ASLEEP) {
-      this.skip(gap);
-      this.woke = now;
-      return true;
-    }
     if (this.woke) {
       if (now - this.woke < WAKING) return false;
       this.skip(0);
@@ -103,6 +112,14 @@ export class DropLog {
     if (this.sent && !online) this.offline = true;
     if (this.sent && now - this.sent >= LOST) w.since = this.began();
     return false;
+  }
+  private slept(now: number): boolean {
+    const gap = now - this.ticked;
+    if (gap <= ASLEEP) return false;
+    this.ticked = this.watch.end = now;
+    this.skip(gap);
+    this.woke = now;
+    return true;
   }
   get waiting(): number {
     return this.sent;
@@ -190,7 +207,7 @@ export function lasted(ms: number): string {
 export const dropouts = (ws: Watch[]) => ws.flatMap((w) => w.drops.filter((d) => d.kind === "dropout"));
 
 export function watchText(ws: Watch[]): string {
-  const watched = ws.reduce((t, w) => t + w.end - w.start - w.paused, 0);
+  const watched = ws.reduce((t, w) => t + Math.max(0, w.end - w.start - w.paused), 0);
   const out = dropouts(ws);
   const spikes = ws.reduce((n, w) => n + w.drops.length, 0) - out.length;
   const count = (n: number, one: string) => `${n || "no"} ${one}${n === 1 ? "" : "s"}`;

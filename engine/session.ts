@@ -14,7 +14,8 @@ export async function openTest(server: string): Promise<string> {
   // A proxy in between may answer with its own error page instead of JSON.
   const body = (await res.json().catch(() => null)) as { id?: unknown; reason?: unknown; retryAfter?: unknown } | null;
   if (res.ok && typeof body?.id === "string") return `${server}/api/test/${body.id}`;
-  if (typeof body?.reason === "string") throw new RefusedError({ reason: body.reason, retryAfter: Number(body.retryAfter) || 60 });
+  const wait = Number(body?.retryAfter);
+  if (typeof body?.reason === "string") throw new RefusedError({ reason: body.reason, retryAfter: wait > 0 && wait < Infinity ? wait : 60 });
   throw new Error(`The server answered HTTP ${res.status}`);
 }
 

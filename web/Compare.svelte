@@ -5,8 +5,8 @@
   /** Newest first; at least two. */
   let { entries }: { entries: Entry[] } = $props();
 
-  let first = $state(0);
-  let second = $state(0);
+  let first = $state<number | null>(null);
+  let second = $state<number | null>(null);
   // A picked test may have been deleted, so fall back to the two newest.
   const after = $derived(entries.find((e) => e.at === second) ?? entries.find((e) => e.at !== first)!);
   const before = $derived(entries.find((e) => e.at === first) ?? entries.find((e) => e !== after)!);

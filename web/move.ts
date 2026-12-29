@@ -110,5 +110,7 @@ export async function receive(code: string, signal: AbortSignal): Promise<string
     signal.throwIfAborted();
     throw e instanceof MoveError ? e : new MoveError("lost");
   }
-  return unseal(new Uint8Array(data), key);
+  const text = await unseal(new Uint8Array(data), key);
+  signal.throwIfAborted();
+  return text;
 }

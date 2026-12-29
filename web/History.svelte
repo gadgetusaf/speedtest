@@ -4,7 +4,7 @@
   import type { Crowded } from "./crowded.ts";
   import Compare from "./Compare.svelte";
   import { diagnose } from "./diagnose.ts";
-  import { MAX_FILE, restoredText } from "./backup.ts";
+  import { MAX_FILE } from "./backup.ts";
   import { dateTime, fileStamp, ms, speed } from "./format.ts";
   import { byName, type Entry, toCsv, toHash } from "./record.ts";
   import { site } from "./site.ts";
@@ -33,6 +33,7 @@
   let restored = $state("");
   let file = $state<HTMLInputElement>();
   let undoButton = $state<HTMLButtonElement>();
+  let moreButton = $state<HTMLButtonElement>();
   let table = $state<HTMLTableElement>();
 
   // The button just pressed disappears, so move focus rather than lose it.
@@ -43,6 +44,12 @@
     await tick();
     undoButton?.focus({ preventScroll: true });
     undoButton?.scrollIntoView({ block: "nearest" }); // a shorter list pulls it up, in Safari out of view
+  }
+  async function show(n: number) {
+    const old = shown;
+    shown = n;
+    await tick();
+    (moreButton ?? table?.querySelectorAll("a")[old])?.focus({ preventScroll: true });
   }
   async function undo() {
     const back = removed[0]!.at;
@@ -56,9 +63,12 @@
   async function pick(input: HTMLInputElement) {
     const f = input.files?.[0];
     if (!f) return;
-    removed = []; // undoing after this could add tests twice
+    const before = removed;
     try {
-      restored = f.size > MAX_FILE ? restoredText(null, []) : onrestore(await f.text());
+      const text = f.size > MAX_FILE ? "" : await f.text(); // nothing of ours is that big
+      const had = entries.length;
+      restored = onrestore(text);
+      if (entries.length > had && removed === before) removed = []; // undoing after this could add tests twice
     } catch {
       restored = "That file couldn't be opened. Nothing was changed.";
     }
@@ -123,8 +133,8 @@
 <div class="actions">
   {#if entries.length > 0}
     {#if entries.length > FIRST}
-      {#if shown < entries.length}<button class="quiet" onclick={() => (shown += MORE)}>{entries.length - shown > MORE ? `Show ${MORE} more of ${entries.length.toLocaleString("en-US")}` : `Show all ${entries.length.toLocaleString("en-US")}`}</button>{/if}
-      {#if shown > FIRST}<button class="quiet" onclick={() => (shown = FIRST)}>Show latest {FIRST}</button>{/if}
+      {#if shown < entries.length}<button bind:this={moreButton} class="quiet" onclick={() => show(shown + MORE)}>{entries.length - shown > MORE ? `Show ${MORE} more of ${entries.length.toLocaleString("en-US")}` : `Show all ${entries.length.toLocaleString("en-US")}`}</button>{/if}
+      {#if shown > FIRST}<button class="quiet" onclick={() => show(FIRST)}>Show latest {FIRST}</button>{/if}
     {/if}
     <button class="quiet" onclick={exportCsv}>Export CSV</button>
     <button class="quiet" onclick={saveBackup}>Back up</button>

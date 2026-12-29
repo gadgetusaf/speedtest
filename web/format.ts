@@ -2,7 +2,7 @@ import type { Refusal } from "../engine/index.ts";
 
 /** Speed with sensible precision: 0.94, 9.4, 94, 1,435. */
 export function speed(mbps: number): string {
-  const digits = mbps < 1 ? 2 : mbps < 99.95 ? 1 : 0;
+  const digits = mbps < 0.995 ? 2 : mbps < 99.95 ? 1 : 0;
   return mbps.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }
 

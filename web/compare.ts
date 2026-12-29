@@ -13,7 +13,7 @@ export interface Change {
 }
 
 /** Differences this small are normal between two tests; see also record.ts. */
-const SAME = 0.1;
+const SAME = 0.1 - 1e-9; // 1 - 0.9 comes out a hair under 0.1
 /** On a quick link, 10% of a ping is less than it wobbles anyway. */
 const SAME_MS = 3;
 

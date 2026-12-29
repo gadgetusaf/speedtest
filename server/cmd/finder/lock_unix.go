@@ -17,5 +17,8 @@ func lock(path string) (unlock func(), err error) {
 		f.Close()
 		return nil, err
 	}
-	return func() { f.Close() }, nil
+	return func() {
+		syscall.Flock(int(f.Fd()), syscall.LOCK_UN) // a program just being started may still have the file open
+		f.Close()
+	}, nil
 }

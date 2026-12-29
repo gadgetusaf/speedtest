@@ -64,12 +64,14 @@ export function restore(text: string, mine: Entry[]): Restored | null {
       fresh.push(e);
     }
   }
+  const finder = unpackFound(file.finder);
   const newest = (es: Entry[]) => es.sort((a, b) => b.at - a.at);
   // Older tests in the file never push out ones that are already here.
   const fits = newest(fresh).slice(0, Math.max(0, MAX_ENTRIES - mine.length));
   return {
     entries: newest([...mine, ...fits]), plan: cleanPlan(file.plan), crowded: cleanCrowded(file.crowded),
-    watches: cleanWatches(file.watches), found: unpackFound(file.finder), added: fits.length, known, unreadable, dropped: fresh.length - fits.length,
+    watches: cleanWatches(file.watches), found: finder?.hours.length || finder?.outages.length ? finder : null,
+    added: fits.length, known, unreadable, dropped: fresh.length - fits.length,
   };
 }
 
@@ -90,7 +92,8 @@ export function restoredText(r: Restored | null, news: string[], added = true): 
 
 /** Adds a backup to what is here, which always wins, and names what is new. */
 export function combine(have: Saved, r: Restored): { next: Saved; news: string[] } {
-  const here = new Set(r.entries.map((e) => e.at));
+  const mine = new Set(have.entries.map((e) => e.at));
+  const fresh = new Set(r.entries.map((e) => e.at).filter((t) => !mine.has(t)));
   const watches = addWatches(have.watches, r.watches);
   // Another finder's results would replace these, so they are only taken if there are none.
   const joins = r.found && (!have.found || have.found.id === r.found.id);
@@ -100,7 +103,7 @@ export function combine(have: Saved, r: Restored): { next: Saved; news: string[]
   const planned = !have.plan.download && !have.plan.upload && (r.plan.download > 0 || r.plan.upload > 0);
   const n = watches.length - have.watches.length;
   return {
-    next: { entries: r.entries, plan: planned ? r.plan : have.plan, crowded: new Set([...have.crowded, ...r.crowded.filter((t) => here.has(t))]), watches, found },
+    next: { entries: r.entries, plan: planned ? r.plan : have.plan, crowded: new Set([...have.crowded, ...r.crowded.filter((t) => fresh.has(t))]), watches, found },
     news: [
       r.added && count(r.added, "test"), n && count(n, "drop monitor session"), found !== have.found && "problem finder results", planned && "plan speeds",
     ].filter((s) => typeof s === "string"),

@@ -73,7 +73,7 @@ const (
 
 // report prints the last days in words.
 func report(out io.Writer, r results, days int, now time.Time) {
-	from := at(now.Add(-time.Duration(days) * 24 * time.Hour))
+	from := at(now.Add(-time.Duration(min(days, 90)) * 24 * time.Hour)) // no more is kept
 	var sum hour
 	var routerPings, publicPings []float64
 	var first ms
@@ -94,13 +94,15 @@ func report(out io.Writer, r results, days int, now time.Time) {
 			publicPings = append(publicPings, h.InternetPing)
 		}
 	}
-	if sum.Rounds == 0 {
+	outages := slices.DeleteFunc(slices.Clone(r.Outages), func(o outage) bool { return o.End < from })
+	if sum.Rounds == 0 && len(outages) == 0 {
 		fmt.Fprintln(out, "Nothing recorded in this period. Start watching with: finder run")
 		return
 	}
-	outages := slices.DeleteFunc(slices.Clone(r.Outages), func(o outage) bool { return o.End < from })
 	const stamp = "Mon Jan 2 15:04:05"
-	fmt.Fprintf(out, "Watched for %s since %s.\n\n", lasted(sum.Watched), first.time().Format("Mon Jan 2"))
+	if sum.Rounds > 0 { // a power cut can lose the hour of an outage
+		fmt.Fprintf(out, "Watched for %s since %s.\n\n", lasted(sum.Watched), first.time().Format("Mon Jan 2"))
+	}
 
 	if len(outages) == 0 {
 		fmt.Fprintln(out, "No outages.")
@@ -131,6 +133,9 @@ func report(out io.Writer, r results, days int, now time.Time) {
 		}
 	}
 
+	if sum.Rounds == 0 {
+		return
+	}
 	fmt.Fprintln(out)
 	if len(publicPings) > 0 {
 		fmt.Fprintf(out, "Typical ping: %.0f ms to the internet", median(publicPings))

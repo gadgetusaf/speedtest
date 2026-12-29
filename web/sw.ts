@@ -16,8 +16,12 @@ const worker = self as unknown as {
 
 const PATIENCE = 4000; // ms, before a dead but connected network counts as offline
 
+let saving = Promise.resolve();
+/** One save at a time, or two releases could drop each other. */
+const store = () => (saving = saving.catch(() => {}).then(save));
+
 /** Saves one complete version of the page, then drops the others. */
-async function store(): Promise<void> {
+async function save(): Promise<void> {
   const get = async (path: string) => {
     const r = await fetch(path, { cache: "no-cache" });
     if (!r.ok) throw new Error(`${path}: ${r.status}`);
@@ -32,16 +36,22 @@ async function store(): Promise<void> {
   const page = (await text("/")) + (await text("/index.js"));
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(page));
   const name = `page-${[...new Uint8Array(digest).slice(0, 8)].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
-  if (await caches.has(name)) return;
-  const wanted = [...page.matchAll(/\bassets\/[\w.-]+\.(?:js|css)/g)].map((m) => `/${m[0]}`);
-  await Promise.all(["/privacy", "/icon.svg", "/icon-192.png", "/site.webmanifest", ...new Set(wanted)].map(async (p) => files.set(p, await get(p))));
+  const assets = [...page.matchAll(/\bassets\/[\w.-]+\.(?:js|css)/g)].map((m) => `/${m[0]}`);
+  const wanted = ["/", "/index.js", "/privacy", "/icon.svg", "/icon-192.png", "/site.webmanifest", ...new Set(assets)];
+  // An earlier save may have been cut short, so look at each file.
+  const saved = await Promise.all(wanted.map((p) => caches.match(p, { cacheName: name })));
+  const missing = wanted.filter((_, i) => !saved[i]);
+  await Promise.all(missing.map(async (p) => files.has(p) || files.set(p, await get(p))));
   const cache = await caches.open(name);
-  await Promise.all([...files].map(([path, r]) => cache.put(path, r)));
+  await Promise.all(missing.map((p) => cache.put(p, files.get(p)!)));
   for (const old of await caches.keys()) if (old !== name) await caches.delete(old);
 }
 
+/** Storage that can't be read counts as empty. */
+const find = (path: string) => caches.match(path).catch(() => undefined);
+
 async function serverFirst(request: Request, path: string): Promise<Response> {
-  const saved = await caches.match(path);
+  const saved = await find(path);
   if (!saved) return fetch(request);
   try {
     const r = await Promise.race([fetch(request), new Promise<never>((_, no) => setTimeout(() => no(new Error("too slow")), PATIENCE))]);
@@ -62,7 +72,7 @@ worker.addEventListener<FetchEvent>("fetch", (e) => {
   if (e.request.method !== "GET" || url.origin !== location.origin || url.pathname.startsWith("/api/") || url.pathname === "/healthz") return;
   if (url.pathname.startsWith("/assets/")) {
     // Their names change with their content, so a saved one is always right.
-    e.respondWith(caches.match(url.pathname).then((r) => r ?? fetch(e.request)));
+    e.respondWith(find(url.pathname).then((r) => r ?? fetch(e.request)));
     return;
   }
   e.respondWith(serverFirst(e.request, url.pathname));

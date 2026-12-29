@@ -117,11 +117,18 @@ func command(name string, args ...string) error {
 func copyProgram(from, to string) error {
 	if a, err := os.Stat(from); err == nil {
 		if b, err := os.Stat(to); err == nil && os.SameFile(a, b) {
-			return nil // installing the installed one again, with other options
+			return os.Chmod(to, 0o755) // installing the installed one again, with other options
 		}
 	}
-	if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
-		return err
+	// The service isn't root, so it needs these modes even where sudo's umask is strict.
+	dir := filepath.Dir(to)
+	if _, err := os.Stat(dir); err != nil {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+		if err := os.Chmod(dir, 0o755); err != nil {
+			return err
+		}
 	}
 	in, err := os.Open(from)
 	if err != nil {
@@ -132,5 +139,8 @@ func copyProgram(from, to string) error {
 	if err != nil {
 		return err
 	}
-	return replace(to, b, 0o755)
+	if err := replace(to, b, 0o755); err != nil {
+		return err
+	}
+	return os.Chmod(to, 0o755)
 }

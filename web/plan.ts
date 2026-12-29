@@ -14,7 +14,8 @@ export const LOW_SHARE = 0.7;
 
 const KEY = "speedtest.plan";
 type Store = Pick<Storage, "getItem" | "setItem">;
-const clean = (v: unknown) => (typeof v === "number" && v > 0 && v <= 1_000_000 ? v : 0);
+/** From 0.01, the least that is shown. */
+const clean = (v: unknown) => (typeof v === "number" && v >= 0.01 && v <= 1_000_000 ? v : 0);
 
 /** Files and storage can hold anything. */
 export function cleanPlan(from: unknown): Plan {

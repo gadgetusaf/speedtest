@@ -106,7 +106,7 @@ func ask(a netip.Addr, second bool, ports ...uint16) (time.Duration, bool) {
 				if err == nil {
 					c.Close()
 				}
-				answers <- answer{time.Since(start), err == nil || errors.Is(err, syscall.ECONNREFUSED)}
+				answers <- answer{time.Since(start), err == nil || refused(err)}
 			}()
 		}
 	}
@@ -116,6 +116,11 @@ func ask(a netip.Addr, second bool, ports ...uint16) (time.Duration, bool) {
 		}
 	}
 	return 0, false
+}
+
+// refused also knows Windows' own number, which Go's ECONNREFUSED isn't there.
+func refused(err error) bool {
+	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.Errno(10061))
 }
 
 func (realProber) step(n int) (time.Duration, bool) {

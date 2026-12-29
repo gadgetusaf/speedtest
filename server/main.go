@@ -36,13 +36,16 @@ func main() {
 	bench := flag.Bool("bench", false, "serve /bench, which logs results here (dev only)")
 	health := flag.String("health", "", "check that the server at this URL answers, then exit")
 	flag.Parse()
-	c.DailyBytes = int64(*dailyGB * 1e9)
 	if flag.NArg() > 0 {
 		log.Fatalf("unexpected argument %q", flag.Arg(0))
 	}
-	if c.MaxTests < 0 || c.PerHour < 0 || c.DailyBytes < 0 {
+	if c.MaxTests < 0 || c.PerHour < 0 || *dailyGB < 0 {
 		log.Fatal("limits can't be negative")
 	}
+	if !(*dailyGB < 9e9) { // also true of NaN
+		log.Fatal("-daily-gb is too large, or not a number")
+	}
+	c.DailyBytes = int64(*dailyGB * 1e9)
 
 	if err := c.tidyBrand(); err != nil {
 		log.Fatal(err)

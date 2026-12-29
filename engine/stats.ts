@@ -31,7 +31,9 @@ export function throughput(samples: Sample[], warmupMs: number): number {
 export function recent(samples: Sample[], windowMs = 1000): number {
   const to = samples.at(-1);
   if (!to) return 0;
-  return mbps(samples.find((s) => s.t >= to.t - windowMs)!, to);
+  // At least one step back: slow pings can leave more than a window between samples.
+  const from = Math.min(samples.findIndex((s) => s.t >= to.t - windowMs), samples.length - 2);
+  return mbps(samples[Math.max(0, from)]!, to);
 }
 
 export function median(xs: number[]): number {

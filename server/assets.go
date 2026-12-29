@@ -35,7 +35,10 @@ func assets(files fs.FS, c Config) http.Handler {
 		if b.Len() < len(data) {
 			a.zipped = b.Bytes()
 		}
-		all["/"+strings.TrimSuffix(name, "index.html")] = a
+		if path.Base(name) == "index.html" {
+			name = strings.TrimSuffix(name, "index.html")
+		}
+		all["/"+name] = a
 	}
 	err := fs.WalkDir(files, ".", func(name string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || strings.HasPrefix(path.Base(name), ".") {
@@ -90,7 +93,7 @@ func acceptsGzip(r *http.Request) bool {
 	for part := range strings.SplitSeq(strings.Join(r.Header.Values("Accept-Encoding"), ","), ",") {
 		name, q, _ := strings.Cut(strings.TrimSpace(part), ";")
 		if strings.EqualFold(strings.TrimSpace(name), "gzip") {
-			return strings.Trim(strings.ReplaceAll(q, " ", ""), "0.") != "q="
+			return strings.Trim(strings.NewReplacer(" ", "", "\t", "", "Q", "q").Replace(q), "0.") != "q="
 		}
 	}
 	return false

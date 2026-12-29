@@ -23,7 +23,7 @@ export interface Trend {
 /** Our own judgment: with fewer tests, one bad week could decide it. */
 export const MIN_TESTS = 10;
 export const MIN_DAYS = 5;
-const SAME = 0.1;
+const SAME = 0.1 - 1e-9; // 90 / 100 - 1 comes out a hair under 0.1
 /** Months further apart say little about each other. */
 const APART = 12;
 const SHOWN = 12;

@@ -47,7 +47,8 @@ export function wifiVerdict(near: Result[], far: Result[], check: Check, plan: P
   const usual = (rs: Result[], key: "download" | "upload") => median(rs.map((r) => r[key]));
   const compared = DIRECTIONS.map((key) => {
     const [a, b] = [usual(near, key), usual(far, key)];
-    const loss = a > 0 ? 1 - b / a : 0;
+    // Rounded, as 1 - 80 / 100 is a hair under 0.2.
+    const loss = a > 0 ? +(1 - b / a).toFixed(6) : 0;
     // Clear only if every test in the room was slower than every one before it.
     const clear = Math.max(...far.map((r) => r[key])) < Math.min(...near.map((r) => r[key]));
     return { key, a, b, loss, clear };

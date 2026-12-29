@@ -104,7 +104,12 @@ func tooMany(w http.ResponseWriter, status, wait int) {
 func (v *movers) enter(name, client string, now time.Time) (m *room, status, wait int) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if m = v.rooms[name]; m == nil {
+	m = v.rooms[name]
+	if m != nil && !m.taken && now.Sub(m.made) >= moveLife {
+		return nil, http.StatusGone, 0
+	}
+	// An abandoned room gave up its place, and needs a free one to go on.
+	if m == nil || !m.live(now) {
 		all, mine := 0, 0
 		for _, o := range v.rooms {
 			if o.live(now) {
@@ -114,21 +119,21 @@ func (v *movers) enter(name, client string, now time.Time) (m *room, status, wai
 				}
 			}
 		}
-		if all >= maxMoves || len(v.rooms) >= maxRooms {
+		if all >= maxMoves || m == nil && len(v.rooms) >= maxRooms {
 			return nil, http.StatusServiceUnavailable, 60
 		}
 		if mine >= maxMovesEach {
 			return nil, http.StatusTooManyRequests, 60
 		}
+	}
+	if m == nil {
 		if wait := v.allow(client, now); wait > 0 {
 			return nil, http.StatusTooManyRequests, wait
 		}
 		m = &room{client: client, made: now, came: make(chan struct{}), data: make(chan delivery)}
 		v.rooms[name] = m
 	}
-	if !m.taken && now.Sub(m.made) >= moveLife {
-		return nil, http.StatusGone, 0
-	}
+	m.client = client // it may have moved to another network
 	m.waiting++
 	return m, 0, 0
 }

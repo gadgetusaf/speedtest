@@ -12,5 +12,11 @@
   {"name": "a provider behind a VPN", "hours": [[[1800,1,0],[0,0,0],[1800,54,0]]], "loss": ["after"], "lag": [""]},
   {"name": "the same, loss at home", "hours": [[[1800,52,0],[0,0,0],[1800,54,0]]], "loss": ["home"], "lag": [""]},
   {"name": "no step answers", "hours": [[[1800,1800,0],[1800,1800,0],[1800,54,0]]], "loss": ["unclear"], "lag": [""]},
+  {"name": "a router that ignores pings, lag at home", "hours": [[[1800,1800,0],[1800,0,400],[1800,0,410]]], "loss": [""], "lag": ["inside"]},
+  {"name": "a router that ignores pings, lag beyond", "hours": [[[1800,1800,0],[1800,0,2],[1800,0,410]]], "loss": [""], "lag": ["beyond"]},
+  {"name": "a provider that ignores pings, lag at home or later", "hours": [[[1800,0,390],[1800,1800,0],[1800,0,410]], [[1800,0,3],[1800,1800,0],[1800,0,410]]], "loss": ["", ""], "lag": ["home", "after"]},
+  {"name": "no step answers, lag", "hours": [[[1800,1800,0],[1800,1800,0],[1800,0,410]]], "loss": [""], "lag": ["unclear"]},
+  {"name": "most pings lost, no step answers", "hours": [[[1800,1800,0],[1800,1800,0],[1800,1300,0]]], "loss": ["unclear"], "lag": [""]},
+  {"name": "exactly two thirds on the line, and beyond", "hours": [[[1800,18,0],[1800,54,0],[1800,54,0]], [[1800,0,0],[1800,18,0],[1800,54,0]]], "loss": ["line", "beyond"], "lag": ["", ""]},
   {"name": "too few pings", "hours": [[[200,20,0],[200,20,0],[200,20,0]]], "loss": [""], "lag": [""]}
 ]

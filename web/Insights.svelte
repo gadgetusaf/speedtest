@@ -8,7 +8,7 @@
   import { slowTimes } from "./hours.ts";
   import { LOW_SHARE, type Plan } from "./plan.ts";
   import type { Entry } from "./record.ts";
-  import { PERIODS, slowest, summarize, within } from "./report.ts";
+  import { PERIODS, slowest, summarize, watchedWithin, within } from "./report.ts";
   import { site } from "./site.ts";
   import MonthsChart from "./MonthsChart.svelte";
   import { trend } from "./trends.ts";
@@ -38,13 +38,13 @@
   }
   const slowed = $derived(inReport.filter((e) => crowded.has(e.at)).length);
   const mixed = $derived(mixedNames(inReport));
-  const watched = $derived(made ? watches.filter((w) => w.pings > 0 && (!days || w.start > made - days * 86_400_000)) : []);
+  const watched = $derived(made ? watchedWithin(watches, days, made).filter((w) => w.pings > 0) : []);
   const longest = $derived(dropouts(watched).sort((a, b) => b.end - b.start - (a.end - a.start)).slice(0, 5));
-  const outages = $derived(made && found ? providerOutages(since(found, days, made)) : null);
-  const afterRouter = $derived(made && found ? providerTroubles(since(found, days, made), found) : "");
+  const outages = $derived(made && found ? providerOutages(since(found, days, made, made)) : null);
+  const afterRouter = $derived(made && found ? providerTroubles(since(found, days, made, made), found) : "");
   const reportTimes = $derived(slowTimes(inReport, crowded));
   const pct = (n: number) => `${Math.round(n * 100)}%`;
-  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const zone = $derived(made && Intl.DateTimeFormat().resolvedOptions().timeZone); // it changes when a laptop travels
 
   async function open() {
     made = Date.now();
@@ -129,7 +129,7 @@
         {#if longest.length}
           <table>
             <thead><tr><th scope="col">Longest dropouts</th><th scope="col">Lasted</th></tr></thead>
-            <tbody>{#each longest as d (d.start)}<tr><th scope="row">{dateTime(d.start)}</th><td>{lasted(d.end - d.start)}</td></tr>{/each}</tbody>
+            <tbody>{#each longest as d}<tr><th scope="row">{dateTime(d.start)}</th><td>{lasted(d.end - d.start)}</td></tr>{/each}</tbody>
           </table>
         {/if}
       {/if}
@@ -154,6 +154,7 @@
 {/if}
 
 <style>
+  p { overflow-wrap: anywhere; }
   .note { font-size: 0.875rem; color: var(--ink-2); max-width: 46rem; margin-block: 0.75rem; }
   .row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin-block: 1rem; }
   label { display: inline-flex; align-items: center; gap: 0.6rem; margin-bottom: 0.5rem; font-size: 0.875rem; color: var(--ink-2); }
