@@ -63,8 +63,10 @@ func (f *fakeNet) pass(end int, ok bool, rtt time.Duration) (time.Duration, bool
 	if end == 1 {
 		parts = []int{0, 3}
 	}
+	// The moment and the ping decide what is lost, so every run loses the same ones.
+	luck := rand.New(rand.NewPCG(uint64(time.Since(f.start)), uint64(rtt)))
 	for _, i := range parts {
-		ok = ok && rand.Float64() >= drops[i]
+		ok = luck.Float64() >= drops[i] && ok
 		rtt += time.Duration(slow[i] * float64(time.Millisecond))
 	}
 	return f.answer(ok, rtt)
