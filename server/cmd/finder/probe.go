@@ -105,16 +105,22 @@ type adapter struct {
 	own    []netip.Addr
 }
 
+// windowsTunnel tells a VPN by the kind and the description that Windows gives. The names are
+// from what these programs call their adapters, and not tried with each of them.
+func windowsTunnel(kind uint32, about string) bool {
+	const ppp, tunnel, other = 23, 131, 53 // 53 is also what Wintun uses, and so WireGuard
+	if kind == ppp || kind == tunnel || kind == other {
+		return true
+	}
+	about = strings.ToLower(about) // some VPNs look like cable
+	return slices.ContainsFunc([]string{"vpn", "tap-", "anyconnect", "pangp", "juniper", "wireguard", "wintun", "zerotier", "tailscale"}, func(s string) bool { return strings.Contains(about, s) })
+}
+
 // homeAdapter picks the connection to the home router. With both cable and Wi-Fi, it is
 // the one that traffic leaves by; if that is a VPN, the first of the others.
 func homeAdapter(list []adapter, from netip.Addr) (router netip.Addr, iface int) {
 	for _, a := range list {
-		const ppp, tunnel, other = 23, 131, 53 // what VPNs show up as
-		if a.kind == ppp || a.kind == tunnel || a.kind == other || !a.router.Is4() || a.router.IsUnspecified() {
-			continue
-		}
-		about := strings.ToLower(a.about) // some VPNs look like cable
-		if slices.ContainsFunc([]string{"vpn", "tap-", "anyconnect", "pangp", "juniper"}, func(s string) bool { return strings.Contains(about, s) }) {
+		if windowsTunnel(a.kind, a.about) || !a.router.Is4() || a.router.IsUnspecified() {
 			continue
 		}
 		if slices.Contains(a.own, from) {

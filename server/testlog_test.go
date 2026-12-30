@@ -77,6 +77,13 @@ func TestLogEachEnding(t *testing.T) {
 				t.Errorf("a stopped test counts as completed")
 			}
 		}},
+		{"compared", endCompared, func(c client, test string) {
+			c.do("GET", test+"/download?bytes=1000", nil)
+			c.do("DELETE", test+"?compared", nil)
+			if n := c.reg.completed.Load(); n != 1 {
+				t.Errorf("a comparison that ran to its end: %d completed", n)
+			}
+		}},
 		{"failed", endFailed, func(c client, test string) { c.do("DELETE", test+"?failed", nil) }},
 		{"lost", endLost, func(c client, _ string) {
 			c.reg.sweep(time.Now().Add(testLife + time.Second))

@@ -45,11 +45,16 @@ type Config struct {
 	Names                      *names   // with the log
 	Blocks                     *blocks  // nil without a block list
 	Links                      *links   // nil without short links
+	Homes                      *homes   // nil without homes
+	MaxHomes                   int      // see openData
+	// An iPhone shortcut that reads the Wi-Fi signal; "" if the owner has none.
+	SignalShortcut string
 }
 
 type api struct {
 	*registry
 	links      *links
+	homes      *homes
 	trustProxy bool
 	warnProxy  sync.Once
 }
@@ -59,7 +64,7 @@ func newHandler(static fs.FS, c Config) (http.Handler, *registry) {
 		c.SiteName = defaultName
 	}
 	a := &api{registry: newRegistry(c.Limits), trustProxy: c.TrustProxy}
-	a.log, a.blocks, a.links = c.Log, c.Blocks, c.Links
+	a.log, a.blocks, a.links, a.homes = c.Log, c.Blocks, c.Links, c.Homes
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/test", a.unlessBlocked(a.create))
 	mux.HandleFunc("GET /api/test/{id}", a.sample)
@@ -76,10 +81,14 @@ func newHandler(static fs.FS, c Config) (http.Handler, *registry) {
 	mux.HandleFunc("POST /api/move/{room}/wait", a.unlessBlocked(a.moveWait))
 	mux.HandleFunc("POST /api/move/{room}/send", a.unlessBlocked(a.moveSend))
 	mux.HandleFunc("POST /api/move/{room}/receive", a.unlessBlocked(a.moveReceive))
+	mux.HandleFunc("GET /api/help", a.unlessBlocked(a.help))
 	if c.Links != nil {
 		mux.HandleFunc("POST /api/links", a.unlessBlocked(a.makeLink))
 		mux.HandleFunc("DELETE /api/links/{code}", a.deleteLink)
 		mux.HandleFunc("GET /r/{code}", a.openLink)
+	}
+	if c.Homes != nil {
+		a.homeRoutes(mux)
 	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "ok\n") })
 	mux.Handle("GET /privacy", privacyPage(static, c))
@@ -174,6 +183,8 @@ func (a *api) done(w http.ResponseWriter, r *http.Request) {
 		how = endStopped
 	} else if q.Has("failed") {
 		how = endFailed
+	} else if q.Has("compared") {
+		how = endCompared
 	}
 	a.finishAs(r.PathValue("id"), how, nil)
 	w.WriteHeader(http.StatusNoContent)

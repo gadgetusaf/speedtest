@@ -33,6 +33,7 @@ func main() {
 	flag.Float64Var(&c.MaxUpload, "max-upload", 0, "the same for upload")
 	flag.StringVar(&c.SiteName, "site-name", "", "name shown on the page (default \"Speed test\")")
 	flag.StringVar(&c.Accent, "accent", "", "color of the Start button and icon, such as #0a7d4f")
+	flag.StringVar(&c.SignalShortcut, "signal-shortcut", "", "iCloud link of an iPhone shortcut that reads the Wi-Fi signal, for the Wi-Fi walk; see the README (default not offered)")
 	flag.StringVar(&c.Operator, "operator", "", "who runs this site, for the privacy policy")
 	flag.StringVar(&c.Contact, "contact", "", "email or https:// address, for the privacy policy")
 	flag.StringVar(&c.Hosting, "hosting", "", "hosting company and country, for the privacy policy")
@@ -41,6 +42,7 @@ func main() {
 	logAddresses := flag.String("log-addresses", "full", "what those records keep of visitors' addresses: full, short or none")
 	logMaxMB := flag.Int64("log-max-mb", 500, "the most room for them, in MB; then the oldest days are deleted first")
 	linkDays := flag.Int("link-days", 0, "let visitors make short links to results, kept for this many days; 0 for none")
+	flag.IntVar(&c.MaxHomes, "homes", 0, fmt.Sprintf("let people watch their homes here: the most homes, up to %d; 0 for none", maxHomes))
 	dataDir := flag.String("data-dir", "", "folder for all that is kept over a restart (default nothing is)")
 	bench := flag.Bool("bench", false, "serve /bench, which logs results here (dev only)")
 	health := flag.String("health", "", "check that the server at this URL answers, then exit")
@@ -94,6 +96,9 @@ func main() {
 			c.sweepData(now)
 		}
 	}()
+	if c.Homes != nil {
+		go c.Homes.run()
+	}
 
 	// HTTP/1.1 only: HTTP/2 would multiplex the "parallel" streams onto a
 	// single TCP connection and understate the result.
@@ -140,6 +145,7 @@ func main() {
 	}
 	<-ended // Shutdown doesn't wait for it, and the log needs the tests it cut off
 	c.Log.close(time.Second)
+	c.Homes.close()
 	close(keeping)
 	select {
 	case <-kept:
@@ -153,6 +159,17 @@ func (c *Config) openData(dir string, logDays int, logMaxMB int64, logAddresses 
 	if owner && len(password) < minPassword {
 		return fmt.Errorf("ADMIN_PASSWORD needs at least %d characters", minPassword)
 	}
+	if c.MaxHomes != 0 {
+		if c.MaxHomes < 0 || c.MaxHomes > maxHomes {
+			return fmt.Errorf("-homes must be from 0 to %d", maxHomes)
+		}
+		if dir == "" {
+			return errors.New("-homes needs a folder: set -data-dir")
+		}
+		if len(password) < minPassword {
+			return fmt.Errorf("-homes needs a password of at least %d characters in ADMIN_PASSWORD, for the page that makes invitations", minPassword)
+		}
+	}
 	if dir == "" {
 		if logDays != 0 || linkDays != 0 {
 			return errors.New("-log-days and -link-days need a folder: set -data-dir")
@@ -163,7 +180,7 @@ func (c *Config) openData(dir string, logDays int, logMaxMB int64, logAddresses 
 		return nil
 	}
 	if err := openFolder(dir); err != nil {
-		if logDays != 0 || linkDays != 0 {
+		if logDays != 0 || linkDays != 0 || c.MaxHomes != 0 {
 			return fmt.Errorf("-data-dir can't be written: %w", err)
 		}
 		log.Printf("nothing will be kept over a restart, as -data-dir can't be written: %v", err)
@@ -199,6 +216,16 @@ func (c *Config) openData(dir string, logDays int, logMaxMB int64, logAddresses 
 	} else if holdsData(filepath.Join(dir, linksFile)) {
 		log.Printf("warning: short links are off, but old ones are still in %s, and nothing deletes them. Delete that file yourself", filepath.Join(dir, linksFile))
 	}
+	if c.MaxHomes != 0 {
+		if c.Homes, err = openHomes(dir, c.MaxHomes, c.Contact, time.Now()); err != nil {
+			return err
+		}
+		if metricsAddr == "" {
+			log.Print("there is no page to invite homes on: set -metrics-addr for that")
+		}
+	} else if left, _ := filepath.Glob(filepath.Join(dir, homesFolder, "*")); len(left) > 0 {
+		log.Printf("warning: homes are off, but old ones are still in %s, and nothing deletes them. Delete that folder yourself", filepath.Join(dir, homesFolder))
+	}
 	c.sweepData(time.Now())
 	return nil
 }
@@ -226,7 +253,7 @@ func logAllowed(c Config, metricsAddr, password string) error {
 // ownersPages are the status page and, behind a password, all the others.
 func ownersPages(tests *registry, c Config, password string) http.Handler {
 	status := privateHandler(tests, c.SiteName)
-	if password == "" || c.Log == nil && c.Blocks == nil && c.Links == nil {
+	if password == "" || c.Log == nil && c.Blocks == nil && c.Links == nil && c.Homes == nil {
 		return status
 	}
 	pages := newAdmin(c, password).handler()
@@ -238,7 +265,7 @@ func ownersPages(tests *registry, c Config, password string) http.Handler {
 		tests.ownerPage = "/tests"
 	}
 	mux := http.NewServeMux()
-	for _, path := range []string{"/tests", "/tests/", "/tests.csv", "/tests.jsonl", "/trends", "/names", "/blocks", "/blocks/", "/links", "/links/"} {
+	for _, path := range []string{"/tests", "/tests/", "/tests.csv", "/tests.jsonl", "/trends", "/names", "/blocks", "/blocks/", "/links", "/links/", "/homes", "/homes/"} {
 		mux.Handle(path, pages)
 	}
 	mux.Handle("/", status)

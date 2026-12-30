@@ -11,6 +11,8 @@ export interface Options {
   pings: number;
   /** The site keeps a log of tests, so tell it what was measured. */
   log?: boolean;
+  /** Compare one connection with all of them, instead of the usual test. */
+  single?: boolean;
 }
 
 /** `Options`, plus the URL of the test the server has agreed to. */
@@ -56,6 +58,22 @@ export interface Progress {
   t: number;
 }
 
+/** Download speeds over one connection, all of them, and one again, in Mbps. */
+export interface Single {
+  first: number;
+  all: number;
+  again: number;
+  /** Other people's tests may have slowed some of them. */
+  crowded: boolean;
+}
+export interface SingleStep {
+  step: 1 | 2 | 3;
+  /** Mbps now. */
+  value: number;
+  /** Ms since this step's data started flowing. */
+  t: number;
+}
+
 /** Cumulative bytes received at a point in time (ms). */
 export interface Sample {
   t: number;
@@ -64,9 +82,12 @@ export interface Sample {
 
 export type WorkerMessage =
   | { type: "progress"; progress: Progress }
-  /** Sent only if the site keeps a log. */
+  /** Sent only if the site keeps a log, or for a comparison. */
   | { type: "opened"; test: string }
   | { type: "done"; result: Result }
+  | { type: "step"; step: SingleStep }
+  /** Null if all transfers have to share one connection. */
+  | { type: "compared"; found: Single | null }
   | { type: "error"; message: string; refusal?: Refusal };
 
 /** Why the server wouldn't start a test, and when it might. */

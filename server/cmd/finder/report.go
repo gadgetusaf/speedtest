@@ -95,7 +95,8 @@ func report(out io.Writer, r results, days int, now time.Time) {
 		}
 	}
 	outages := slices.DeleteFunc(slices.Clone(r.Outages), func(o outage) bool { return o.End < from })
-	if sum.Rounds == 0 && len(outages) == 0 {
+	tests := slices.DeleteFunc(slices.Clone(r.Tests), func(t speedTest) bool { return t.At < from })
+	if sum.Rounds == 0 && len(outages) == 0 && len(tests) == 0 {
 		fmt.Fprintln(out, "Nothing recorded in this period. Start watching with: finder run")
 		return
 	}
@@ -104,9 +105,9 @@ func report(out io.Writer, r results, days int, now time.Time) {
 		fmt.Fprintf(out, "Watched for %s since %s.\n\n", lasted(sum.Watched), first.time().Format("Mon Jan 2"))
 	}
 
-	if len(outages) == 0 {
+	if len(outages) == 0 && sum.Rounds > 0 {
 		fmt.Fprintln(out, "No outages.")
-	} else {
+	} else if len(outages) > 0 {
 		fmt.Fprintf(out, "%-30s %7s   %s\n", "Where the problem was", "Outages", "In total")
 		for _, n := range faultNames {
 			count, total := 0, ms(0)
@@ -133,10 +134,16 @@ func report(out io.Writer, r results, days int, now time.Time) {
 		}
 	}
 
+	speeds := testsText(tests)
+	if sum.Rounds > 0 || len(speeds) > 0 {
+		fmt.Fprintln(out)
+	}
+	for _, line := range speeds {
+		fmt.Fprintln(out, line)
+	}
 	if sum.Rounds == 0 {
 		return
 	}
-	fmt.Fprintln(out)
 	if len(publicPings) > 0 {
 		fmt.Fprintf(out, "Typical ping: %.0f ms to the internet", median(publicPings))
 		if len(routerPings) > 0 {
@@ -145,6 +152,9 @@ func report(out io.Writer, r results, days int, now time.Time) {
 		fmt.Fprintf(out, ". Lost pings: %.1f%%.\n", 100*float64(sum.Lost)/float64(sum.Rounds))
 	}
 	for _, line := range troubles(hours, r.Hours) {
+		fmt.Fprintln(out, line)
+	}
+	for _, line := range useText(hours, r.Hours) {
 		fmt.Fprintln(out, line)
 	}
 	for _, line := range namesText(hours, outages) {

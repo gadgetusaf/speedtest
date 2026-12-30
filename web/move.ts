@@ -54,20 +54,23 @@ export async function seal(text: string, key: CryptoKey): Promise<Uint8Array<Arr
 export async function unseal(data: Uint8Array<ArrayBuffer>, key: CryptoKey): Promise<string> {
   try {
     const small = await crypto.subtle.decrypt({ name: "AES-GCM", iv: data.subarray(0, IV) }, key, data.subarray(IV));
-    const reader = new Blob([small]).stream().pipeThrough(new DecompressionStream("gzip")).getReader();
-    const parts: Uint8Array<ArrayBuffer>[] = [];
-    // A small file can unpack to something enormous.
-    for (let size = 0; ; ) {
-      const { done, value } = await reader.read();
-      if (done) return await new Blob(parts).text();
-      if ((size += value.length) > MAX_FILE) {
-        await reader.cancel();
-        throw new Error("too big");
-      }
-      parts.push(value);
-    }
+    return await gunzip(small, MAX_FILE);
   } catch {
     throw new MoveError("unreadable");
+  }
+}
+/** A small file can unpack to something enormous, so this fails above `most` bytes. */
+export async function gunzip(small: BlobPart, most: number): Promise<string> {
+  const reader = new Blob([small]).stream().pipeThrough(new DecompressionStream("gzip")).getReader();
+  const parts: Uint8Array<ArrayBuffer>[] = [];
+  for (let size = 0; ; ) {
+    const { done, value } = await reader.read();
+    if (done) return await new Blob(parts).text();
+    if ((size += value.length) > most) {
+      await reader.cancel();
+      throw new Error("too big");
+    }
+    parts.push(value);
   }
 }
 

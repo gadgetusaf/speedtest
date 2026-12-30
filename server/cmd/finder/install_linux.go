@@ -31,11 +31,14 @@ func installedDir() (string, error) { return "/var/lib/" + service, nil }
 func programPath() (string, error) { return "/usr/local/bin/" + service, nil }
 
 // unit runs the finder as a user of its own that may ping and nothing else.
-func unit(program, site string) []byte {
+func unit(program, site string, more ...string) []byte {
 	run := program + " run -dir=/var/lib/" + service
 	if site != "" {
 		// systemd gives these characters a meaning of their own.
 		run += ` "-site=` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, `%`, `%%`, `$`, `$$`).Replace(site) + `"`
+	}
+	for _, m := range more { // these hold no such characters
+		run += " " + m
 	}
 	return fmt.Appendf(nil, `[Unit]
 Description=Speed test problem finder
@@ -67,8 +70,8 @@ WantedBy=multi-user.target
 `, run, service)
 }
 
-func begin(program, site string) error {
-	if err := replace(unitPath, unit(program, site), 0o644); err != nil {
+func begin(program, site string, more ...string) error {
+	if err := replace(unitPath, unit(program, site, more...), 0o644); err != nil {
 		return err
 	}
 	if err := command("systemctl", "daemon-reload"); err != nil {
@@ -99,4 +102,4 @@ func elsewhere() error {
 	return nil
 }
 
-func background(string, string) error { return errors.ErrUnsupported }
+func background(string, string, ...string) error { return errors.ErrUnsupported }

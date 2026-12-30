@@ -141,6 +141,7 @@ func troubles(hours, all []hour) []string {
 	}
 	var out []string
 	mayBeOwn := false
+	unknown := slowUse(hours, all).unknown
 	for _, k := range []kind{loss, lag} {
 		judge := judges(known, k)
 		counts := map[place]int{}
@@ -154,7 +155,7 @@ func troubles(hours, all []hour) []string {
 		what := "1% or more of pings got lost"
 		if k == lag {
 			what = fmt.Sprintf("5%% or more of pings took %d ms longer than usual", slowBy)
-			mayBeOwn = counts[onTheLine]+counts[afterHome]+counts[homeLine] > 0
+			mayBeOwn = counts[onTheLine]+counts[afterHome]+counts[homeLine] > 0 && unknown > 0
 		}
 		if n == 0 {
 			out = append(out, fmt.Sprintf("In none of %s %s.", hoursText(len(ts)), what))
@@ -188,6 +189,7 @@ type timings struct {
 	sent  [ways]int
 	pings [ways][]float64
 	past  [ways][]float64 // what was typical in each hour of the last day
+	marks []mark          // the same pings to the internet, if the router's use is known
 }
 
 // Where the public services begin in timings.
@@ -207,25 +209,44 @@ func (m *timings) add(i int, rtt float64, ok bool) {
 func (m *timings) public() []float64 { return slices.Concat(m.pings[direct:]...) }
 
 func (m *timings) tally() (t tally) {
-	var each [len(m.sent)][3]int
-	for i, v := range m.pings {
-		usual := slices.Min(append([]float64{typically(v)}, m.past[i]...))
-		each[i] = [3]int{m.sent[i], m.sent[i] - len(v), 0}
-		for _, p := range v {
-			if p >= usual+slowBy {
-				each[i][2]++
+	t[0], t[1] = m.each(0), m.each(1)
+	for _, some := range [][2]int{{direct, throughVPN}, {throughVPN, ways}} {
+		for i, odd := range m.odd(some[0], some[1]) {
+			if odd {
+				continue
+			}
+			for c, n := range m.each(some[0] + i) {
+				t[2][c] += n
 			}
 		}
 	}
-	t[0], t[1] = each[0], each[1]
-	addPublic(&t, each[direct:throughVPN])
-	addPublic(&t, each[throughVPN:])
 	return t
 }
 
-// addPublic leaves out a service that ignores pings, which shows nothing, and one that is
-// far worse than both others, which has a problem of its own.
-func addPublic(t *tally, public [][3]int) {
+// usual is the ping to compare an hour's others with.
+func (m *timings) usual(i int) float64 {
+	return slices.Min(append([]float64{typically(m.pings[i])}, m.past[i]...))
+}
+
+// each counts one way's pings: sent, lost and slow.
+func (m *timings) each(i int) [3]int {
+	usual := m.usual(i)
+	n := [3]int{m.sent[i], m.sent[i] - len(m.pings[i]), 0}
+	for _, p := range m.pings[i] {
+		if p >= usual+slowBy {
+			n[2]++
+		}
+	}
+	return n
+}
+
+// odd finds, among the public services, one that ignores pings, which shows nothing, and
+// one that is far worse than both others, which has a problem of its own.
+func (m *timings) odd(from, to int) (all []bool) {
+	var public [][3]int
+	for i := from; i < to; i++ {
+		public = append(public, m.each(i))
+	}
 	for i, s := range public {
 		odd := s[0] == s[1]
 		for _, k := range []kind{loss, lag} {
@@ -237,12 +258,9 @@ func addPublic(t *tally, public [][3]int) {
 			}
 			odd = odd || tally{2: s}.share(2, k) > 3*worst+k.worth()
 		}
-		if !odd {
-			for c := range s {
-				t[2][c] += s[c]
-			}
-		}
+		all = append(all, odd)
 	}
+	return all
 }
 
 // next starts another hour.
@@ -254,6 +272,7 @@ func (m *timings) next() {
 		}
 		m.sent[i], m.pings[i] = 0, nil
 	}
+	m.marks = nil
 }
 
 func hoursText(n int) string {

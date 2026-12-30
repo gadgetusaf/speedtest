@@ -446,7 +446,7 @@ func TestOneInstallAtATime(t *testing.T) {
 	if err != nil {
 		t.Skip("needs the source")
 	}
-	for _, name := range []string{"install(site string)", "uninstall()"} {
+	for _, name := range []string{"install(site string, more ...string)", "uninstall()"} {
 		_, body, _ := strings.Cut(string(b), "\nfunc "+name+" error {")
 		body, _, _ = strings.Cut(body, "\n}")
 		if !strings.Contains(body, "return alone(turnPath(), ") {

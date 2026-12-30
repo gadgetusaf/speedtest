@@ -33,7 +33,12 @@ const (
 	limitsTag   = `name="limits" content=""`
 	testLogTag  = `name="test-log" content=""`
 	linksTag    = `name="short-links" content=""`
+	signalTag   = `name="signal-shortcut" content=""`
+	homesTag    = `name="homes" content=""`
 )
+
+// Strict, as the page sends visitors there.
+var shortcutLink = regexp.MustCompile(`^https://www\.icloud\.com/shortcuts/[0-9A-Za-z-]{1,100}/?$`)
 
 var hexColor = regexp.MustCompile(`^#?([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$`)
 
@@ -50,6 +55,10 @@ func (c *Config) tidyBrand() error {
 	}
 	if utf8.RuneCountInString(c.SiteName) > maxSiteName || strings.ContainsFunc(c.SiteName, breaksLine) {
 		return errors.New("-site-name must be one line of at most 40 characters")
+	}
+	c.SignalShortcut = strings.TrimSpace(c.SignalShortcut)
+	if c.SignalShortcut != "" && !shortcutLink.MatchString(c.SignalShortcut) {
+		return errors.New("-signal-shortcut must be the iCloud link of a shortcut, such as https://www.icloud.com/shortcuts/0123456789abcdef")
 	}
 	if c.Accent == "" {
 		return nil
@@ -86,6 +95,10 @@ func brandPage(page []byte, c Config) []byte {
 	if c.Links != nil {
 		links = strconv.Itoa(c.Links.days)
 	}
+	homes := ""
+	if c.Homes != nil {
+		homes = "on"
+	}
 	// One pass, so a name that looks like a tag isn't changed again.
 	return []byte(strings.NewReplacer(
 		titleTag, "<title>"+name+"</title>",
@@ -96,6 +109,8 @@ func brandPage(page []byte, c Config) []byte {
 		limitsTag, `name="limits" content="`+limits+`"`,
 		testLogTag, `name="test-log" content="`+keeps+`"`,
 		linksTag, `name="short-links" content="`+links+`"`,
+		signalTag, `name="signal-shortcut" content="`+html.EscapeString(c.SignalShortcut)+`"`,
+		homesTag, `name="homes" content="`+homes+`"`,
 	).Replace(string(page)))
 }
 

@@ -55,11 +55,12 @@ func installedDir() (string, error) {
 
 func programPath() (string, error) { return "/usr/local/bin/" + service, nil }
 
-func plist(program, account, dir, site string) []byte {
+func plist(program, account, dir, site string, more ...string) []byte {
 	args := []string{program, "run", "-dir=" + dir}
 	if site != "" {
 		args = append(args, "-site="+site)
 	}
+	args = append(args, more...)
 	safe := func(s string) string {
 		var b bytes.Buffer
 		xml.EscapeText(&b, []byte(s))
@@ -104,7 +105,7 @@ func handOver(dir string, give func(root *os.Root, name string) error) error {
 		return err
 	}
 	defer root.Close()
-	for _, name := range []string{".", "lock", logName, nowName, alertName, queueName} {
+	for _, name := range []string{".", "lock", logName, nowName, alertName, queueName, testsName, homeName, pairName, pairStateName} {
 		if err := give(root, name); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
@@ -112,7 +113,7 @@ func handOver(dir string, give func(root *os.Root, name string) error) error {
 	return nil
 }
 
-func begin(program, site string) error {
+func begin(program, site string, more ...string) error {
 	u, err := installer()
 	if err != nil {
 		return err
@@ -136,7 +137,7 @@ func begin(program, site string) error {
 	if err != nil {
 		return err
 	}
-	if err := replace(plistPath, plist(program, u.Username, dir, site), 0o644); err != nil {
+	if err := replace(plistPath, plist(program, u.Username, dir, site, more...), 0o644); err != nil {
 		return err
 	}
 	return command("launchctl", "bootstrap", "system", plistPath)
@@ -161,4 +162,4 @@ func end() error {
 // elsewhere says where results are if this user can't see them.
 func elsewhere() error { return nil }
 
-func background(string, string) error { return errors.ErrUnsupported }
+func background(string, string, ...string) error { return errors.ErrUnsupported }

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"sync"
 	"time"
 )
 
@@ -22,6 +23,8 @@ const keepFor = 90 * 24 * time.Hour
 // easy on SD cards, and a small file with the hour and outage under way.
 type store struct {
 	dir string
+	// Speed tests end while the watcher goes on, and both save what they find.
+	mu sync.Mutex
 	// shown is where to print what happens.
 	shown  func(string)
 	pruned time.Time
@@ -44,6 +47,8 @@ type entry struct {
 	Hour   *hour   `json:"hour,omitempty"`
 	// Part comes with an hour that was in now.json too, which may still be there.
 	Part string `json:"part,omitempty"`
+	// Test is a speed test. Finders from before skip it.
+	Test *speedTest `json:"test,omitempty"`
 }
 
 // note is what now.json holds. Older finders saved one outage.
@@ -63,6 +68,8 @@ type results struct {
 	Made    ms       `json:"made"`
 	Outages []outage `json:"outages"`
 	Hours   []hour   `json:"hours"`
+	// Tests is left out if there are none, as in files from before.
+	Tests []speedTest `json:"tests,omitempty"`
 
 	part string // of the hour that came from now.json
 }
@@ -111,6 +118,9 @@ func load(dir string, now time.Time) (results, error) {
 		}
 		if h := e.Hour; h != nil && h.At > 0 && h.Rounds > 0 {
 			r.Hours = append(r.Hours, *h)
+		}
+		if t := e.Test; t != nil && t.good() {
+			r.Tests = append(r.Tests, *t)
 		}
 	}
 	parts := map[string]bool{}
@@ -165,6 +175,13 @@ func (r *results) tidy(now time.Time) {
 		hours[h.At] = h
 	}
 	r.Hours = slices.SortedFunc(maps.Values(hours), func(a, b hour) int { return cmp.Compare(a.At, b.At) })
+	tests := map[ms]speedTest{}
+	for _, t := range r.Tests {
+		if t.At >= oldest {
+			tests[t.At] = t
+		}
+	}
+	r.Tests = slices.SortedFunc(maps.Values(tests), func(a, b speedTest) int { return cmp.Compare(a.At, b.At) })
 	if r.Outages == nil {
 		r.Outages = []outage{}
 	}
@@ -190,7 +207,7 @@ func join(a, b hour) hour {
 		At: a.At, Watched: a.Watched + b.Watched, Rounds: a.Rounds + b.Rounds, Lost: a.Lost + b.Lost,
 		Router: a.Router + b.Router, Provider: a.Provider + b.Provider, VPN: a.VPN + b.VPN,
 		RouterPing: mean(a.RouterPing, b.RouterPing), InternetPing: mean(a.InternetPing, b.InternetPing),
-		ProviderPing: mean(a.ProviderPing, b.ProviderPing), Steps: steps, Names: joinNames(a.Names, b.Names),
+		ProviderPing: mean(a.ProviderPing, b.ProviderPing), Steps: steps, Names: joinNames(a.Names, b.Names), Use: a.Use.add(b.Use),
 	}
 }
 
@@ -238,6 +255,9 @@ func (s *store) prune(now time.Time) error {
 	}
 	for i := range r.Hours {
 		enc.Encode(entry{Hour: &r.Hours[i]})
+	}
+	for i := range r.Tests {
+		enc.Encode(entry{Test: &r.Tests[i]})
 	}
 	if err := replace(filepath.Join(s.dir, logName), b.Bytes(), 0o600); err != nil {
 		return err
@@ -326,12 +346,22 @@ func (s *store) check(err error) {
 }
 
 func (s *store) outage(o outage) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.append(entry{Outage: &o})
 	s.open = false
 	s.say("Outage over after %s. %s", lasted(o.End-o.Start), explain(o.Fault, o.VPN))
 }
 
+func (s *store) speed(t speedTest) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.append(entry{Test: &t})
+}
+
 func (s *store) hour(h hour) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.append(entry{Hour: &h})
 	if s.broken {
 		return // now.json has the only copy
@@ -347,6 +377,8 @@ func (s *store) hour(h hour) {
 }
 
 func (s *store) now(h hour, open ...*outage) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if len(s.unsaved) > 0 {
 		if err := s.flush(); err != nil {
 			s.check(err)

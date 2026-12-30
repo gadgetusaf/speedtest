@@ -55,7 +55,7 @@ const says = async (p: Page, row: string) =>
   flat(await p.eval((r) => [...document.querySelectorAll<HTMLElement>(`${r} [role=status]`)].map((e) => e.innerText).join(" "), row));
 const text = async (p: Page, selector: string) => flat(await p.text(selector));
 /** What is announced for closed rows. */
-const announced = (p: Page) => p.eval<string>(() => [...document.querySelectorAll(".tools [role=status]")].filter((e) => !e.closest("details")).map((e) => e.textContent).join("").replace(/\s+/g, " ").trim());
+const announced = (p: Page) => p.eval<string>(() => [...document.querySelectorAll("main > div > p[role=status]")].map((e) => e.textContent).join("").replace(/\s+/g, " ").trim());
 const summary = (p: Page, id: string) => p.eval((id) => document.getElementById(id)!.closest("summary")!.click(), id).then(() => p.settle());
 const focused = (p: Page) => p.eval<string>(() => document.activeElement === document.body ? "nothing" : document.activeElement!.textContent!.trim());
 const focus = (p: Page, row: string, name: string) => p.eval((r, n) => [...document.querySelectorAll<HTMLElement>(`${r} button`)].find((x) => x.textContent!.trim() === n)!.focus(), row, name);

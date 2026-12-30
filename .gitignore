@@ -1,5 +1,7 @@
 node_modules/
 server/static/*
 !server/static/.gitkeep
+server/cmd/finder/home/*
+!server/cmd/finder/home/.gitkeep
 .env
 /server/data/

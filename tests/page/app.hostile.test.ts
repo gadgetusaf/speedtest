@@ -221,6 +221,7 @@ test("with storage blocked altogether, tests still run and are listed, with a wa
     open: null,
     before: `for (const k of ["localStorage", "sessionStorage"]) Object.defineProperty(window, k, { get() { throw new DOMException("denied", "SecurityError"); } });`,
   });
+  await p.eval(() => { for (const d of document.querySelectorAll<HTMLDetailsElement>("details.layer")) d.open = true; });
   assert.equal(await status(p), "Takes about 25 seconds.");
   await measure(p, result({ download: 111, crowded: true }));
   await p.skew(60_000);

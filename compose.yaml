@@ -21,6 +21,7 @@ services:
       - "-max-upload=${MAX_UPLOAD:-0}"
       - "-site-name=${SITE_NAME:-}"
       - "-accent=${ACCENT:-}"
+      - "-signal-shortcut=${SIGNAL_SHORTCUT:-}"
       - "-operator=${OPERATOR:-}"
       - "-contact=${CONTACT:-}"
       - "-hosting=${HOSTING:-}"
@@ -29,10 +30,11 @@ services:
       - "-log-addresses=${LOG_ADDRESSES:-full}"
       - "-log-max-mb=${LOG_MAX_MB:-500}"
       - "-link-days=${LINK_DAYS:-0}"
+      - "-homes=${HOMES:-0}"
     environment:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
     volumes:
-      # Totals, blocked addresses, short links and the test log.
+      # Totals, blocked addresses, short links, homes and the test log.
       - data:/data
     networks: [proxy]
     cap_drop: [ALL]

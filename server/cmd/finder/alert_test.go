@@ -19,6 +19,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -31,9 +32,12 @@ type got struct{ method, path, kind, body string }
 // pretend is a service on this computer that notes what it gets.
 func pretend(t *testing.T, answer func(w http.ResponseWriter, r *http.Request)) (*httptest.Server, *[]got) {
 	var all []got
+	var mu sync.Mutex // two can come at once
 	s := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
+		mu.Lock()
 		all = append(all, got{r.Method, r.URL.Path, r.Header.Get("Content-Type"), string(b)})
+		mu.Unlock()
 		if answer != nil {
 			answer(w, r)
 		}

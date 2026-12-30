@@ -1,4 +1,5 @@
 import { measurePing } from "./ping.ts";
+import { measureSingle } from "./single.ts";
 import { measureDownload, measureUpload } from "./transfer.ts";
 import { sharesConnection, socketsWork } from "./sockets.ts";
 import { closeTest, Curve, logTest, openTest, RefusedError } from "./session.ts";
@@ -15,10 +16,15 @@ const settle = () => new Promise((r) => setTimeout(r, 500));
 self.onmessage = async ({ data }: MessageEvent<Options>) => {
   try {
     const test = await openTest(data.server);
-    if (data.log) post({ type: "opened", test });
+    if (data.log || data.single) post({ type: "opened", test });
     const shared = await sharesConnection(test);
     const sockets = shared && (await socketsWork(test));
     const session = { ...data, test, sockets };
+    if (data.single) {
+      const found = shared && !sockets ? null : await measureSingle(session, (step) => post({ type: "step", step }));
+      await closeTest(`${test}?compared`); // or the site's log would call it stopped
+      return post({ type: "compared", found });
+    }
     const ping = await measurePing(session, report("ping"));
     const [down, up] = [new Curve(), new Curve()];
     const download = await measureDownload(session, report("download", down));

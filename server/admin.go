@@ -43,6 +43,7 @@ type admin struct {
 	names    *names
 	blocks   *blocks
 	links    *links
+	homes    *homes
 	name     string
 	password [sha256.Size]byte
 	wrong    chan struct{} // wrong passwords being answered
@@ -51,7 +52,7 @@ type admin struct {
 }
 
 func newAdmin(c Config, password string) *admin {
-	return &admin{log: c.Log, names: c.Names, blocks: c.Blocks, links: c.Links, name: c.SiteName, password: sha256.Sum256([]byte(password)), wrong: make(chan struct{}, 5), pause: time.Second, search: make(chan struct{}, 1)}
+	return &admin{log: c.Log, names: c.Names, blocks: c.Blocks, links: c.Links, homes: c.Homes, name: c.SiteName, password: sha256.Sum256([]byte(password)), wrong: make(chan struct{}, 5), pause: time.Second, search: make(chan struct{}, 1)}
 }
 
 func (a *admin) handler() http.Handler {
@@ -76,6 +77,12 @@ func (a *admin) handler() http.Handler {
 	if a.links != nil {
 		mux.HandleFunc("GET /links", a.listLinks)
 		mux.HandleFunc("POST /links/delete", a.endLink)
+	}
+	if a.homes != nil {
+		mux.HandleFunc("GET /homes", a.listHomes)
+		mux.HandleFunc("POST /homes/invite", a.inviteHome)
+		mux.HandleFunc("POST /homes/uninvite", a.uninvite)
+		mux.HandleFunc("POST /homes/delete", a.endHome)
 	}
 	own := http.NewCrossOriginProtection().Handler(mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -212,6 +219,7 @@ type dayBar struct {
 func (a *admin) HasLog() bool    { return a.log != nil }
 func (a *admin) HasBlocks() bool { return a.blocks != nil }
 func (a *admin) HasLinks() bool  { return a.links != nil }
+func (a *admin) HasHomes() bool  { return a.homes != nil }
 
 func (a *admin) show(w http.ResponseWriter, status int, page string, v map[string]any) {
 	v["Name"], v["Site"] = a.name, a
@@ -309,7 +317,7 @@ func (a *admin) list(w http.ResponseWriter, r *http.Request) {
 		"F": f, "Rows": shown, "Total": total, "Finished": finished, "Visitors": len(visitors), "Addresses": a.log.form,
 		"Down": median(down), "Up": median(up), "Ping": median(ping), "Page": page,
 		"Csv": link("/tests.csv", 1), "Jsonl": link("/tests.jsonl", 1),
-		"Ends": []string{endFinished, endNoResult, endStopped, endFailed, endLost, endRestart},
+		"Ends": []string{endFinished, endNoResult, endCompared, endStopped, endFailed, endLost, endRestart},
 	}
 	if page > 1 {
 		v["Newer"] = link("/tests", page-1)
@@ -605,6 +613,44 @@ func (a *admin) endLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.back(w, r, "/links", a.links.change(func(m map[string]link) error { delete(m, code); return nil }))
+}
+
+func (a *admin) listHomes(w http.ResponseWriter, _ *http.Request) { a.showHomes(w, "") }
+
+func (a *admin) showHomes(w http.ResponseWriter, code string) {
+	h := a.homes
+	a.show(w, http.StatusOK, "homes", map[string]any{"Homes": h.list(h.clock()), "Most": h.most, "Open": len(h.invites.now()), "Code": code,
+		"Damaged": h.damaged, "Messages": h.push != nil})
+}
+
+// inviteHome shows the code at once, and never again.
+func (a *admin) inviteHome(w http.ResponseWriter, _ *http.Request) {
+	code, err := a.homes.invite(a.homes.clock())
+	if err != nil {
+		a.problem(w, http.StatusBadRequest, "That didn't work: "+err.Error()+".")
+		return
+	}
+	a.showHomes(w, code)
+}
+
+func (a *admin) uninvite(w http.ResponseWriter, r *http.Request) {
+	a.back(w, r, "/homes", a.homes.invites.change(func(m map[string]time.Time) error { clear(m); return nil }))
+}
+
+// endHome asks first. The number is in the form, so that no address has it.
+func (a *admin) endHome(w http.ResponseWriter, r *http.Request) {
+	id := r.PostFormValue("home")
+	rows := a.homes.list(a.homes.clock())
+	i := slices.IndexFunc(rows, func(x homeRow) bool { return x.ID == id })
+	if i < 0 {
+		a.problem(w, http.StatusNotFound, "There is no such home. It may have been deleted already.")
+		return
+	}
+	if r.PostFormValue("sure") == "" {
+		a.show(w, http.StatusOK, "home", map[string]any{"H": rows[i]})
+		return
+	}
+	a.back(w, r, "/homes", a.homes.remove(id))
 }
 
 func median(v []float64) any {

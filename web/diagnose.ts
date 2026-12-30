@@ -114,7 +114,7 @@ function gaming(r: Result, busy: number): Rating {
 }
 
 /** High ping that is mostly there when idle too, even if it takes some load to pass the limit. */
-const distant = (r: Result, busy: Diagnosis["busy"]) =>
+export const distant = (r: Result, busy: Diagnosis["busy"]) =>
   r.ping.median > GAME_PING.fair || (busy !== null && busy.added < 60 && busy.ping > GAME_PING.fair);
 
 /** Spikes over the whole test, or null if the connection was steady. */

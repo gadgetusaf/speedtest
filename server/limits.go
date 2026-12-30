@@ -79,6 +79,7 @@ type registry struct {
 	started, completed atomic.Int64
 
 	moves     *movers
+	helps     *helpers
 	log       *testLog   // nil if the owner didn't ask for one
 	blocks    *blocks    // nil if there is no block list
 	before    totalsFile // what was counted before this start
@@ -99,7 +100,7 @@ type registry struct {
 }
 
 func newRegistry(l Limits) *registry {
-	return &registry{limits: l, moves: newMovers(), stopping: make(chan struct{}), tests: map[string]*speedTest{}, buckets: map[string]bucket{}, refused: map[string]int64{}, monitorsBy: map[string]int{}}
+	return &registry{limits: l, moves: newMovers(), helps: newHelpers(), stopping: make(chan struct{}), tests: map[string]*speedTest{}, buckets: map[string]bucket{}, refused: map[string]int64{}, monitorsBy: map[string]int{}}
 }
 
 func (g *registry) begin(client string, now time.Time) (string, *refusal) {
@@ -302,6 +303,9 @@ func (g *registry) finishAs(id, how string, found *result) bool {
 			}
 		}
 	}
+	if how == endCompared { // it has no upload, but it did run to the end
+		g.completed.Add(1)
+	}
 	g.note(t, how, found, time.Now())
 	return true
 }
@@ -338,6 +342,7 @@ func (g *registry) stop() {
 // the test log, if there is one, are deleted by its expire.
 func (g *registry) sweep(now time.Time) {
 	g.moves.sweep(now)
+	g.helps.sweep(now)
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.today(now) // starts a new day on time

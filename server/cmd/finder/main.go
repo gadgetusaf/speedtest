@@ -8,9 +8,12 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"math/rand/v2"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -22,11 +25,15 @@ const usage = `Finds out whose fault it is when the internet drops out. Leave it
 computer at home that is always on, preferably connected by cable.
 
   finder check     check each step once, now
+  finder test      measure the speed once, with the speed test in -site
   finder lag       see for a minute where delay builds up during a speed test
+  finder home      test between a phone and this computer, to compare Wi-Fi and line
   finder run       watch until stopped, and save what it finds
   finder report    print what it found
   finder export    write what it found to a file, to open on the speed test page
   finder alert     set up messages about outages, or stop them with -off
+  finder pair      look after this home from anywhere, on a speed test site
+  finder unpair    end that, and delete this home there
   finder install   start it now, and with this computer
   finder uninstall stop it and remove it, but keep the results
 
@@ -50,11 +57,20 @@ func start(args []string) error {
 	}
 	fs := flag.NewFlagSet("finder", flag.ContinueOnError)
 	dir := fs.String("dir", "", "folder for the results (default: this user's settings folder)")
-	site := fs.String("site", "", "run, check, install: also watch this address, such as https://speedtest.example.com/healthz")
+	site := fs.String("site", "", "pair: the site to pair with. run, check, install: also watch this address, such as https://speedtest.example.com/healthz; speed tests, also those of \"home\", use the same site")
 	days := fs.Int("days", 30, "report: how many days to look back, up to 90")
 	out := fs.String("o", "finder-results.json", "export: the file to write, or - to print it")
 	after := fs.Duration("after", alertAfter, "alert: leave out outages shorter than this")
 	off := fs.Bool("off", false, "alert: stop the alerts and delete the address")
+	invite := fs.String("invite", "", "pair: the invitation from the site's owner")
+	name := fs.String("name", "", "pair: what to call this home, such as Cabin")
+	force := fs.Bool("force", false, "unpair: forget it here only, without telling the site")
+	asJSON := fs.Bool("json", false, "test: print the result for other programs")
+	tests := fs.Int("tests", 0, "run, install: speed tests a day, up to 24, at random moments; they need -site")
+	monthly := fs.Float64("monthly-gb", defaultGB, "run, install, home: the most data that speed tests may use in a month, in GB; 0 for no limit")
+	noRouter := fs.Bool("no-router", false, "run, check, install: don't ask the router how much traffic it counted")
+	homeOn := fs.Bool("home", false, "run, install: keep the page for tests inside the home open; \"finder home\" then shows its link")
+	port := fs.Int("port", homePort, "home, run, install: the port for tests inside the home")
 	fs.Usage = func() {
 		fmt.Fprint(fs.Output(), usage)
 		fs.PrintDefaults()
@@ -74,15 +90,51 @@ func start(args []string) error {
 	if *days < 1 {
 		return errors.New("-days must be at least 1")
 	}
+	if *tests < 0 || *tests > mostTests {
+		return fmt.Errorf("-tests must be from 0 to %d", mostTests)
+	}
+	if !(*monthly >= 0 && *monthly <= 1e6) {
+		return errors.New("-monthly-gb must be from 0 to 1000000")
+	}
+	if *port < 1024 || *port > 65535 {
+		return errors.New("-port must be from 1024 to 65535")
+	}
+	if *site == "" && (*tests > 0 || command == "test") {
+		return errors.New("speed tests need -site, such as -site=https://speedtest.example.com")
+	}
+	// What an installed finder gets besides -site. Only numbers and fixed words, which no
+	// system's settings take for anything else.
+	var more []string
+	if *tests > 0 {
+		more = append(more, fmt.Sprintf("-tests=%d", *tests))
+	}
+	if *tests > 0 || *monthly != defaultGB { // a phone at home can ask for tests too
+		more = append(more, "-monthly-gb="+strconv.FormatFloat(*monthly, 'f', -1, 64))
+	}
+	if *homeOn {
+		more = append(more, "-home")
+	}
+	if *port != homePort {
+		more = append(more, fmt.Sprintf("-port=%d", *port))
+	}
+	if *noRouter {
+		more = append(more, "-no-router")
+	}
 	installs := command == "install" || command == "uninstall"
 	if *dir != "" && installs {
 		return errors.New("an installed finder always uses its usual folder, so leave out -dir")
 	}
-	reads := command == "report" || command == "export" || command == "alert"
+	reads := command == "report" || command == "export" || command == "alert" || command == "home" || command == "pair" || command == "unpair"
 	if *dir == "" && (reads || command == "run" || command == "background") {
 		if err := elsewhere(); err != nil && reads {
 			if command == "alert" {
 				return errors.New("the installed finder keeps its settings private: use sudo to set up alerts")
+			}
+			if command == "pair" || command == "unpair" {
+				return fmt.Errorf("the installed finder keeps its settings private: use sudo to %s it", command)
+			}
+			if command == "home" {
+				return errors.New("the installed finder keeps its link private: use sudo to see it")
 			}
 			return err
 		}
@@ -95,7 +147,14 @@ func start(args []string) error {
 
 	switch command {
 	case "check":
-		return check(realProber{*site}, *site != "")
+		if *noRouter {
+			return check(realProber{*site}, *site != "")
+		}
+		return check(asker{realProber{*site}}, *site != "")
+	case "test":
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		return testNow(ctx, *site, *asJSON, os.Stdout, nil)
 	case "lag":
 		if err := canPing(); err != nil {
 			return err
@@ -103,10 +162,18 @@ func start(args []string) error {
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer cancel()
 		return showLag(ctx, realProber{}, os.Stdout)
+	case "home":
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		return openHome(ctx, *dir, *site, *port, testBytes(*monthly))
 	case "run":
-		return run(*dir, *site)
+		return run(*dir, *site, *tests, testBytes(*monthly), !*noRouter, *homeOn, *port)
 	case "install":
-		return install(*site)
+		if err := install(*site, more...); err != nil || !*homeOn {
+			return err
+		}
+		fmt.Println("Tests inside the home stay open. To see their link, use \"home\" where it says \"report\" above.")
+		return nil
 	case "uninstall":
 		return uninstall()
 	case "alert":
@@ -114,14 +181,23 @@ func start(args []string) error {
 			return removeAlerts(*dir, os.Stdout)
 		}
 		return setUpAlerts(context.Background(), *dir, *after, os.Stdin, os.Stdout)
+	case "pair", "unpair":
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		c := pairCommand{dir: *dir, site: *site, invite: *invite, name: *name, out: os.Stdout, colors: colorful(os.Stdout)}
+		if command == "unpair" {
+			return c.unpair(ctx, *force)
+		}
+		return c.pair(ctx)
 	case "background": // how Windows starts an installed one
-		return background(*dir, *site)
+		return background(*dir, *site, more...)
 	case "report":
 		r, err := load(*dir, time.Now())
 		if err != nil {
 			return err
 		}
 		report(os.Stdout, r, *days, time.Now())
+		fmt.Println("\n" + pairLine(*dir, time.Now()))
 		return nil
 	case "export":
 		r, err := load(*dir, time.Now())
@@ -153,7 +229,7 @@ func start(args []string) error {
 	return nil
 }
 
-func run(dir, site string) error {
+func run(dir, site string, tests int, monthly int64, router, homeOn bool, port int) error {
 	if err := canPing(); err != nil {
 		return err
 	}
@@ -165,18 +241,64 @@ func run(dir, site string) error {
 	s.say("Watching. Results are kept in %s", dir)
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	watchAndTell(ctx, realProber{site}, s, openAlerts(dir, s.say), site != "")
+	b := &beside{}
+	if r, err := load(dir, time.Now()); err == nil {
+		b.past.add(r.Tests...)
+	}
+	var jobs []func(context.Context)
+	if router {
+		b.meter = &meter{b: b, find: findCounter, say: s.say}
+		jobs = append(jobs, b.meter.run)
+	}
+	sender := newPairSender(dir, site, b, s.say, rand.Float64)
+	jobs = append(jobs, sender.run)
+	t := &tester{
+		perDay: tests, most: monthly, dir: dir, b: b, say: s.say, save: func(r speedTest) { s.speed(r); sender.more(false) }, luck: rand.Float64, port: portSpeed,
+		test: func(ctx context.Context, most int64) (speedTest, int64, int64, error) {
+			return measure(ctx, site, most, nil)
+		},
+	}
+	keeper := &homeKeeper{dir: dir, always: homeOn, port: port, site: site, t: t, say: s.say, files: homeFiles, listen: listenHome}
+	jobs = append(jobs, keeper.run)
+	if tests > 0 {
+		jobs = append(jobs, t.run)
+		limit := "without a limit for their data"
+		if monthly > 0 {
+			limit = fmt.Sprintf("with at most %s a month", dataText(float64(monthly)/1e6))
+		}
+		s.say("Speed tests a day: %d, at random moments, %s.", tests, limit)
+	}
+	watchBeside(ctx, realProber{site}, pairJournal{s, sender}, openAlerts(dir, s.say), site != "", b, jobs...)
 	return nil
 }
 
 // watchAndTell runs the checks, and beside them the alerts.
 func watchAndTell(ctx context.Context, p prober, j journal, a *alerts, hasSite bool) {
+	watchBeside(ctx, p, j, a, hasSite, nil)
+}
+
+// watchBeside also runs other jobs, which share what they know through `b`.
+func watchBeside(ctx context.Context, p prober, j journal, a *alerts, hasSite bool, b *beside, jobs ...func(context.Context)) {
 	told := &alerting{journal: j, alerts: a}
 	told.w = newWatcher(p, told, hasSite)
+	told.w.beside = b
 	var wg sync.WaitGroup
 	wg.Go(func() { a.run(ctx) })
+	for _, job := range jobs {
+		wg.Go(func() { job(ctx) })
+	}
 	told.w.run(ctx)
 	wg.Wait()
+}
+
+// asker also asks the router if it counts traffic, once and only for "check".
+type asker struct{ realProber }
+
+func (asker) counts(router netip.Addr) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	_, err := findCounter(ctx, router)
+	return err == nil
 }
 
 // canPing tells apart a system that forbids pings from a network that is down.
@@ -213,6 +335,9 @@ func check(p prober, hasSite bool) error {
 		line("Router", ok, fmt.Sprintf("answers in %.1f ms", millis(rtt)), "doesn't answer")
 	} else {
 		line("Router", false, "", "can't be found")
+	}
+	if a, ok := p.(interface{ counts(netip.Addr) bool }); ok && n.router.IsValid() {
+		line("Traffic", a.counts(n.router), "the router counts it, so the finder can tell when your home uses the line", "the router offers no count, so what your home uses stays unknown")
 	}
 	if n.vpn {
 		line("Provider", false, "", "hidden, because internet traffic goes through a VPN")

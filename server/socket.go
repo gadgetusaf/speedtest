@@ -18,6 +18,7 @@ import (
 // data one way, answering pings, and closing.
 
 const (
+	opText   = 0x1
 	opBinary = 0x2
 	opClose  = 0x8
 	opPing   = 0x9
@@ -143,6 +144,47 @@ func frameHeader(op byte, size int) []byte {
 	}
 }
 
+// frameHead is the start of a frame from a browser.
+type frameHead struct {
+	op   byte
+	last bool // of its message
+	size uint64
+	mask [4]byte
+}
+
+func (h frameHead) unmask(data []byte) {
+	for i := range data {
+		data[i] ^= h.mask[i%4]
+	}
+}
+
+// readHead fails if the connection does, or if the frame isn't masked, as browsers' always are.
+func readHead(r *bufio.Reader) (h frameHead, ok bool) {
+	var b [14]byte
+	if _, err := io.ReadFull(r, b[:2]); err != nil || b[1]&0x80 == 0 {
+		return h, false
+	}
+	h.op, h.last, h.size = b[0]&0x0f, b[0]&0x80 != 0, uint64(b[1]&0x7f)
+	long := 0
+	switch h.size {
+	case 126:
+		long = 2
+	case 127:
+		long = 8
+	}
+	if _, err := io.ReadFull(r, b[2:2+long+4]); err != nil {
+		return h, false
+	}
+	switch long {
+	case 2:
+		h.size = uint64(binary.BigEndian.Uint16(b[2:]))
+	case 8:
+		h.size = binary.BigEndian.Uint64(b[2:])
+	}
+	copy(h.mask[:], b[2+long:])
+	return h, true
+}
+
 // readFrames reports data as it arrives, until the browser closes or breaks
 // the rules. The data is random, so there is no need to unmask it. Empty frames
 // are reported too, so that nothing can arrive without being counted. Firefox
@@ -152,40 +194,20 @@ func readFrames(r *bufio.Reader, w io.Writer, received func(int)) (goodbye bool)
 	buf := make([]byte, 64<<10)
 	pings := 0
 	for {
-		var h [14]byte
-		if _, err := io.ReadFull(r, h[:2]); err != nil {
+		h, ok := readHead(r)
+		if !ok {
 			return false
 		}
-		op, size, extra := h[0]&0x0f, uint64(h[1]&0x7f), 4 // the mask
-		if h[1]&0x80 == 0 {
-			return false // browsers always mask
-		}
-		switch size {
-		case 126:
-			extra += 2
-		case 127:
-			extra += 8
-		}
-		if _, err := io.ReadFull(r, h[2:2+extra]); err != nil {
-			return false
-		}
-		switch size {
-		case 126:
-			size = uint64(binary.BigEndian.Uint16(h[2:]))
-		case 127:
-			size = binary.BigEndian.Uint64(h[2:])
-		}
+		op, size := h.op, h.size
 		if op == opPing || op == opPong {
-			if pings++; pings > maxPings || size > 125 || h[0]&0x80 == 0 {
+			if pings++; pings > maxPings || size > 125 || !h.last {
 				return false
 			}
-			data, mask := buf[:size], h[extra-2:extra+2]
+			data := buf[:size]
 			if _, err := io.ReadFull(r, data); err != nil {
 				return false
 			}
-			for i := range data {
-				data[i] ^= mask[i%4]
-			}
+			h.unmask(data)
 			if op == opPing {
 				if _, err := w.Write(append(frameHeader(opPong, len(data)), data...)); err != nil {
 					return false

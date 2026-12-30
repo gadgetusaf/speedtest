@@ -817,23 +817,26 @@ func fndwatchHostileChaos(t *testing.T, seed uint64) (run fndwatchHostileRun) {
 	run.seed = seed
 	fndwatchHostileBubble(t, true, func(r *fndwatchHostileRig) {
 		rnd := rand.New(rand.NewPCG(seed, 9))
-		var mu sync.Mutex
-		chance := func(p float64) bool {
-			mu.Lock()
-			defer mu.Unlock()
-			return rnd.Float64() < p
+		chance := func(p float64) bool { return rnd.Float64() < p }
+		// The checks run side by side, so each has its own luck. With a shared one, which of them
+		// came first would change all that follows.
+		luck := func(stream uint64) func(n int) int {
+			var mu sync.Mutex
+			own := rand.New(rand.NewPCG(seed, stream))
+			return func(n int) int {
+				mu.Lock()
+				defer mu.Unlock()
+				return own.IntN(n)
+			}
 		}
+		lookupLuck, siteLuck, findLuck := luck(10), luck(11), luck(12)
 		blip := false
 		r.p.onPublic = func(i int, second bool) (time.Duration, bool) {
 			return time.Duration(i*7+int(seed)) * time.Millisecond, !r.p.down && (second || !blip)
 		}
-		r.p.onLookup = func() bool { return !chance(0.4) }
-		r.p.onSite = func() bool { return !chance(0.4) }
-		r.p.onFind = func(netip.Addr) int {
-			mu.Lock()
-			defer mu.Unlock()
-			return rnd.IntN(9) - 2
-		}
+		r.p.onLookup = func() bool { return lookupLuck(10) >= 4 }
+		r.p.onSite = func() bool { return siteLuck(10) >= 4 }
+		r.p.onFind = func(netip.Addr) int { return findLuck(9) - 2 }
 		for range 1500 {
 			if chance(0.06) {
 				r.p.down = !r.p.down

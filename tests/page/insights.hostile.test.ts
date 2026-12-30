@@ -231,6 +231,7 @@ for (const [how, before, had] of [
     await p.tell("engine", { type: "done", result: result({ download: 300 }) });
     await p.until((s) => document.querySelector(s), TIMES);
     // Blocked storage also forgets which rows were open.
+    await p.eval(() => { for (const d of document.querySelectorAll<HTMLDetailsElement>("details.layer")) d.open = true; });
     await p.eval((s) => { const d = document.querySelector<HTMLDetailsElement>(`${s} details`)!; if (!d.open) d.querySelector("summary")!.click(); }, TIMES);
     await p.click(MAKE);
     assert.ok((await says(p, REPORT)).startsWith(`Internet speed report ${had ? "2 tests" : "1 test"}, `), await says(p, REPORT));

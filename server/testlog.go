@@ -41,6 +41,7 @@ const (
 const (
 	endFinished = "finished"
 	endNoResult = "no result" // it ran to the end, but the page didn't send what it found
+	endCompared = "compared"  // a single download with several, whose speeds stay on the page
 	endStopped  = "stopped"
 	endFailed   = "failed"
 	endLost     = "lost" // the visitor was gone without a word

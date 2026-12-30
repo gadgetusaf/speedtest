@@ -45,6 +45,8 @@ const LOSES = "Your Wi-Fi loses speed";
 const SAME = "is about as fast as";
 export const kindOf = (v: WifiVerdict): Kind => (v.headline.startsWith(LOSES) ? "lost" : v.headline.includes(SAME) ? "same" : "unclear");
 
+export const ASK_PLAN = "Enter your plan's speeds under Results to see whether your provider delivers them.";
+
 /** The last answer, kept for the guide after the check itself is gone. */
 export interface KeptCheck { at: number; cable: boolean; kind: Kind; headline: string }
 const KEPT = "speedtest.wifi-result";
@@ -101,6 +103,6 @@ export function wifiVerdict(near: Result[], far: Result[], check: Check, plan: P
     notes.push(`You got ${parts(short)} ${first}. ${check.cable ? "That's a little under what you pay for, which is common." : "Wi-Fi often takes that much; a test on a cable would show what your provider delivers."}`);
   } else if (DIRECTIONS.some((key) => plan[key] > 0 && usual(near, key) / plan[key] < CLOSE_SHARE)) notes.push(`You got about all this site's server can deliver, so this can't show whether your provider gives you all of your plan.`);
   else if (DIRECTIONS.some((key) => plan[key] > 0)) notes.push(`You got close to your plan's speed ${first}, so your provider looks fine.`);
-  else notes.push("Enter your plan's speeds under Results to see whether your provider delivers them.");
+  else notes.push(ASK_PLAN);
   return { headline, notes };
 }

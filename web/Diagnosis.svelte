@@ -1,18 +1,14 @@
 <script lang="ts">
   import { GRADES, type Diagnosis, type Level } from "./diagnose.ts";
   import { ms } from "./format.ts";
+  import Mark from "./Mark.svelte";
   import { site } from "./site.ts";
 
   let { busy, ratings, advice }: Omit<Diagnosis, "headline"> = $props();
 
   const pinged = site.busyPing ? "busy ping" : "ping";
-  const MARKS: Record<Level, string> = { Good: "M4 8.5l2.7 2.7L12 5.5", Fair: "M4.5 8h7", Poor: "M5 5l6 6M11 5l-6 6" };
   const GRADE_LEVEL = { "A+": "Good", A: "Good", B: "Good", C: "Fair", D: "Poor", F: "Poor" } as const;
 </script>
-
-{#snippet mark(level: Level)}
-  <svg class="mark {level}" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="8" /><path d={MARKS[level]} /></svg>
-{/snippet}
 
 <div class={{ cols: true, graded: site.busyPing }}>
   {#if site.busyPing}<div class="grade">
@@ -20,7 +16,7 @@
     {#if busy}
       <p class="letter">{busy.grade}</p>
       <p class="added">
-        {@render mark(GRADE_LEVEL[busy.grade])}
+        <Mark level={GRADE_LEVEL[busy.grade]} />
         {busy.added < 1 ? "No delay added" : `+${ms(busy.added)} ms ${busy.during === "busy" ? "when" : "while"} ${busy.during}`}
       </p>
       <ol aria-hidden="true">
@@ -38,7 +34,7 @@
       {#each ratings as r (r.name)}
         <li>
           <span class="name">{r.name}</span>
-          <span class="level">{@render mark(r.level)}{r.level}</span>
+          <span class="level"><Mark level={r.level} />{r.level}</span>
           <span class="note">{r.why}</span>
         </li>
       {/each}
@@ -86,12 +82,6 @@
   .grade ol { display: flex; gap: 0.25rem; margin-bottom: 0.6rem; font-size: 0.8125rem; color: var(--ink-2); }
   .grade li { flex: 1; max-width: 2.6rem; text-align: center; border-top: 3px solid var(--grid); padding-top: 0.2rem; }
   .grade li.on { border-color: var(--ink); color: var(--ink); font-weight: 600; }
-  .mark { width: 1.1rem; height: 1.1rem; flex: none; }
-  .mark path { fill: none; stroke: #fff; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-  .Good circle { fill: var(--good); }
-  .Fair circle { fill: var(--fair); }
-  .Fair path { stroke: #0b0b0b; }
-  .Poor circle { fill: var(--poor); }
   .ratings li { display: grid; grid-template-columns: 1fr auto; column-gap: 1rem; padding-block: 0.6rem; border-top: 1px solid var(--grid); }
   .ratings .note { grid-column: 1 / -1; }
   .advice { counter-reset: step; display: grid; gap: 0.9rem; }

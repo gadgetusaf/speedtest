@@ -48,7 +48,7 @@ function runStreams(count: number, signal: AbortSignal, stream: () => () => Prom
 }
 
 /** `probe`, asking again if the connection breaks. fetch says so with a TypeError. */
-async function report(test: string, signal: AbortSignal): Promise<{ rtt: number; body: string }> {
+export async function report(test: string, signal: AbortSignal): Promise<{ rtt: number; body: string }> {
   for (let broken = 0; ; ) {
     try {
       return await probe(test, signal);

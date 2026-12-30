@@ -20,6 +20,10 @@ export const site = {
   log: meta("test-log") ?? "",
   /** How long short links last; 0 if this site has none. */
   linkDays: Number(meta("short-links")) || 0,
+  /** People can look after homes here, with a problem finder in each. */
+  homes: meta("homes") === "on",
+  /** The owner's iPhone shortcut that reads the Wi-Fi signal; empty if there is none. */
+  shortcut: meta("signal-shortcut")?.match(/^https:\/\/www\.icloud\.com\/shortcuts\/[\w-]+\/?$/)?.[0] ?? "",
 };
 
 /** What visitors are told before they start a test, or "" if nothing is kept. */

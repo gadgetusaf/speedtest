@@ -20,17 +20,17 @@ import (
 //	turnPath()             a file to lock, so that only one installs at a time
 //	installedDir()         where the installed one keeps its results
 //	programPath()          where the installed copy goes
-//	begin(program, site)   starts it, now and with the computer
+//	begin(program, site, more...)  starts it with these options, now and with the computer
 //	end()                  undoes begin; fine if there is nothing to undo
 //	afterwards             how to see results, and anything else to know
 
 const service = "speedtest-finder"
 
-func install(site string) error {
+func install(site string, more ...string) error {
 	if err := allowed(); err != nil {
 		return err
 	}
-	return alone(turnPath(), func() error { return installNow(site) })
+	return alone(turnPath(), func() error { return installNow(site, more...) })
 }
 
 func uninstall() error {
@@ -63,7 +63,7 @@ func apart(self, program string) error {
 	return nil
 }
 
-func installNow(site string) error {
+func installNow(site string, more ...string) error {
 	dir, err := installedDir()
 	if err != nil {
 		return err
@@ -88,7 +88,7 @@ func installNow(site string) error {
 	if err := copyProgram(self, program); err != nil {
 		return err
 	}
-	if err := begin(program, site); err != nil {
+	if err := begin(program, site, more...); err != nil {
 		return err
 	}
 	for wait := 0; !running(dir); wait++ {
@@ -122,6 +122,9 @@ func uninstallNow() error {
 	}
 	if _, err := os.Stat(filepath.Join(dir, alertName)); err == nil {
 		fmt.Printf("The address for outage alerts is still there too, in %s.\n", alertName)
+	}
+	if _, err := os.Stat(filepath.Join(dir, pairName)); err == nil {
+		fmt.Println("This home is still paired with a site, where it now counts as silent. \"unpair\" with the finder you downloaded deletes it there.")
 	}
 	return nil
 }

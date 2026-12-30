@@ -1,0 +1,411 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"math"
+	"path/filepath"
+	"slices"
+	"time"
+)
+
+const (
+	testsName   = "tests.json"
+	mostTests   = 24 // a day
+	testLook    = 15 * time.Second
+	settleFirst = 5 * time.Minute // everything must have worked this long before a test
+	soonFrom    = 5 * time.Minute // a test that couldn't be done comes this much later, or up
+	soonTo      = 35 * time.Minute
+	lateAfter   = 10 * time.Minute // a test this late was slept through
+	quietWait   = time.Hour        // for the home to stop using the line
+	againAfter  = 10 * time.Minute
+	lowShare    = 0.8
+	lowNeeds    = 5 // tests, to know what is usual
+	countWait   = 25 * time.Second
+	monthsKept  = 12
+	defaultGB   = 20
+)
+
+// testPlan is what tests.json holds. It is saved before each test, so neither a restart nor
+// a power cut leads to more tests or more data than asked for.
+type testPlan struct {
+	Next ms `json:"next"`
+	// Again means that the next one checks a low result.
+	Again bool `json:"again,omitempty"`
+	// PerDay is what the plan was made for, so that a change shows soon.
+	PerDay int `json:"perDay"`
+	// Data is the bytes our tests moved in each month, such as "2026-12". There are several
+	// because a clock may be wrong for a while.
+	Data map[string]int64 `json:"data"`
+}
+
+// tester runs speed tests now and then.
+type tester struct {
+	perDay int
+	most   int64 // bytes a month; 0 for no limit
+	dir    string
+	b      *beside
+	say    func(format string, args ...any)
+	save   func(speedTest)
+	// Tests replace these.
+	luck func() float64
+	port func() int
+	test func(ctx context.Context, most int64) (found speedTest, down, up int64, err error)
+
+	plan    testPlan
+	begun   bool
+	waiting time.Time // for quiet, since then
+	said    string
+	warned  bool // that the limit won't last
+	loaded  bool
+	asked   int64 // what the last test used that someone at home asked for
+}
+
+func (t *tester) run(ctx context.Context) {
+	for ctx.Err() == nil {
+		t.tick(ctx, clock())
+		rest(ctx, testLook)
+	}
+}
+
+func (t *tester) load() {
+	if t.loaded {
+		return
+	}
+	t.loaded = true
+	b, err := readSmall(filepath.Join(t.dir, testsName))
+	if err != nil || json.Unmarshal(b, &t.plan) != nil {
+		t.plan = testPlan{} // `used` still knows the tests that were kept
+	}
+	maps.DeleteFunc(t.plan.Data, func(_ string, n int64) bool { return n < 0 })
+	if t.plan.Data == nil {
+		t.plan.Data = map[string]int64{}
+	}
+}
+
+func (t *tester) store() error {
+	for len(t.plan.Data) > monthsKept {
+		delete(t.plan.Data, slices.Min(slices.Collect(maps.Keys(t.plan.Data))))
+	}
+	b, err := json.Marshal(t.plan)
+	if err == nil {
+		err = savePrivately(t.dir, testsName, b)
+	}
+	return err
+}
+
+func (t *tester) between() time.Duration { return 24 * time.Hour / time.Duration(t.perDay) }
+
+// draw picks a moment at random, so that tests get to every hour of the day, and many
+// homes don't test together.
+func (t *tester) draw(now time.Time, from, to time.Duration) {
+	t.waiting = time.Time{}
+	t.plan.Again, t.plan.PerDay = false, t.perDay
+	t.plan.Next = at(now.Add(from + time.Duration(t.luck()*float64(to-from))))
+	if err := t.store(); err != nil {
+		t.tell("Couldn't save the plan for speed tests, so there are none for now: %v", err)
+	}
+}
+func (t *tester) usual(now time.Time) { t.draw(now, t.between()/2, t.between()*3/2) }
+func (t *tester) soon(now time.Time)  { t.draw(now, soonFrom, soonTo) }
+
+// tell says a thing once until something else is said.
+func (t *tester) tell(format string, args ...any) {
+	if line := fmt.Sprintf(format, args...); line != t.said {
+		t.said = line
+		t.say("%s", line)
+	}
+}
+
+func month(now time.Time) string { return now.Format("2006-01") }
+
+// used is this month's data. The results in the log count if they know more, as when the
+// plan got lost.
+func (t *tester) used(now time.Time) int64 {
+	var sum int64
+	for _, r := range t.b.past.recent(now.AddDate(0, 0, 1)) { // a month can be 31 days
+		if month(r.At.time()) == month(now) {
+			sum += r.Data
+		}
+	}
+	return max(sum, t.plan.Data[month(now)])
+}
+
+// expected is about what the next test will use; 0 if there was none yet.
+func (t *tester) expected(now time.Time) (n int64) {
+	tests := t.b.past.recent(now)
+	for _, r := range tests[max(0, len(tests)-3):] {
+		n = max(n, r.Data)
+	}
+	return n
+}
+
+// left is what the next test may use, 0 for no limit. Without enough for one it isn't ok.
+func (t *tester) left(now time.Time) (n int64, ok bool) {
+	if t.most == 0 {
+		return 0, true
+	}
+	n = t.most - t.used(now)
+	return n, n > max(0, t.expected(now))
+}
+
+func (t *tester) tick(ctx context.Context, now time.Time) {
+	if !t.b.turn.TryLock() {
+		return // someone at home is testing, so this one waits
+	}
+	defer t.b.turn.Unlock()
+	t.load()
+	next := t.plan.Next.time()
+	first := !t.begun
+	t.begun = true
+	switch {
+	case t.plan.Next == 0, t.plan.PerDay != t.perDay, next.Sub(now) > 36*time.Hour+soonTo, // the clock was set back; with one test a day it can be 36 hours
+		// Passed while the finder or the computer was off. Not at once: after a power cut,
+		// many homes would test together.
+		!next.After(now) && (first || t.waiting.IsZero() && now.Sub(next) > lateAfter):
+		t.soon(now)
+		return
+	case next.After(now):
+		return
+	case !t.b.online.calm(now, settleFirst):
+		t.soon(now)
+		return
+	}
+	left, ok := t.left(now)
+	if !ok {
+		t.tell("The speed tests have used up their data for this month (%s of %s), so there are none until the next.", dataText(float64(t.used(now))/1e6), dataText(float64(t.most)/1e6))
+		t.usual(now)
+		return
+	}
+	share, known := t.b.meter.inUse(now)
+	if known && share > quietShare {
+		if t.waiting.IsZero() {
+			t.waiting = now
+		}
+		if waited := now.Sub(t.waiting); waited >= quietWait || waited < 0 {
+			t.tell("Your home was using the line for an hour, so a speed test was left out.")
+			t.usual(now)
+		}
+		return
+	}
+	t.once(ctx, now, left, known)
+}
+
+// once runs a test and plans the next one.
+func (t *tester) once(ctx context.Context, now time.Time, left int64, quiet bool) {
+	again := t.plan.Again
+	thisMonth := month(now)
+	before := t.used(now)
+	// If the power goes during the test, this much counts.
+	guess := t.expected(now)
+	if guess == 0 {
+		guess = 1e9
+	}
+	if left > 0 {
+		guess = min(guess, left)
+	}
+	t.plan.Data[thisMonth] = before + guess
+	t.usual(now)
+	if t.unsaved() {
+		return // or a restart would test again at once, and the limit wouldn't hold
+	}
+
+	testing, stop := context.WithCancel(ctx)
+	defer stop()
+	t.b.ours.begin(now, stop)
+	r, down, up, err := t.test(testing, left)
+	end := clock()
+	t.b.ours.end(end)
+	t.plan.Data[thisMonth] = before + down + up
+	var no refusedTest
+	switch {
+	case err == nil:
+	case ctx.Err() != nil:
+		t.store()
+		return
+	case errors.As(err, &no):
+		t.tell("No speed test: %v. Trying again later.", err)
+		if wait := max(no.after, soonFrom); no.reason == "blocked" {
+			t.usual(end)
+		} else {
+			t.draw(end, wait, wait+soonTo-soonFrom)
+		}
+		return
+	case testing.Err() != nil:
+		t.tell("A speed test was stopped, as the internet didn't answer any more.")
+		t.soon(end)
+		return
+	default:
+		t.tell("A speed test didn't work: %v.", err)
+		t.usual(end)
+		return
+	}
+
+	r.At, r.Again, r.Port = at(now), again, t.port()
+	t.compare(ctx, &r, now, end, down, up, quiet)
+	usualDown, usualUp, n := t.typical(now)
+	// If the home or other people were using the line or the site, that explains it.
+	r.Low = n >= lowNeeds && r.Home != "busy" && !r.Crowded && (r.Down < lowShare*usualDown || r.Up < lowShare*usualUp)
+	t.said = ""
+	t.say("Speed test: %s", r)
+	if r.Low && !again {
+		t.say("That is less than usual (%s down, %s up), so it tests once more in %.0f minutes.", mbpsText(usualDown), mbpsText(usualUp), againAfter.Minutes())
+		t.plan.Next, t.plan.Again = at(clock().Add(againAfter)), true
+	}
+	if t.store(); again && r.Low {
+		t.say("That is still less than usual (%s down, %s up).", mbpsText(usualDown), mbpsText(usualUp))
+	}
+	t.save(r)
+	t.b.past.add(r)
+	if lasts := t.most / max(1, r.Data); t.most > 0 && lasts < int64(t.perDay)*30 && !t.warned {
+		t.warned = true
+		t.say("A test moves about %s here, so %s a month are enough for %d tests. -monthly-gb changes that.", dataText(float64(r.Data)/1e6), dataText(float64(t.most)/1e6), lasts)
+	}
+}
+
+// unsaved says if the plan can't be kept.
+func (t *tester) unsaved() bool { return t.store() != nil }
+
+// typical is the middle of the last 30 days' tests.
+func (t *tester) typical(now time.Time) (down, up float64, n int) {
+	var downs, ups []float64
+	for _, r := range t.b.past.recent(now) {
+		downs, ups = append(downs, r.Down), append(ups, r.Up)
+	}
+	return middling(downs), middling(ups), len(downs)
+}
+
+// compare looks at what the router counted during the test: whether it noticed the test
+// at all, and whether there was much more than that.
+func (t *tester) compare(ctx context.Context, r *speedTest, from, to time.Time, down, up int64, quiet bool) {
+	r.Home = "unknown"
+	if t.b.meter == nil {
+		return
+	}
+	var gotDown, gotUp float64
+	ok := false
+	for waited := time.Duration(0); !ok && waited < countWait && ctx.Err() == nil; waited += time.Second {
+		if gotDown, gotUp, ok = t.b.meter.across(from, to.Add(time.Second)); !ok {
+			rest(ctx, time.Second)
+		}
+	}
+	if !ok {
+		return
+	}
+	own := func(got float64, sent int64) float64 { return got / max(1, float64(sent)) }
+	if own(gotDown, down) < 0.5 || own(gotUp, up) < 0.5 {
+		r.Counter = "missed"
+		return
+	}
+	r.Counter = "ok"
+	// Addresses, checks and answers on the way add up to a tenth.
+	if own(gotDown, down) > 1.25 || own(gotUp, up) > 1.25 {
+		r.Home = "busy"
+	} else if quiet {
+		r.Home = "quiet"
+	}
+}
+
+func mbpsText(x float64) string {
+	if x < 10 {
+		return fmt.Sprintf("%.1f Mbps", x)
+	}
+	return fmt.Sprintf("%.0f Mbps", x)
+}
+
+func (r speedTest) String() string {
+	return fmt.Sprintf("%s down, %s up, ping %.0f ms.", mbpsText(r.Down), mbpsText(r.Up), r.Ping)
+}
+
+// portText warns if the result is about what this computer's own port can do.
+func (r speedTest) portText() string {
+	if r.Port == 0 || max(r.Down, r.Up) < 0.8*float64(r.Port) {
+		return ""
+	}
+	return fmt.Sprintf("This computer's network port runs at %d Mbps, so the line may be faster than that.", r.Port)
+}
+
+// good says if a result makes sense, as files can hold anything.
+func (r speedTest) good() bool {
+	return r.At > 0 && r.Down > 0 && r.Up > 0 && r.Down < 1e7 && r.Up < 1e7 && r.Ping >= 0 && r.Data >= 0
+}
+
+// testsText is for the report.
+func testsText(tests []speedTest) (out []string) {
+	if len(tests) == 0 {
+		return nil
+	}
+	var downs, ups, pings []float64
+	var low []speedTest
+	for _, r := range tests {
+		downs, ups, pings = append(downs, r.Down), append(ups, r.Up), append(pings, r.Ping)
+		if r.Low && r.Again {
+			low = append(low, r)
+		}
+	}
+	middle := speedTest{Down: middling(downs), Up: middling(ups), Ping: middling(pings)}
+	out = append(out, fmt.Sprintf("Speed tests: %d. Typically %s", len(tests), middle))
+	if len(low) > 0 {
+		times := "once"
+		if len(low) > 1 {
+			times = fmt.Sprintf("%d times", len(low))
+		}
+		out = append(out, fmt.Sprintf("The speed was under 80%% of usual %s, and still was %.0f minutes later:", times, againAfter.Minutes()))
+		for _, r := range slices.Backward(low[max(0, len(low)-5):]) {
+			note := ""
+			if r.Home == "unknown" {
+				note = " (it isn't known what else your home was doing)"
+			}
+			out = append(out, fmt.Sprintf("  %s  %s down, %s up%s", r.At.time().Format("Mon Jan 2 15:04"), mbpsText(r.Down), mbpsText(r.Up), note))
+		}
+		if n := len(low) - 5; n > 0 {
+			out = append(out, fmt.Sprintf("  and %d earlier", n))
+		}
+	}
+	if port := tests[len(tests)-1].portText(); port != "" {
+		out = append(out, port)
+	}
+	return out
+}
+
+// testNow is "finder test".
+func testNow(ctx context.Context, site string, asJSON bool, out io.Writer, by dial) error {
+	if !asJSON {
+		fmt.Fprintln(out, "Testing. This takes about 25 seconds.")
+	}
+	now := clock()
+	r, _, _, err := measure(ctx, site, 0, by)
+	var no refusedTest
+	if errors.As(err, &no) {
+		return fmt.Errorf("%w; try again in %s", err, lasted(ms(no.after.Milliseconds())))
+	}
+	if err != nil {
+		return err
+	}
+	r.At, r.Home, r.Port = at(now), "unknown", portSpeed()
+	if asJSON {
+		return json.NewEncoder(out).Encode(r)
+	}
+	fmt.Fprintf(out, "Download  %s\nUpload    %s\n", mbpsText(r.Down), mbpsText(r.Up))
+	busy := func(p float64) string {
+		if p == 0 {
+			return "unknown"
+		}
+		return fmt.Sprintf("%.0f ms", p)
+	}
+	fmt.Fprintf(out, "Ping      %.0f ms, %s while downloading, %s while uploading\n", r.Ping, busy(r.DownPing), busy(r.UpPing))
+	if r.Crowded {
+		fmt.Fprintln(out, "Other people's tests may have slowed this one.")
+	}
+	if port := r.portText(); port != "" {
+		fmt.Fprintln(out, port)
+	}
+	return nil
+}
+
+// testBytes turns -monthly-gb into bytes.
+func testBytes(gb float64) int64 { return int64(math.Ceil(gb * 1e9)) }

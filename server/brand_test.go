@@ -28,7 +28,7 @@ func realPage(t *testing.T) fstest.MapFS {
 
 func TestBrand(t *testing.T) {
 	files := realPage(t)
-	for _, tag := range []string{titleTag, previewTag, nameTag, accentTag, busyPingTag, testLogTag, linksTag} {
+	for _, tag := range []string{titleTag, previewTag, nameTag, accentTag, busyPingTag, testLogTag, linksTag, signalTag, homesTag} {
 		if strings.Count(string(files["index.html"].Data), tag) != 1 {
 			t.Errorf("web/index.html should have exactly one %s", tag)
 		}

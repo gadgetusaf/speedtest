@@ -1,14 +1,19 @@
 // Lets the page open without internet, showing saved tests. The server is always
 // asked first, so updates and settings are never held back by a saved copy.
 // Built to /sw.js. Test traffic must not pass through here: it would add delay.
-export {};
+import { onNewAddress, onPush } from "./homepush.ts"; // the only import there may be; it says why
 
 interface Extendable extends Event { waitUntil(p: Promise<unknown>): void }
 interface InstallEvent extends Extendable { addRoutes?(r: object): Promise<void> }
 interface FetchEvent extends Extendable { request: Request; respondWith(r: Promise<Response>): void }
 interface NotificationClick extends Extendable { notification: Notification }
 interface Client { focus(): Promise<unknown> }
+interface AddressChange extends Extendable {
+  oldSubscription?: PushSubscription | null;
+  newSubscription?: PushSubscription | null;
+}
 const worker = self as unknown as {
+  registration: ServiceWorkerRegistration;
   skipWaiting(): Promise<void>;
   clients: { claim(): Promise<void>; matchAll(o: object): Promise<Client[]>; openWindow(url: string): Promise<unknown> };
   addEventListener<E>(type: string, on: (e: E) => void): void;
@@ -89,6 +94,13 @@ worker.addEventListener<FetchEvent>("fetch", (e) => {
   e.respondWith(serverFirst(e.request, url.pathname));
   if (e.request.mode === "navigate" && url.pathname === "/") e.waitUntil(store().catch(() => {}));
 });
+
+worker.addEventListener<Extendable>("push", (e) => e.waitUntil(onPush((title, options) => worker.registration.showNotification(title, options))));
+
+worker.addEventListener<AddressChange>("pushsubscriptionchange", (e) => e.waitUntil(onNewAddress(async () => {
+  const key = e.oldSubscription?.options.applicationServerKey;
+  return e.newSubscription ?? (key ? worker.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }) : null);
+})));
 
 worker.addEventListener<NotificationClick>("notificationclick", (e) => {
   e.notification.close();

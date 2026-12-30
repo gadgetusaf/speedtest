@@ -35,11 +35,15 @@ func writeWhole(path string, v any) error {
 	if err != nil {
 		return err
 	}
+	return writeBytes(path, append(b, '\n'))
+}
+
+func writeBytes(path string, b []byte) error {
 	f, err := os.OpenFile(path+".new", os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
 	}
-	_, err = f.Write(append(b, '\n'))
+	_, err = f.Write(b)
 	err = cmp.Or(err, f.Sync())
 	err = cmp.Or(err, f.Close())
 	if err == nil {

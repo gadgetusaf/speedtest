@@ -88,7 +88,7 @@ function near(mark: Mark, left: number, right: number, what: string): void {
 test("without results there is only what the finder is and a way to open its file", async () => {
   const p = await open(null);
   assert.deepEqual(await buttons(p), ["Open its results"]);
-  assert.equal(await p.count(`${ROW} :is(select, table, svg[role=img], details details)`), 0);
+  assert.equal(await p.count(`${ROW} :is(select, table, svg[role=img], details details details)`), 0);
   assert.equal(await p.eval((r) => [...document.querySelectorAll<HTMLAnchorElement>(`${r} a`)].find((a) => a.textContent === "How to get it")?.href, ROW), "https://github.com/gadgetusaf/speedtest#problem-finder");
   await p.close();
 });

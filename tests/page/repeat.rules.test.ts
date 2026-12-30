@@ -229,7 +229,7 @@ test("asks about notifications only when alerts are turned on; if refused, still
 test("without notifications it says what iPhones need; a closed row counts and says slow tests", async () => {
   const p = await visit({ open: [], before: "delete window.Notification;" });
   const row = "#repeat ~ span:last-child";
-  const said = () => p.text(".tools > p[role=status]");
+  const said = () => p.text("main > div > p[role=status]");
   assert.equal(await p.text(row), "Every 15, 30 or 60 minutes, to see when it slows down");
   await p.fill(LIMIT, "50");
   await p.fill(ALERT, true);

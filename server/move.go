@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -77,19 +78,15 @@ func (v *movers) sweep(now time.Time) {
 	})
 }
 
+// goodRoom says if it is 32 small hex digits.
+func goodRoom(name string) bool {
+	return len(name) == 32 && !strings.ContainsFunc(name, func(c rune) bool { return (c < '0' || c > '9') && (c < 'a' || c > 'f') })
+}
+
 // roomName returns the room in the URL, or answers the request itself.
 func roomName(w http.ResponseWriter, r *http.Request) string {
-	name := r.PathValue("room")
-	if len(name) == 32 {
-		for _, c := range name {
-			if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
-				name = ""
-				break
-			}
-		}
-		if name != "" {
-			return name
-		}
+	if name := r.PathValue("room"); goodRoom(name) {
+		return name
 	}
 	http.Error(w, "not a room", http.StatusBadRequest)
 	return ""

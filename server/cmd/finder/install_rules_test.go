@@ -485,7 +485,7 @@ import (
 	"os"
 )
 
-const logName, nowName, alertName, queueName = "results.jsonl", "now.json", "alert.json", "alerts.json"
+const logName, nowName, alertName, queueName, testsName, homeName, pairName, pairStateName = "results.jsonl", "now.json", "alert.json", "alerts.json", "tests.json", "home.json", "pair.json", "pair-state.json"
 
 func lock(string) (func(), error)                { return nil, errors.ErrUnsupported }
 func replace(string, []byte, os.FileMode) error { return errors.ErrUnsupported }

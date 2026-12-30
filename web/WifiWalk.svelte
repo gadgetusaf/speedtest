@@ -1,12 +1,16 @@
 <script lang="ts">
-  import { onDestroy } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
   import { lasted, steady } from "./drops.ts";
   import { ms } from "./format.ts";
   import { MAX_NAME, tidyName } from "./record.ts";
+  import { detailText, type Signal, signalText, signalVerdict } from "./signal.ts";
+  import { site } from "./site.ts";
   import type { State } from "./tools.ts";
-  import { answer, checked, ENOUGH, enter, EVERY, GAP, gapText, NEW_WALK, repliesText, rooms, type Walk, walkVerdict } from "./walk.ts";
+  import { answer, checked, ENOUGH, enter, EVERY, GAP, gapText, type KeptWalk, measured, NEW_WALK, packWalk, repliesText, rooms, unpackWalk, type Walk, WALK_KEY, walkVerdict } from "./walk.ts";
 
   interface Props {
+    /** The Wi-Fi signal from the address; null if it was damaged. */
+    incoming: Signal | null | undefined;
     /** Names given to tests, for a quick start. */
     names: string[];
     /** A speed test fills the connection, which would look like trouble. */
@@ -14,17 +18,34 @@
     /** Opens the Wi-Fi check. */
     oncheck: () => void;
     report: (s: State) => void;
+    /** Opens this tool, as a signal came in. */
+    show: () => void;
   }
-  let { names, testing, oncheck, report }: Props = $props();
+  let { incoming = $bindable(), names, testing, oncheck, report, show }: Props = $props();
 
   const ROUTER = "By the router";
   const LONGEST = 3_600_000;
   const WAKING = 5000;
   const BARS = 60;
+  const SAVE = 5000;
+  /** Which page this tab showed last, to go on after a reload. */
+  const TAB = "speedtest.walk-tab";
+  /** This page. A copy of the tab gets the same storage, but another one of these. */
+  const me = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
   const clock = steady();
   let walk = $state.raw<Walk>(NEW_WALK);
   let on = $state(false);
-  let hidden = $state(false);
+  let hidden = $state(document.hidden);
+  /** The walk goes on in another tab. */
+  let away = $state(false);
+  let kept = $state(true);
+  let savedAt = 0;
+  /** Finished on this page, so it is news. */
+  let fresh = $state(false);
+  let said = $state("");
+  /** A signal without a walk to add it to. */
+  let alone = $state.raw<ReturnType<typeof signalVerdict> | null>(null);
+  let box = $state<HTMLDivElement>();
   let sound = $state(false);
   let problem = $state("");
   let typed = $state("");
@@ -54,7 +75,120 @@
   const sofar = $derived(waited >= GAP ? answer(walk, asked, now) : walk);
   const left = $derived(Math.max(0, Math.ceil((ENOUGH - checked(sofar, here)) / 1000)));
   const choices = $derived([...new Set([ROUTER, ...walk.visits.map((v) => v.room), ...names.filter((n) => n !== "On a cable").slice(0, 6)])]);
-  const found = $derived(!on && walk.visits.length ? { rooms: rooms(walk), verdict: walkVerdict(walk) } : null);
+  const found = $derived(!on && !away && walk.visits.length ? { rooms: rooms(walk), verdict: walkVerdict(walk) } : null);
+
+  const signals = $derived(found?.rooms.some((r) => r.signal) ?? false);
+
+  function read(): KeptWalk | null {
+    try {
+      const k = unpackWalk(localStorage.getItem(WALK_KEY), Date.now());
+      if (!k) localStorage.removeItem(WALK_KEY); // too old, or damaged
+      return k;
+    } catch {
+      return null;
+    }
+  }
+  /** Only one page may write. If another took over, this one lets go. */
+  function taken(): boolean {
+    const k = read();
+    if (!k || k.owner === me) return false;
+    on = false;
+    hangUp();
+    view(k);
+    return true;
+  }
+  /** Shows a walk that this page doesn't own. */
+  function view(k: KeptWalk) {
+    walk = k.walk;
+    away = k.on;
+    fresh = false;
+  }
+  function save(own = false) {
+    if (!walk.visits.length || (!own && taken())) return;
+    savedAt = clock();
+    try {
+      localStorage.setItem(WALK_KEY, packWalk({ owner: me, on, at: Date.now(), began, walk }));
+      sessionStorage.setItem(TAB, me);
+      kept = true;
+    } catch {
+      kept = false; // it still works until the page is closed
+    }
+  }
+  function forget() {
+    walk = NEW_WALK;
+    try {
+      localStorage.removeItem(WALK_KEY);
+    } catch {
+      // Nothing was saved then.
+    }
+  }
+  /** Goes on with a walk from before a reload, or from another tab. The time in
+   * between has no checks, so it counts for nothing. */
+  function resume(k: KeptWalk | null) {
+    away = false;
+    problem = "";
+    if (!k) {
+      walk = NEW_WALK;
+      problem = "That walk is over. Start a new one.";
+      return;
+    }
+    walk = k.walk;
+    began = k.began;
+    recent = [];
+    on = true;
+    save(true);
+  }
+  /** Another tab saved something. */
+  function changed() {
+    if (on) return void taken();
+    const k = read();
+    if (k && k.owner !== me) view(k);
+    else if (!k && away) {
+      away = false;
+      walk = NEW_WALK;
+    }
+  }
+  function seen() {
+    if (on) {
+      if (document.hidden) save(); // it may never be shown again
+      else taken(); // while it was asleep, nobody told it
+    }
+    hidden = document.hidden;
+  }
+  function take(s: Signal | null) {
+    show();
+    void tick().then(() => box?.scrollIntoView({ block: "center" }));
+    if (on) taken();
+    if (!on) {
+      const k = read();
+      if (k?.on) resume(k);
+    }
+    alone = null;
+    said = "";
+    if (!s) said = "That signal couldn't be read. The shortcut's text needs the strength, noise, channel and both rates in this order, with commas between them.";
+    else if (on && s.rssi !== null) {
+      walk = measured(walk, s);
+      said = `Signal in “${here}”: ${signalText(s.rssi)}. ${detailText(s)}`;
+      save();
+    } else alone = signalVerdict(s);
+  }
+  {
+    const k = read();
+    let tab: string | null = null;
+    try {
+      tab = sessionStorage.getItem(TAB);
+    } catch {
+      // As if this were a new tab.
+    }
+    if (k?.on && k.owner === tab) resume(k);
+    else if (k) view(k);
+  }
+  $effect(() => {
+    if (incoming === undefined) return;
+    const s = incoming;
+    incoming = undefined;
+    untrack(() => take(s));
+  });
 
   function connect() {
     const s = new WebSocket(new URL("/api/monitor", location.origin.replace(/^http/, "ws")));
@@ -94,6 +228,8 @@
   function look() {
     now = clock();
     if (now - began > LONGEST) return stop();
+    if (now - savedAt > SAVE) save();
+    if (!on) return; // another tab has it now
     // An old connection repeats lost data ever more slowly, so a fresh one may answer first.
     // After a pause, Wi-Fi needs a moment to reconnect. From then on, silence counts.
     if (!opened && now - resumed > WAKING && walk.visits.some((v) => v.waits.length)) {
@@ -104,7 +240,7 @@
     if (!stuck) return;
     if (!opened && !walk.visits.some((v) => v.waits.length) && tries >= 3) {
       stop();
-      walk = NEW_WALK;
+      if (!away) forget();
       problem = "Couldn't connect. The server may be full or restarting, or something is blocking WebSockets. Try again in a minute.";
     } else connect();
   }
@@ -132,21 +268,30 @@
     }, () => null);
   }
   function start() {
-    problem = "";
+    problem = said = "";
+    alone = null;
     recent = [];
     began = clock();
     walk = enter(NEW_WALK, ROUTER, began);
     on = true;
+    save(true);
     if (sound) speaker();
   }
   function stop() {
     if (asked && clock() - asked >= GAP) walk = answer(walk, asked, clock());
     on = false;
+    fresh = true;
+    said = "";
     hangUp();
+    save();
   }
   function move(room: string) {
     const name = tidyName(room);
-    if (name) walk = enter(walk, name, clock());
+    if (name) {
+      if (name !== here) said = "";
+      walk = enter(walk, name, clock());
+      save();
+    }
     typed = "";
   }
   function speaker() {
@@ -177,8 +322,8 @@
   );
   $effect(() => report({
     on: on ? (paused ? "Paused" : "Walking") : "",
-    news: problem ? "It didn't start. Open this to see why" : on ? `Now: ${here}` : found ? found.verdict.headline : "Walk through your home and find the bad spots",
-    say: problem || (found?.verdict.headline ?? ""),
+    news: problem ? "It didn't start. Open this to see why" : on ? `Now: ${here}` : away ? "Under way in another tab" : found ? found.verdict.headline : "Walk through your home and find the bad spots",
+    say: problem || (fresh && found ? found.verdict.headline : ""),
   }));
   onDestroy(() => {
     on = false;
@@ -187,16 +332,30 @@
   });
 </script>
 
-<svelte:document onvisibilitychange={() => (hidden = document.hidden)} />
+<svelte:document onvisibilitychange={seen} />
+<svelte:window onpagehide={() => on && save()} onstorage={(e) => (e.key === WALK_KEY || e.key === null) && changed()} />
+
+<div bind:this={box}>
 
 <p class="note">
   Walk through your home with this device. Start beside the router, tap each room as you enter it, and stay {ENOUGH / 1000} seconds. It checks for a reply twice a second and uses very little data. Keep this page in front.
 </p>
 <div class="row">
-  <button class="quiet" onclick={() => (on ? stop() : start())}>{on ? "Finish" : found ? "Walk again" : "I'm beside the router, start"}</button>
+  <button class="quiet" onclick={() => (on ? stop() : away ? resume(read()) : start())}>{on ? "Finish" : away ? "Go on here" : found ? "Walk again" : "I'm beside the router, start"}</button>
   <label class="check"><input type="checkbox" bind:checked={sound} onchange={() => sound && speaker()} /> A tick for each reply</label>
 </div>
 {#if problem}<p role="status">{problem}</p>{/if}
+{#if away}<p>A walk is under way in another tab, now in “{here}”.</p>{/if}
+{#if site.shortcut}<p class="note">Browsers can't see the Wi-Fi signal, but a shortcut on an iPhone or iPad can. <a href={site.shortcut} target="_blank" rel="noopener">Get the shortcut</a>, then run it in each room. It opens this page and adds the signal to the room you're in.</p>{/if}
+<div role="status">
+  {#if said}<p>{said}</p>{/if}
+  {#if alone}
+    <div class="verdict">
+      <h3>{alone.headline}</h3>
+      {#each alone.notes as n (n)}<p>{n}</p>{/each}
+    </div>
+  {/if}
+</div>
 
 {#if on}
   <p class={["now", { bad: waited >= GAP }]}>{status}</p>
@@ -220,15 +379,16 @@
     {#each found.verdict.notes as n (n)}<p>{n}</p>{/each}
   </div>
   <table>
-    <thead><tr><th scope="col">Room</th><th scope="col">Replies</th><th scope="col">Longest gap</th></tr></thead>
+    <thead><tr><th scope="col">Room</th><th scope="col">Replies</th><th scope="col">Longest gap</th>{#if signals}<th scope="col">Signal</th>{/if}</tr></thead>
     <tbody>
-      {#each found.rooms as r (r.room)}<tr><th scope="row">{r.room}</th><td>{repliesText(r)}{r.bad.length ? "" : ", too short to count"}</td><td>{gapText(r)}</td></tr>{/each}
-      {#each walk.ways as w, i (i)}<tr><th scope="row">{w.from} to {w.to}</th><td>–</td><td>{lasted(w.ms)}</td></tr>{/each}
+      {#each found.rooms as r (r.room)}<tr><th scope="row">{r.room}</th><td>{repliesText(r)}{r.bad.length ? "" : ", too short to count"}</td><td>{gapText(r)}</td>{#if signals}<td>{r.signal?.rssi != null ? signalText(r.signal.rssi) : "–"}</td>{/if}</tr>{/each}
+      {#each walk.ways as w, i (i)}<tr><th scope="row">{w.from} to {w.to}</th><td>–</td><td>{lasted(w.ms)}</td>{#if signals}<td>–</td>{/if}</tr>{/each}
     </tbody>
   </table>
-  <p class="note">Browsers can't see the signal strength or which mesh unit is in use, so causes are guesses. This list is gone when you close the page.</p>
+  <p class="note">Browsers can't see {signals ? "" : "the signal strength or "}which mesh unit is in use, so causes are guesses. {kept ? "This browser keeps this list for an hour, so that a reload doesn't lose it." : "This list is gone when you close the page."}</p>
   {#if found.verdict.worst}<div class="row"><button class="quiet" onclick={oncheck}>Test the speed there with the Wi-Fi check</button></div>{/if}
 {/if}
+</div>
 
 <style>
   p { max-width: 46rem; overflow-wrap: anywhere; }
@@ -250,5 +410,5 @@
   table { width: 100%; max-width: 46rem; margin-block: 0.75rem; border-collapse: collapse; font-variant-numeric: tabular-nums; }
   th, td { padding: 0.35rem 0.4rem; text-align: left; font-weight: 400; border-bottom: 1px solid var(--grid); overflow-wrap: anywhere; }
   th:first-child { padding-left: 0; }
-  thead th { font-size: 0.875rem; color: var(--ink-2); }
+  thead th { font-size: 0.875rem; color: var(--ink-2); overflow-wrap: normal; }
 </style>

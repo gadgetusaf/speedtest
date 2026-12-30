@@ -556,7 +556,7 @@ Name lookups   work
 
 func TestRulesRefusesOptions_fndlag(t *testing.T) {
 	dir := "-dir=" + t.TempDir()
-	const nothing = "Nothing recorded in this period. Start watching with: finder run\n"
+	const nothing = "Nothing recorded in this period. Start watching with: finder run\n\nThis home isn't paired with a site.\n"
 	for _, c := range []struct{ arg, want string }{
 		{"-site=speedtest.example.com", `"speedtest.example.com" isn't a web address`},
 		{"-site=ftp://example.com/", `"ftp://example.com/" isn't a web address`},

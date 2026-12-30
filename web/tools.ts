@@ -15,8 +15,10 @@ export const TOOLS = {
   device: "Is it this device?",
   monitor: "Drop monitor",
   finder: "Problem finder",
+  homes: "My homes",
   repeat: "Repeat the test",
   move: "Move to another device",
+  help: "Help someone",
 };
 export type Tool = keyof typeof TOOLS;
 
@@ -48,6 +50,25 @@ export function loadOpen(store: Store | null): Open {
 export function saveOpen(store: Store, tool: Tool, open: boolean): void {
   const now = { ...loadOpen(store), [tool]: open };
   store.setItem(KEY, JSON.stringify(Object.keys(TOOLS).filter((t) => now[t as Tool])));
+}
+
+/** The two parts below the answer. Both are closed at first, and stay as the person left them. */
+export type Layer = "numbers" | "tools";
+const LAYERS = "speedtest.layers";
+export function loadLayers(store: Store | null): Record<Layer, boolean> {
+  let ids: unknown = null;
+  try {
+    ids = JSON.parse(store?.getItem(LAYERS) ?? "null");
+  } catch {
+    // As if nothing was saved.
+  }
+  const list: unknown[] = Array.isArray(ids) ? ids : [];
+  return { numbers: list.includes("numbers"), tools: list.includes("tools") };
+}
+/** Remembers one part's change, and leaves alone what opened by itself. */
+export function saveLayer(store: Store, layer: Layer, open: boolean): void {
+  const now = { ...loadLayers(store), [layer]: open };
+  store.setItem(LAYERS, JSON.stringify(Object.keys(now).filter((l) => now[l as Layer])));
 }
 
 const count = (n: number, one: string) => `${n ? n.toLocaleString("en-US") : "no"} ${one}${n === 1 ? "" : "s"}`;

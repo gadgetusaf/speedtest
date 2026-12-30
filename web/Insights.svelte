@@ -3,13 +3,13 @@
   import { dateTime, ms, speed } from "./format.ts";
   import { anyAtLimit } from "./limit.ts";
   import { dropouts, lasted, type Watch, watchText } from "./drops.ts";
-  import { faultText, type Found, providerOutages, providerTroubles, since } from "./finder.ts";
+  import { faultText, type Found, lowTests, providerOutages, providerTroubles, providerUse, since, testNote, testsText } from "./finder.ts";
   import { alone, type Crowded } from "./crowded.ts";
   import HoursChart from "./HoursChart.svelte";
   import { slowTimes } from "./hours.ts";
   import { LOW_SHARE, type Plan } from "./plan.ts";
   import type { Entry } from "./record.ts";
-  import { PERIODS, slowest, summarize, watchedWithin, within, withoutOwn } from "./report.ts";
+  import { type Line, PERIODS, slowest, summarize, summarizeFinder, watchedWithin, within, withoutOwn } from "./report.ts";
   import { site } from "./site.ts";
   import MonthsChart from "./MonthsChart.svelte";
   import { trend } from "./trends.ts";
@@ -46,6 +46,9 @@
   const longest = $derived(dropouts(watched).sort((a, b) => b.end - b.start - (a.end - a.start)).slice(0, 5));
   const outages = $derived(made && found ? providerOutages(since(found, days, made, made)) : null);
   const afterRouter = $derived(made && found ? providerTroubles(since(found, days, made, made), found) : "");
+  const homeUse = $derived(made && found ? providerUse(since(found, days, made, made), found) : "");
+  const tested = $derived(made && found ? since(found, days, made, made) : null);
+  const finderTests = $derived(tested?.tests ?? []);
   const reportTimes = $derived(slowTimes(inReport, crowded));
   const pct = (n: number) => `${Math.round(n * 100)}%`;
   const zone = $derived(made && Intl.DateTimeFormat().resolvedOptions().timeZone); // it changes when a laptop travels
@@ -67,6 +70,7 @@
     <h4>Outages by location</h4>
     <p>{outages.text}</p>
     {#if afterRouter}<p>{afterRouter}</p>{/if}
+    {#if homeUse}<p>{homeUse}</p>{/if}
     {#if outages.longest.length}
       <table>
         <thead><tr><th scope="col">Longest outages</th><th scope="col">Where</th><th scope="col">Lasted</th></tr></thead>
@@ -74,6 +78,33 @@
       </table>
     {/if}
   {/if}
+  {#if tested && finderTests.length}
+    <h4>Automatic speed tests</h4>
+    <p>{testsText(tested)}</p>
+    {@render speeds(summarizeFinder(finderTests, plan), finderTests.length)}
+    {#if lowTests(tested).length}
+      <table>
+        <thead><tr><th scope="col">Low twice in 10 minutes</th><th scope="col">Down Mbps</th><th scope="col">Up Mbps</th><th scope="col">Notes</th></tr></thead>
+        <tbody>{#each lowTests(tested).slice(-5).toReversed() as t (t.at)}<tr><th scope="row">{dateTime(t.at)}</th><td>{speed(t.down)}</td><td>{speed(t.up)}</td><td>{testNote({ ...t, low: false, again: false })}</td></tr>{/each}</tbody>
+      </table>
+    {/if}
+    <p class="note">Measured by a program on a computer at home, with the same steps as the tests in the browser.</p>
+  {/if}
+{/snippet}
+
+{#snippet speeds(lines: Line[], n: number)}
+  <table>
+    <thead><tr><th scope="col">Mbps</th><th scope="col">Plan</th><th scope="col">Typical</th><th scope="col">Slowest</th><th scope="col">Under {pct(LOW_SHARE)} of plan</th></tr></thead>
+    <tbody>
+      {#each lines as l (l.name)}
+        <tr>
+          <th scope="row">{l.name}</th><td>{l.plan ? speed(l.plan) : "–"}</td>
+          <td>{speed(l.usual)}{l.plan ? ` (${pct(l.usual / l.plan)})` : ""}</td><td>{speed(l.slowest)}</td>
+          <td>{l.low === null ? "–" : `${l.low} of ${n}`}</td>
+        </tr>
+      {/each}
+    </tbody>
+  </table>
 {/snippet}
 
 <div class="screen">
@@ -98,7 +129,7 @@
 {#if made}
   <div class="screen row">
     <label>Period <select bind:value={days}>{#each PERIODS as p (p.days)}<option value={p.days}>{p.name}</option>{/each}</select></label>
-    <button class="quiet" disabled={!inReport.length && !outages} onclick={() => print()}>Print or save as PDF</button>
+    <button class="quiet" disabled={!inReport.length && !outages && !finderTests.length} onclick={() => print()}>Print or save as PDF</button>
     <button class="quiet" onclick={close}>Close the report</button>
   </div>
   <article class="report" aria-labelledby="report">
@@ -111,18 +142,7 @@
         {#if held.length}The server can't deliver more than about {held.map((key) => `${speed(site.limits[key])} Mbps ${key}`).join(" and ")}, so results close to that don't count as under the plan.{/if}
         {#if inReport.length < 5}More tests would make this report stronger.{/if}
       </p>
-      <table>
-        <thead><tr><th scope="col">Mbps</th><th scope="col">Plan</th><th scope="col">Typical</th><th scope="col">Slowest</th><th scope="col">Under {pct(LOW_SHARE)} of plan</th></tr></thead>
-        <tbody>
-          {#each summarize(inReport, plan) as l (l.name)}
-            <tr>
-              <th scope="row">{l.name}</th><td>{l.plan ? speed(l.plan) : "–"}</td>
-              <td>{speed(l.usual)}{l.plan ? ` (${pct(l.usual / l.plan)})` : ""}</td><td>{speed(l.slowest)}</td>
-              <td>{l.low === null ? "–" : `${l.low} of ${inReport.length}`}</td>
-            </tr>
-          {/each}
-        </tbody>
-      </table>
+      {@render speeds(summarize(inReport, plan), inReport.length)}
       <p>Typical ping: {ms(median(inReport.map((e) => e.result.ping.median)))} ms.</p>
       {#if !plan.download && !plan.upload}<p class="screen note">Enter your plan's speeds under Results to include them.</p>{/if}
       <h4>Time of day</h4>
@@ -149,7 +169,7 @@
         </tbody>
       </table>
       <p class="note">Measured in a web browser at {site.name === "Speed test" ? "" : `${site.name}, `}{location.host}, about 8 seconds each way over 5 connections. Typical means the median. Wi-Fi, other devices and the test server can lower results; tests on a cable are the strongest evidence.</p>
-    {:else if outages}
+    {:else if outages || finderTests.length}
       <p>No speed tests in this period. Times are in {zone}.</p>
       {@render finderOutages()}
     {:else}
@@ -177,11 +197,11 @@
   @media (max-width: 40rem) { .report { padding: 1rem; } table { font-size: 0.875rem; } }
   /* With a report open, only the report prints, in light colors. */
   @media print {
-    :global(:root:has([open] .report)) { color-scheme: light; background: none; font-size: 10pt; }
-    :global(:root:has([open] .report) main) { display: block; padding: 0; }
-    :global(:root:has([open] .report) main > :not(:has(.report))), :global(:root:has([open] .report) .tool:not(:has(.report))), :global(:root:has([open] .report) .tool summary) { display: none; }
-    :global(:root:has([open] .report) .tool), :global(:root:has([open] .report) .tool .body) { padding: 0; border: 0; }
-    :global(:root:has([open] .report)) .screen { display: none; }
+    :global(:root:has(.layer[open] .tool > [open] .report)) { color-scheme: light; background: none; font-size: 10pt; }
+    :global(:root:has(.layer[open] .tool > [open] .report) main), :global(:root:has(.layer[open] .tool > [open] .report) .layer .inside) { display: block; padding: 0; }
+    :global(:root:has(.layer[open] .tool > [open] .report) main > :not(:has(.report))), :global(:root:has(.layer[open] .tool > [open] .report) .inside > :not(:has(.report))), :global(:root:has(.layer[open] .tool > [open] .report) .tool:not(:has(.report))), :global(:root:has(.layer[open] .tool > [open] .report) .layer > summary), :global(:root:has(.layer[open] .tool > [open] .report) .tool summary) { display: none; }
+    :global(:root:has(.layer[open] .tool > [open] .report) .layer), :global(:root:has(.layer[open] .tool > [open] .report) .tools), :global(:root:has(.layer[open] .tool > [open] .report) .tool), :global(:root:has(.layer[open] .tool > [open] .report) .tool .body) { padding: 0; border: 0; }
+    :global(:root:has(.layer[open] .tool > [open] .report)) .screen { display: none; }
     .report { max-width: none; padding: 0; border: 0; }
     th, td { padding-block: 0.1rem; }
     table { margin-block: 0.4rem; }

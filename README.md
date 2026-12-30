@@ -4,11 +4,11 @@ Tests download, upload and ping, including ping while the connection is busy.
 Results can be named, compared with your internet plan, repeated on a timer,
 shared as a link or image, exported, backed up and moved to another device. A guided check tells slow Wi-Fi
 from a slow provider, a walk through your home finds bad Wi-Fi spots, two devices can be
-compared, a drop monitor catches short outages, and a printable report shows when the
-connection is slow. A short guide names the likeliest cause from all of that. It counts the data tests use, and can ask before passing a monthly limit. It can be installed as an app and opens offline
+compared, one download alone can be compared with several at once, a drop monitor catches short outages, and a printable report shows when the
+connection is slow. After each test the page gives one answer from all of that: what is wrong, why, and what to try next. You can also watch and guide someone's tests [from afar](#helping-someone-from-afar). It counts the data tests use, and can ask before passing a monthly limit. It can be installed as an app and opens offline
 to saved tests. If you run the site, you can keep a [log of all tests](#test-log) with trends, and
-[block addresses](#block-list); visitors can get [short links](#short-links). All of that is off at first.
-[docs/wave-12.md](docs/wave-12.md) has the latest plan.
+[block addresses](#block-list); visitors can get [short links](#short-links), and you can [look after other homes](#my-homes). All of that is off at first.
+[docs/wave-13.md](docs/wave-13.md) has the latest plan.
 
     npm install
     npm start            # http://127.0.0.1:8080
@@ -46,6 +46,7 @@ The other settings go in the same file, and are optional:
     MAX_UPLOAD=930
     SITE_NAME='Example Speed Test'    # instead of "Speed test", up to 40 characters
     ACCENT='#0a7d4f'                  # the Start button and icon; keep the quotes
+    SIGNAL_SHORTCUT=https://www.icloud.com/shortcuts/...   # see Wi-Fi signal on iPhone
     STATUS_ADDR=127.0.0.1:9090        # your private status page; see Monitoring
     IMAGE=ghcr.io/gadgetusaf/speedtest:COMMIT   # to stay on one version, or go back
     OPERATOR='Example Co'
@@ -203,6 +204,49 @@ that many days or until the visitor deletes it, and the policy says so. Nothing 
 Each visitor can make 20 an hour, and there can be 10,000 at a time. To delete one for someone, use `/links` on
 the status page's address. The long link still works for ever and stores nothing.
 
+### My homes
+
+Look after other homes from this page, such as your parents', with a problem finder in each. In `.env`:
+
+    HOMES=5                           # at most 100; 0 is off
+    ADMIN_PASSWORD='...'              # needed, at least 12 characters
+    CONTACT=hello@example.com         # needed for messages when a home goes silent
+
+Open Homes on the private page and make an invitation. It works once, for 7 days. At that home, run
+
+    ./finder pair -site=https://speedtest.example.com -invite=CODE -name="Mum's place"
+
+Use `sudo` for a finder that is installed on Linux, and `docker exec -it finder /finder pair …` with Docker.
+If the answer gets lost, run it again: the invitation still works. It shows a link and a QR code; open it on your phone or computer. Everyone with the link can see the home,
+and delete it, but not change what it says. The server can't read names, speeds or outages, but sees when a home sends something and
+how much. A home counts as silent after 5 minutes: that can be an outage, a power cut or just a computer
+that is off. It is deleted after 90 days without contact. A server that stands in the home it watches can't
+tell anyone when that home is offline. Setting `HOMES=0` deletes nothing; delete the `homes` folder in the
+data folder yourself.
+
+`./finder pair` shows the link again. `./finder unpair` deletes the home on the site; with `-force` it only
+forgets it here, and the site keeps what it has for up to 90 days. Removing the finder doesn't unpair it. A
+paired finder uses roughly 70 MB a month for this.
+
+### Helping someone from afar
+
+"Help someone" gives a link and a code to send to a person whose internet is slow. Once they agree, you
+see their speed tests live and pick what they try next. Each test needs a tap on their side. It works for
+one pair, for an hour, and the server can't read any of it. The proxy must allow WebSockets on `/api/help`.
+
+### Wi-Fi signal on iPhone
+
+Browsers can't see how strong the Wi-Fi is, but an Apple Shortcut can, and the Wi-Fi walk then shows
+it for each room. This hasn't been tried on a real iPhone yet, so the names below may differ a little.
+In the Shortcuts app on iOS 17 or newer, make a shortcut with three actions:
+
+1. "Get Network Details" for Wi-Fi, once for each of RSSI, Noise, Channel Number, RX Rate and TX Rate.
+2. "Text", with those five in this order: `https://speedtest.example.com/#signal=RSSI;Noise;Channel;RX;TX`
+3. "Open URLs" with that text.
+
+Share it as an iCloud link and put the link in `SIGNAL_SHORTCUT`. The Wi-Fi walk then offers it.
+Without the setting the page doesn't mention it. The values stay in the browser.
+
 ### What is kept
 
 Everything is in the Docker volume `data`, which `docker compose down` keeps and `docker compose down -v` deletes:
@@ -214,6 +258,8 @@ Everything is in the Docker volume `data`, which `docker compose down` keeps and
 | `links.json` | results behind short links | `LINK_DAYS`, or deleted |
 | `tests-*.jsonl` | the test log | `LOG_DAYS` |
 | `names.json` | names and notes | you delete them; notes with their test |
+| `homes/` | each home's encrypted results and state, and the devices that get messages | the home is deleted, or silent for 90 days |
+| `homes/push-key.json` | this site's key for sending messages to browsers | you delete it; then messages have to be turned on again |
 
 With `docker run`, add `-v speedtest:/data` and, for the owner's pages, `-e ADMIN_PASSWORD=...`. To copy the files out:
 
@@ -263,6 +309,32 @@ After a day it also says if your usual name service is much slower than Cloudfla
 or Quad9's, and when name lookups fail, if one of those still worked. Changing it isn't free:
 ad blockers, parental controls and company networks often work through the usual one.
 
+It can also test your speed at random moments, and tell whether slow hours were your own use:
+
+    ./finder test -site=https://speedtest.example.com            # once, now; -json for scripts
+    sudo ./finder install -site=https://speedtest.example.com -tests=4 -monthly-gb=20
+
+- `-tests` is how many a day, up to 24. The default is none. They stop at `-monthly-gb` (20 if you don't
+  say, 0 for no limit), and wait for a quiet line if the finder can see how busy it is.
+- A result under 80% of what is usual is tested once more after 10 minutes before it counts as low.
+- Many routers count their traffic and tell it over UPnP. If yours does, the finder reads the totals
+  every 10 seconds and changes nothing. If it doesn't, the report leaves this out. `-no-router` turns it off.
+- `./finder check` says whether your router counts. This hasn't been tried with many routers yet.
+
+To find out whether Wi-Fi or the internet line is the limit, test inside your home:
+
+    ./finder home -site=https://speedtest.example.com
+    docker exec -it finder /finder home        # with Docker; -site goes after `run` when you start it
+
+It opens a page on port 7575 for 15 minutes and shows a link and a QR code. A phone in your Wi-Fi tests
+to this computer, which then tests its own line, and the page says which is slower. You can walk around
+and compare rooms. `-home` with `run` or `install` keeps the page open, and `-port` changes the port.
+
+- It is most useful with this computer on a cable. The page says if it isn't, or if that isn't known.
+- Only devices in your home that have the link can use it. The link isn't encrypted on its way, so
+  someone who can listen in on your network could use it too, to run tests.
+- The line tests count towards `-monthly-gb`, and there are at most four an hour.
+
 To get a message after an outage, set up alerts. They work with [ntfy](https://ntfy.sh), Slack,
 Discord and Home Assistant; other addresses get plain text:
 
@@ -288,16 +360,17 @@ It asks for the address, sends a test message, and a running finder uses it with
 
 Some things to know about the finder:
 
-- Slow pings on the line often come from big downloads or uploads at home. The finder can't see
-  those, so they don't prove a fault of the provider. Lost pings are stronger evidence.
+- Slow pings on the line often come from big downloads or uploads at home. Unless your router counts
+  its traffic, the finder can't see those, so they don't prove a fault of the provider. Lost pings
+  are stronger evidence.
 - Use a cable if you can: over Wi-Fi it can't tell bad Wi-Fi from a broken router.
 - If the computer sends its internet traffic through a VPN, the provider is hidden and
   the finder says so.
 - `-site=https://speedtest.example.com/healthz` after `install`, `run` or `check` also
   watches your own site.
 - It pings Cloudflare, Google and Quad9, which see your address, and looks up made-up names
-  under `example.com`. It uses about 15 MB a day, opens no port and sends results nowhere,
-  unless you set up alerts.
+  under `example.com`. It uses about 15 MB a day without speed tests. It opens no port unless you
+  use `home`, and sends results nowhere unless you set up alerts or [pair it with a site](#my-homes).
 - To compare name services it looks up `www.google.com`, `www.wikipedia.org` and `www.apple.com`
   every 5 minutes, at your usual service and one of those three. They see only these fixed
   names, never what anyone visits. It doesn't do this on a VPN.
@@ -336,6 +409,7 @@ in the terminal. Anyone on the same network can reach it while it runs.
 - `server/cmd/throttle/`: proxy that imitates a slower link, dev only
 - `server/cmd/h2proxy/`: HTTPS proxy that speaks HTTP/2, dev only
 - `web/`: the page (Svelte, built with Vite)
+- `web/home/`: the page that the finder shows at home; `npm run build:home` puts it into the finder
 
 `server/move.go` passes history from one device to another. The sending page makes a random
 80-bit code. Both browsers turn it into the name of a room on the server and an
@@ -350,6 +424,7 @@ stored there, unless they choose a short link (`server/links.go`). Anyone can ed
 sends the result of each new test to the server: `server/testlog.go` keeps them, and `server/admin.go`
 shows them.
 
+`web/answer.ts` picks the one answer on the first screen, from the best evidence saved in the browser.
 `web/diagnose.ts` turns a result into the grade, ratings and advice. Its limits
 and where they come from are at the top of the file.
 

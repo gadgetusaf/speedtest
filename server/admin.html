@@ -17,6 +17,7 @@ form.line { display: inline; } textarea { font: inherit; width: 100%; max-width:
 @media (forced-colors: active) { .share i { forced-color-adjust: none; background: CanvasText; } }
 .wide { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: .875rem; }
+pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 th, td { padding: .4rem .5rem; border-bottom: 1px solid var(--grid); text-align: left; font-weight: 400; white-space: nowrap; }
 thead th { color: var(--ink-2); }
 .n { text-align: right; }
@@ -39,7 +40,7 @@ svg { display: block; width: 100%; height: auto; overflow: visible; }
 </style>
 </head>
 <body>
-<nav><a href="/">Status</a>{{if .Site.HasLog}} <a href="/tests">Tests</a> <a href="/trends">Trends</a> <a href="/names">Names</a>{{end}}{{if .Site.HasBlocks}} <a href="/blocks">Blocked</a>{{end}}{{if .Site.HasLinks}} <a href="/links">Short links</a>{{end}}</nav>{{end}}
+<nav><a href="/">Status</a>{{if .Site.HasLog}} <a href="/tests">Tests</a> <a href="/trends">Trends</a> <a href="/names">Names</a>{{end}}{{if .Site.HasBlocks}} <a href="/blocks">Blocked</a>{{end}}{{if .Site.HasLinks}} <a href="/links">Short links</a>{{end}}{{if .Site.HasHomes}} <a href="/homes">Homes</a>{{end}}</nav>{{end}}
 {{define "end"}}</body>
 </html>{{end}}
 
@@ -210,5 +211,29 @@ svg { display: block; width: 100%; height: auto; overflow: visible; }
 <form class="search" method="post" action="/links/delete">
 <label>Delete this short link <input name="link" size="32" required autocomplete="off" placeholder="https://…/r/k7f3qw2m"></label>
 <button>Delete</button>
+</form>
+{{template "end"}}{{end}}
+
+{{define "homes"}}{{template "top" .}}
+<h1>Homes</h1>
+<p>{{len .Homes}} of at most {{.Most}}. What a home sends is encrypted, so you can't see names, speeds or outages here.{{if .Damaged}} {{.Damaged}} home{{if ne .Damaged 1}}s{{end}} couldn't be read when the server started; the server's log says which files. Whoever has such a home needs a new invitation.{{end}}{{if not .Messages}} Homes can't send messages to phones until you set CONTACT.{{end}}</p>
+{{if .Code}}<h2>New invitation</h2>
+<p>It works for one home, for 7 days. This page shows it only now, so copy it. At that home, run:</p>
+<pre class="wrap">finder pair -site=https://this-site -invite={{.Code}}</pre>
+{{end}}<form class="line" method="post" action="/homes/invite"><button>Make an invitation</button></form>
+{{if .Open}}<p>{{.Open}} unused invitation{{if ne .Open 1}}s{{end}}.</p><form class="line" method="post" action="/homes/uninvite"><button>Cancel {{if ne .Open 1}}all of them{{else}}it{{end}}</button></form>{{end}}
+{{if .Homes}}<div class="wide"><table>
+<thead><tr><th scope="col">Home</th><th scope="col">First contact (UTC)</th><th scope="col">Last contact (UTC)</th><th scope="col" class="n">Size</th><th scope="col" class="n">Devices with messages</th><th scope="col"></th></tr></thead>
+<tbody>{{range .Homes}}<tr><th scope="row">{{.Short}}</th><td>{{when .Made}}</td><td>{{when .Heard}}{{if .Never}}, nothing sent yet{{else if .Silent}}, silent{{end}}</td><td class="n">{{size .Size}}</td><td class="n">{{.Devices}}</td><td><form class="line" method="post" action="/homes/delete"><input type="hidden" name="home" value="{{.ID}}"><button aria-label="Delete the home {{.Short}}">Delete</button></form></td></tr>
+{{end}}</tbody></table></div>{{else}}<p>No homes yet.</p>{{end}}
+<p>Homes that nobody hears from for 90 days are deleted.</p>
+{{template "end"}}{{end}}
+
+{{define "home"}}{{template "top" .}}
+<h1>Delete the home {{.H.Short}}?</h1>
+<p>Last contact: {{when .H.Heard}} UTC. Everything it sent is deleted, for everyone who has its link. It can't be undone. The finder there keeps its own results.</p>
+<form method="post" action="/homes/delete">
+<input type="hidden" name="home" value="{{.H.ID}}"><input type="hidden" name="sure" value="yes">
+<button>Delete</button> <a href="/homes">Keep</a>
 </form>
 {{template "end"}}{{end}}

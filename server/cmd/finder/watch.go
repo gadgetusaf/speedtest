@@ -72,6 +72,8 @@ type hour struct {
 	Steps tally `json:"steps,omitzero"`
 	// Names compares the usual name service with the public ones.
 	Names nameHour `json:"names,omitzero"`
+	// Use is what the home did with the line, if the router counts it.
+	Use use `json:"use,omitzero"`
 }
 
 // ms is a time since 1970, or a length, in milliseconds, as the page uses.
@@ -188,6 +190,8 @@ type watcher struct {
 	saved       time.Time
 	cut         bool // the outage being closed ends where it was last seen, and may go on
 	toldNoIPv4  bool
+	beside      *beside // the speed tests and the router's counter; nil without
+	use         use     // in this hour so far
 }
 
 // slowCheck is a lookup or a visit to the owner's site. These may take seconds,
@@ -221,6 +225,9 @@ func (w *watcher) run(ctx context.Context) {
 	for ctx.Err() == nil {
 		start := clock()
 		w.round(ctx, start)
+		if w.beside != nil {
+			w.beside.online.set(clock(), w.well(), w.routerAddr)
+		}
 		wait := every
 		if w.down != nil || !w.woke.IsZero() {
 			wait = everyDown
@@ -354,13 +361,27 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 			w.lastOK = w.woke.Add(waking)
 		}
 		w.woke, gap = time.Time{}, 0
+		if w.beside != nil {
+			w.beside.meter.news() // nothing was watched meanwhile
+		}
 	}
-	if s.public && w.down == nil {
+	// Our own speed test fills the line, so pings get slow or lost, and routers and lookups
+	// answer late. That is neither trouble nor a habit, so these rounds don't count for any.
+	ours := w.down == nil && w.beside != nil && w.beside.ours.during(start, clock())
+	if s.public && w.down == nil && !ours {
 		w.publics[asked].add(first)
 	}
-	w.count(start, max(0, gap), s, !first && s.public && !w.publics[asked].silent())
-	if s.public && w.down == nil {
+	w.count(start, max(0, gap), s, !ours && !first && s.public && !w.publics[asked].silent())
+	if s.public && w.down == nil && !ours {
 		w.time(one)
+		if w.beside != nil && w.beside.meter != nil && one.public {
+			w.times.marks = append(w.times.marks, mark{way: w.times.way(one), rtt: millis(one.rtt), at: start, share: -1})
+		}
+	}
+	if ours && !s.public {
+		// Even this may be the test's doing. Without it, the next rounds tell.
+		w.beside.ours.halt()
+		return
 	}
 
 	if !s.public {
@@ -384,15 +405,20 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 			w.discovered = time.Time{} // the way out may have changed
 		}
 		w.lastOK = start
-		if first { // both were asked at the same moment
+		if first && !ours { // both were asked at the same moment
 			w.router.add(s.router)
 			if w.providerAt > 0 && !s.net.vpn {
 				w.provider.add(s.provider)
 			}
 		}
-		w.discover(start, s.net)
-		w.checkSlow(start)
-		w.compareNames(start, s.net.vpn)
+		if ours {
+			w.pauseSlow(start)
+			w.names.forget()
+		} else {
+			w.discover(start, s.net)
+			w.checkSlow(start)
+			w.compareNames(start, s.net.vpn)
+		}
 	}
 	if start.Sub(w.saved) >= time.Minute {
 		w.saved = start
@@ -540,7 +566,22 @@ func (w *watcher) endSlow(t time.Time) {
 	}
 }
 
+// pauseSlow drops slow checks under way, if they had no trouble before.
+func (w *watcher) pauseSlow(now time.Time) {
+	for _, c := range w.slow {
+		if c != nil && c.down == nil {
+			c.answer, c.failed, c.next = nil, time.Time{}, now
+		}
+	}
+}
+
+// well says if nothing is wrong that the watcher can see.
+func (w *watcher) well() bool {
+	return w.down == nil && w.woke.IsZero() && !slices.ContainsFunc(w.slow[:], func(c *slowCheck) bool { return c != nil && !c.failed.IsZero() })
+}
+
 func (w *watcher) count(now time.Time, gap time.Duration, s seen, lost bool) {
+	w.used()
 	if h := at(now.Truncate(time.Hour)); h != w.cur.At {
 		w.endHour()
 		w.cur.At = h
@@ -570,11 +611,15 @@ func (w *watcher) time(s seen) {
 	if w.providerAt > 0 && !s.net.vpn {
 		w.times.add(1, millis(s.providerRTT), s.provider)
 	}
-	way := direct
+	w.times.add(w.times.way(s), millis(s.rtt), s.public)
+}
+
+// way is the public service's place in timings.
+func (*timings) way(s seen) int {
 	if s.net.vpn {
-		way = throughVPN
+		return throughVPN + s.asked
 	}
-	w.times.add(way+s.asked, millis(s.rtt), s.public)
+	return direct + s.asked
 }
 
 func millis(d time.Duration) float64 {
@@ -586,14 +631,18 @@ func (w *watcher) summary() hour {
 	h.RouterPing, h.InternetPing = median(w.times.pings[0]), median(w.times.public())
 	h.ProviderPing, h.Steps = median(w.times.pings[1]), w.times.tally()
 	h.Names = w.names.summary()
+	if w.use[useKnown] > 0 {
+		h.Use = w.use.add(w.times.slowUse())
+	}
 	return h
 }
 
 func (w *watcher) endHour() {
+	w.used()
 	if w.cur.Rounds > 0 {
 		w.j.hour(w.summary())
 	}
-	w.cur = hour{}
+	w.cur, w.use = hour{}, use{}
 	w.times.next()
 	w.names.endHour()
 }

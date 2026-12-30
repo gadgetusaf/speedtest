@@ -541,7 +541,7 @@ func TestHostileOddAddressesWork_fndlag(t *testing.T) {
 	dir := t.TempDir()
 	for _, site := range []string{"HTTPS://EXAMPLE.COM", "http://[::1]:8080/healthz", "https://bücher.example/ü?q=“x”", "http://192.168.1.5"} {
 		out, err := fndlagHostileStart(t, "report", "-dir", dir, "-site", site)
-		if want := "Nothing recorded in this period. Start watching with: finder run\n"; err != nil || out != want {
+		if want := "Nothing recorded in this period. Start watching with: finder run\n\nThis home isn't paired with a site.\n"; err != nil || out != want {
 			t.Errorf("%q: error %v, printed %q", site, err, out)
 		}
 	}

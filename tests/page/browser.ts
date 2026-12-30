@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 const SITE = process.env.SITE ?? join(import.meta.dirname, "../../node_modules/.cache/speedtest-site");
 const CHROME = process.env.CHROME ?? ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium"].find(existsSync);
 
-export const ALL = ["guide", "history", "times", "wifi", "walk", "device", "monitor", "finder", "repeat", "move"];
+export const ALL = ["guide", "history", "times", "wifi", "walk", "device", "monitor", "finder", "repeat", "move", "help"];
 export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export interface PageOptions {
@@ -81,14 +81,20 @@ export class Page {
   }
   /** Clicks a button, link or summary by its exact text or label, within \`inside\`. */
   async click(name: string, inside = "body"): Promise<void> {
-    const ok = await this.eval((name, inside) => {
+    const press = () => this.eval((name, inside) => {
       const all = [...document.querySelectorAll<HTMLElement>(`:is(${inside}) :is(button, a, summary)`)];
       const e = all.find((x) => x.textContent!.trim() === name || x.getAttribute("aria-label") === name);
       if (!e || (e as HTMLButtonElement).disabled) return false;
+      if (e.ariaDisabled === "true") return "soon"; // for a moment after its meaning changed
       e.click();
       return true;
     }, name, inside);
-    assert.ok(ok, `no enabled "${name}" to click in ${inside}`);
+    let ok = await press();
+    for (let i = 0; ok === "soon" && i < 100; i++) {
+      await sleep(30);
+      ok = await press();
+    }
+    assert.ok(ok === true, `no enabled "${name}" to click in ${inside}`);
     await this.settle();
   }
   /** Fills in a field, or chooses in a select, as a person would. */
@@ -237,7 +243,7 @@ export async function browser(...siteArgs: string[]) {
       await p.resize(o.width ?? 1200);
       await p.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: o.dark ? "dark" : "light" }] });
       const text = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v));
-      const local = { ...(o.open === null ? {} : { "speedtest.open": o.open ?? ALL }), ...o.storage };
+      const local = { ...(o.open === null ? {} : { "speedtest.open": o.open ?? ALL, "speedtest.layers": ["numbers", "tools"] }), ...o.storage };
       const fill = (name: string, all: Record<string, unknown>) =>
         `for (const [k, v] of ${JSON.stringify(Object.entries(all).map(([k, v]) => [k, text(v)]))}) ${name}.setItem(k, v);`;
       // Only once, so that a reload keeps what the page saved.
@@ -246,6 +252,9 @@ export async function browser(...siteArgs: string[]) {
       });
       await p.send("Page.navigate", { url: p.url });
       await p.ready();
+      // Tests that block storage can't have these open from the start.
+      if (o.open !== null) await p.eval(() => { for (const d of document.querySelectorAll<HTMLDetailsElement>("details.layer")) d.open = true; });
+      await p.settle();
       return p;
     },
     async close() {

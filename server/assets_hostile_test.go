@@ -163,7 +163,7 @@ func TestHostileBrandPage_srvassets(t *testing.T) {
 	})
 	t.Run("without settings no byte changes", func(t *testing.T) {
 		r := srvassetsHostileRand()
-		tags := []string{titleTag, previewTag, nameTag, accentTag, busyPingTag, testLogTag, linksTag, "#191919", "#474747", "#338ced", "#efefef"}
+		tags := []string{titleTag, previewTag, nameTag, accentTag, busyPingTag, testLogTag, linksTag, signalTag, homesTag, "#191919", "#474747", "#338ced", "#efefef"}
 		for i := range 500 {
 			var in []byte
 			for range r.IntN(8) {

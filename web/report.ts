@@ -1,6 +1,7 @@
 import { median } from "../engine/stats.ts";
 import { atLimit } from "./limit.ts";
 import { DIRECTIONS, LOW_SHARE, type Plan } from "./plan.ts";
+import type { SpeedTest } from "./finder.ts";
 import type { Entry } from "./record.ts";
 import type { Drop, Watch } from "./drops.ts";
 
@@ -28,9 +29,12 @@ export interface Line {
   /** Tests that got under LOW_SHARE of the plan; null without a plan. */
   low: number | null;
 }
-export function summarize(entries: Entry[], plan: Plan): Line[] {
+export const summarize = (entries: Entry[], plan: Plan): Line[] => sumUp((key) => entries.map((e) => e.result[key]), plan);
+/** The same for the problem finder's own tests. */
+export const summarizeFinder = (tests: SpeedTest[], plan: Plan): Line[] => sumUp((key) => tests.map((t) => (key === "download" ? t.down : t.up)), plan);
+function sumUp(speeds: (key: keyof Plan) => number[], plan: Plan): Line[] {
   return DIRECTIONS.map((key) => {
-    const v = entries.map((e) => e.result[key]);
+    const v = speeds(key);
     return {
       name: key === "download" ? "Download" : "Upload", plan: plan[key], usual: median(v), slowest: Math.min(...v),
       low: plan[key] > 0 ? v.filter((x) => x < plan[key] * LOW_SHARE && !atLimit(x, key)).length : null,

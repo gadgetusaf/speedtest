@@ -38,11 +38,12 @@ func programPath() (string, error) {
 	return filepath.Join(base, "Programs", service, service+".exe"), err
 }
 
-func begin(program, site string) error {
+func begin(program, site string, more ...string) error {
 	args := []string{"background"}
 	if site != "" {
 		args = append(args, "-site="+site)
 	}
+	args = append(args, more...)
 	line := syscall.EscapeArg(program)
 	if !strings.HasPrefix(line, `"`) {
 		line = `"` + line + `"` // Windows would try every part of a path with spaces
@@ -86,7 +87,7 @@ func end() error {
 func elsewhere() error { return nil }
 
 // background starts "finder run" without a window, and returns.
-func background(dir, site string) error {
+func background(dir, site string, more ...string) error {
 	self, err := os.Executable()
 	if err != nil {
 		return err
@@ -103,6 +104,7 @@ func background(dir, site string) error {
 	if site != "" {
 		args = append(args, "-site="+site)
 	}
+	args = append(args, more...)
 	c := exec.Command(self, args...)
 	c.Stdout, c.Stderr = log, log
 	const detached, newGroup = 0x8, 0x200

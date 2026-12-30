@@ -37,7 +37,7 @@ const buttons = (p: Page) => p.eval((l) => [...document.querySelectorAll<HTMLEle
 const tables = (p: Page, inside: string) => p.eval((s) => [...document.querySelectorAll<HTMLTableElement>(`${s} table`)].filter((t) => t.checkVisibility())
   .map((t) => [...t.rows].map((r) => [...r.cells].filter((c) => c.checkVisibility()).map((c) => c.innerText.replace(/\s+/g, " ").trim()))), inside);
 /** What the list last said, such as "Deleted 1 test. Undo". */
-const said = async (p: Page) => plain(await p.eval((l) => [...document.querySelectorAll<HTMLElement>(`${l} [role=status]`)].filter((x) => !x.closest("details details")).at(-1)!.innerText, LIST));
+const said = async (p: Page) => plain(await p.eval((l) => [...document.querySelectorAll<HTMLElement>(`${l} [role=status]`)].filter((x) => !x.closest("details details details")).at(-1)!.innerText, LIST));
 const focused = (p: Page) => p.eval(() => { const e = document.activeElement as HTMLElement; return e.dataset.at ? +e.dataset.at : e.innerText.trim(); });
 const day = (hour: string) => `Delete test from Jun 15, 2026, ${hour}`;
 /** The page's labels hold a narrow space that is awkward to type. */

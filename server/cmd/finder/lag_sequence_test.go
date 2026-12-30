@@ -703,7 +703,7 @@ func TestSequence_fndlagFailedExportLeavesNothing(t *testing.T) {
 }
 
 func TestSequence_fndlagReports(t *testing.T) {
-	const nothing = "Nothing recorded in this period. Start watching with: finder run\n"
+	const nothing = "Nothing recorded in this period. Start watching with: finder run\n\nThis home isn't paired with a site.\n"
 	// has checks for whole lines.
 	has := func(t *testing.T, out string, want ...string) {
 		t.Helper()

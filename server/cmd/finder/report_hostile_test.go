@@ -491,7 +491,7 @@ func TestHostileStoragefndreport(t *testing.T) {
 		os.Stdout = stdout
 		write.Close()
 		got, _ := io.ReadAll(read)
-		if err != nil || string(got) != fndreportHostileNothing {
+		if err != nil || string(got) != fndreportHostileNothing+"\nThis home isn't paired with a site.\n" {
 			t.Errorf("printed %q, error %v", got, err)
 		}
 		if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
