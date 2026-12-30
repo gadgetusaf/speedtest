@@ -84,8 +84,12 @@ func TestDataCountsAsMoving(t *testing.T) {
 		c.reg.mu.Lock()
 		test := c.reg.tests[strings.TrimPrefix(path, "/api/test/")]
 		c.reg.mu.Unlock()
-		if test.moved.Load() == 0 {
-			t.Errorf("%s: moved nothing", what)
+		// It is noted just after sending, so the data can be here first.
+		for end := time.Now().Add(5 * time.Second); test.moved.Load() == 0; time.Sleep(time.Millisecond) {
+			if time.Now().After(end) {
+				t.Errorf("%s: moved nothing", what)
+				break
+			}
 		}
 	}
 }

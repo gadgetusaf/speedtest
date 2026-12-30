@@ -79,14 +79,20 @@ func (a *api) socketDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer done()
+	answers := make(pongs, 1)
 	go func() {
 		// The browser sends no data, only goodbye. Hanging up at once stops the data,
 		// which would otherwise run on into the next part of the test.
-		readFrames(in, conn, func(int) { conn.Close() })
+		readFrames(in, answers, func(int) { conn.Close() })
 		conn.Close()
 	}()
 	var total int
 	for {
+		select {
+		case pong := <-answers:
+			conn.Write(pong) // if that fails, so does the next frame
+		default:
+		}
 		// The browser counts whole frames, so they start small for slow links.
 		size := min(max(total/32, minFrame), maxFrame)
 		frame := net.Buffers{frameHeader(opBinary, size), payload[:size]}
@@ -97,6 +103,20 @@ func (a *api) socketDownload(w http.ResponseWriter, r *http.Request) {
 		}
 		total += size
 	}
+}
+
+// pongs holds the latest answer to a ping until the download can send it between two
+// frames. Written straight to the connection, it could wait for many seconds, as the
+// download never leaves a gap, and Firefox gives up after ten.
+type pongs chan []byte
+
+func (p pongs) Write(b []byte) (int, error) {
+	select {
+	case <-p: // only the latest ping needs an answer
+	default:
+	}
+	p <- b
+	return len(b), nil
 }
 
 func (a *api) socketUpload(w http.ResponseWriter, r *http.Request) {
