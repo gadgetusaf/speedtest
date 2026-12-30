@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 const SITE = process.env.SITE ?? join(import.meta.dirname, "../../node_modules/.cache/speedtest-site");
 const CHROME = process.env.CHROME ?? ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium"].find(existsSync);
 
-export const ALL = ["history", "times", "wifi", "monitor", "finder", "repeat", "move"];
+export const ALL = ["guide", "history", "times", "wifi", "walk", "device", "monitor", "finder", "repeat", "move"];
 export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export interface PageOptions {

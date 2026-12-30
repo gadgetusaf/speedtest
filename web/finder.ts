@@ -14,6 +14,15 @@ export interface Outage {
   /** The computer itself had no network. */
   offline?: boolean;
   vpn?: boolean;
+  /** Newer finders, for failed name lookups: whether a public service still answered. */
+  elsewhere?: "yes" | "no";
+}
+/** Name lookups at the usual service, then at Cloudflare, Google and Quad9. Each has the
+ * lookups asked and failed, and the typical and the slow time (one in ten takes longer), ms. */
+export interface Names {
+  /** Times nothing was asked because of a VPN. */
+  skipped?: number;
+  services: number[][];
 }
 /** Pings sent, lost and answered slowly: to the router, the provider and the internet. */
 export type Steps = number[][];
@@ -34,6 +43,7 @@ export interface Hour {
   /** Newer finders only, and only if there is one. */
   providerPing?: number;
   steps?: Steps;
+  names?: Names;
 }
 export interface Found {
   /** Of the finder, so its next file adds to this one. */
@@ -76,18 +86,29 @@ const num = (v: unknown, max = 8.64e15): v is number => typeof v === "number" &&
 const goodSteps = (s: unknown): s is Steps =>
   Array.isArray(s) && s.length === 3 && s.every((c) => Array.isArray(c) && c.length === 3 && c.every((n) => num(n, 1e5) && Number.isInteger(n)) && c[1] + c[2] <= c[0]);
 
+const goodTimes = (s: unknown): s is number[] => {
+  if (!Array.isArray(s) || s.length !== 4 || !s.every((v) => num(v, 1e5))) return false;
+  const [asked, failed, typical, slow] = s as [number, number, number, number];
+  return Number.isInteger(asked) && Number.isInteger(failed) && failed <= asked && typical <= slow;
+};
+const goodNames = (n: unknown): n is Names => {
+  const { skipped = 0, services } = (n ?? {}) as Partial<Record<keyof Names, unknown>>;
+  return num(skipped, 1e5) && Number.isInteger(skipped) && Array.isArray(services) && services.length === 4 && services.every(goodTimes);
+};
+
 /** Files and storage can hold anything, so only what makes sense is copied. */
 function clean(from: unknown): Found | null {
   const f = from as Partial<Record<keyof Found, unknown>> | null;
   if (typeof f?.id !== "string" || !/^[\w-]{1,64}$/.test(f.id) || !num(f.made) || !Array.isArray(f.outages) || !Array.isArray(f.hours)) return null;
   const outages = (f.outages as Outage[]).flatMap((o) =>
     num(o?.start) && num(o.end) && o.end >= o.start && typeof o.fault === "string" && Object.hasOwn(FAULTS, o.fault)
-      ? [{ start: o.start, end: o.end, fault: o.fault, ...(o.offline === true && { offline: true }), ...(o.vpn === true && { vpn: true }) }] : []);
+      ? [{ start: o.start, end: o.end, fault: o.fault, ...(o.offline === true && { offline: true }), ...(o.vpn === true && { vpn: true }), ...((o.elsewhere === "yes" || o.elsewhere === "no") && { elsewhere: o.elsewhere }) }] : []);
   const hours = (f.hours as Hour[]).flatMap((h) => {
     if (!num(h?.at) || !num(h.watched, 2 * HOUR) || !num(h.rounds, 1e5) || h.rounds < 1) return [];
     if (![h.lost, h.router, h.provider, h.vpn].every((n) => num(n, h.rounds)) || ![h.routerPing, h.internetPing].every((n) => num(n, 1e5))) return [];
     const { at, watched, rounds, lost, router, provider, vpn, routerPing, internetPing } = h;
-    return [{ at, watched, rounds, lost, router, provider, vpn, routerPing, internetPing, ...(num(h.providerPing, 1e5) && h.providerPing > 0 && { providerPing: h.providerPing }), ...(goodSteps(h.steps) && { steps: h.steps.map((s) => [...s]) }) }];
+    return [{ at, watched, rounds, lost, router, provider, vpn, routerPing, internetPing, ...(num(h.providerPing, 1e5) && h.providerPing > 0 && { providerPing: h.providerPing }), ...(goodSteps(h.steps) && { steps: h.steps.map((s) => [...s]) }),
+      ...(goodNames(h.names) && { names: { ...(h.names.skipped && { skipped: h.names.skipped }), services: h.names.services.map((s) => [...s]) } }) }];
   });
   return trim({ id: f.id, made: f.made, outages, hours });
 }
@@ -244,6 +265,46 @@ export function troubleText(f: Found, all = f): string[] {
   return out;
 }
 
+const SERVICES = ["Cloudflare", "Google", "Quad9"];
+const SLOWER_BY = 30; // ms that can be felt
+const ADVICE_AFTER = 24; // hours compared
+/** As the finder does it: the upper one of two in the middle. */
+const middle = (v: number[]) => v.toSorted((a, b) => a - b)[v.length >> 1] ?? 0;
+const briefly = (n: number) => (n < 10 ? (Math.round(n * 10) / 10).toFixed(1) : `${Math.round(n)}`);
+
+/** Compares the name services in words. server/cmd/finder/names.go says the same. */
+export function namesText(f: Found): string[] {
+  const { text, advice } = speedText(f.hours);
+  const failed = f.outages.filter((o) => o.fault === "dns" && o.elsewhere);
+  const helped = failed.filter((o) => o.elsewhere === "yes").length;
+  return [
+    text,
+    helped ? `When name lookups failed, a public service still answered in ${helped} of ${count(failed.length, "case")}. Changing the name service in the router's settings would have helped then.`
+      : failed.length ? "When name lookups failed, the public services didn't answer either, so changing the name service wouldn't have helped." : "",
+    advice || helped ? "Changing the name service isn't free: ad blockers, parental controls and company networks often work through the usual one." : "",
+  ].filter(Boolean);
+}
+
+function speedText(all: Hour[]): { text: string; advice?: boolean } {
+  const hours = all.flatMap((h) => h.names ?? []);
+  const sum = (i: number, j: number) => hours.reduce((t, h) => t + h.services[i]![j]!, 0);
+  const answered = (h: Names, i: number) => h.services[i]![0]! > h.services[i]![1]!;
+  const usually = (i: number, j: number) => middle(hours.filter((h) => answered(h, i)).map((h) => h.services[i]![j]!));
+  if (hours.reduce((t, h) => t + (h.skipped ?? 0), 0) * 3 > sum(0, 0)) // three names each time
+    return { text: "The speed of name lookups can't be compared: this computer used a VPN, which often has a name service of its own." };
+  if (!hours.some((h) => answered(h, 0))) return { text: "" }; // if it is dead, that is an outage
+  const [best] = [1, 2, 3].filter((i) => sum(i, 0) && sum(i, 1) * 2 <= sum(i, 0)).sort((a, b) => usually(a, 2) - usually(b, 2));
+  const start = `Looking up website names usually takes ${briefly(usually(0, 2))} ms at your usual service`;
+  if (!best) // while one wasn't asked yet, it is too early to say that they are all blocked
+    return { text: [1, 2, 3].every((i) => sum(i, 0)) ? `${start}. That can't be compared: the public services don't answer name lookups here, perhaps because they are blocked.` : "" };
+  const name = SERVICES[best - 1]!;
+  const text = `${start} and ${briefly(usually(best, 2))} ms at ${name}. One in ten takes longer than ${briefly(usually(0, 3))} ms at your usual service and ${briefly(usually(best, 3))} ms at ${name}.`;
+  const compared = hours.filter((h) => answered(h, 0) && answered(h, best));
+  const slower = compared.filter((h) => h.services[0]![2]! - h.services[best]![2]! >= SLOWER_BY).length;
+  return compared.length >= ADVICE_AFTER && slower * 2 > compared.length
+    ? { text: `${text} A faster one can make pages start sooner. You can change it in the router's settings.`, advice: true } : { text };
+}
+
 /** For the report: loss and lag after the home router. */
 export function providerTroubles(f: Found, all = f): string {
   const total = measured(f).length;
@@ -268,17 +329,21 @@ export function providerOutages(f: Found): { text: string; longest: Outage[] } |
 const KEY = "speedtest.finder";
 type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
-/** Hours are saved and backed up as plain lists, a third of the size. */
+/** Hours are saved and backed up as plain lists, a third of the size. Name lookups have a
+ * list of their own beside them, which older pages skip. */
 export const packFound = (f: Found) => ({
-  ...f, hours: f.hours.map((h) => [h.at, h.watched, h.rounds, h.lost, h.router, h.provider, h.vpn, h.routerPing, h.internetPing, ...(h.steps || h.providerPing ? [h.providerPing ?? 0, ...(h.steps ?? []).flat()] : [])]),
+  ...f, ...(f.hours.some((h) => h.names) && { names: f.hours.map((h) => (h.names ? [h.names.skipped ?? 0, ...h.names.services.flat()] : 0)) }), hours: f.hours.map((h) => [h.at, h.watched, h.rounds, h.lost, h.router, h.provider, h.vpn, h.routerPing, h.internetPing, ...(h.steps || h.providerPing ? [h.providerPing ?? 0, ...(h.steps ?? []).flat()] : [])]),
 });
+const unpackNames = (n: unknown) =>
+  Array.isArray(n) && n.length === 17 ? { skipped: n[0], services: [1, 5, 9, 13].map((i) => n.slice(i, i + 4)) } : undefined;
 export function unpackFound(from: unknown): Found | null {
-  const s = from as { hours?: unknown } | null | undefined;
+  const s = from as { hours?: unknown; names?: unknown } | null | undefined;
+  const names: unknown[] = Array.isArray(s?.names) ? s.names : [];
   if (!Array.isArray(s?.hours)) return null;
-  const hours = (s.hours as unknown[]).flatMap((h) => {
+  const hours = (s.hours as unknown[]).flatMap((h, i) => {
     if (!Array.isArray(h)) return [];
     const [at, watched, rounds, lost, router, provider, vpn, routerPing, internetPing, providerPing, ...s] = h as unknown[];
-    return [{ at, watched, rounds, lost, router, provider, vpn, routerPing, internetPing, providerPing, steps: [s.slice(0, 3), s.slice(3, 6), s.slice(6)] }];
+    return [{ at, watched, rounds, lost, router, provider, vpn, routerPing, internetPing, providerPing, steps: [s.slice(0, 3), s.slice(3, 6), s.slice(6)], names: unpackNames(names[i]) }];
   });
   return clean({ ...s, hours });
 }

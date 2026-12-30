@@ -1,0 +1,179 @@
+import { median } from "../engine/stats.ts";
+import { alone, type Crowded } from "./crowded.ts";
+import { diagnose, unsteady } from "./diagnose.ts";
+import { dropouts, lasted, type Watch } from "./drops.ts";
+import { type Found, foundText, namesText, type Side, sideOf, since, troubles } from "./finder.ts";
+import { ms, speed } from "./format.ts";
+import { NO_SLOW, slowTimes } from "./hours.ts";
+import { atLimit, least } from "./limit.ts";
+import { DIRECTIONS, LOW_SHARE, type Plan } from "./plan.ts";
+import type { Entry } from "./record.ts";
+import { watchedWithin, within, withoutOwn } from "./report.ts";
+import { site } from "./site.ts";
+import type { Tool } from "./tools.ts";
+import { trend } from "./trends.ts";
+import type { KeptCheck } from "./wifi.ts";
+
+// Says what is most likely wrong, from what is already saved here. Fixed rules:
+// no culprit without evidence, and always one next step.
+
+export const CHOICES = {
+  slow: "Everything is slow",
+  room: "It's slow in one room",
+  drops: "It keeps dropping out",
+  calls: "Calls or games stutter",
+  times: "It's slow at certain times",
+  app: "Only one site or app is slow",
+};
+export type Choice = keyof typeof CHOICES;
+
+/** What the button does: run a test, enter the plan, or open a tool. */
+export type Go = "run" | "plan" | Tool;
+export interface Answer {
+  /** The most likely cause, or what is missing to name one. */
+  says: string;
+  evidence: string[];
+  next: { text: string; button: string; go: Go };
+}
+export interface Known {
+  entries: Entry[];
+  crowded: Crowded;
+  plan: Plan;
+  watches: Watch[];
+  found: Found | null;
+  /** The last finished Wi-Fi check. */
+  wifi: KeptCheck | null;
+  now: number;
+}
+
+const DAYS = 30;
+/** Older tests say less about today. */
+const LATEST = 10;
+/** The finder needs a day before "no outages" means much. */
+const DAY = 86_400_000;
+/** As in the finder: two thirds must agree before a side is named. */
+const MOST = 2 / 3 - 1e-9;
+
+const date = (at: number) => new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+const span = (ats: number[]) => {
+  const [a, b] = [Math.min(...ats), Math.max(...ats)].map(date);
+  return a === b ? a! : `${a} to ${b}`;
+};
+const tests = (n: number) => `${n} ${n === 1 ? "test" : "tests"}`;
+
+const RUN = { text: "Run a test when it feels slow.", button: "Run a test", go: "run" } as const;
+const WIFI = { text: "Test beside the router and then in the room. That tells Wi-Fi from provider.", button: "Open the Wi-Fi check", go: "wifi" } as const;
+const MONITOR = { text: "Let the drop monitor watch, and press “It just froze” when it happens.", button: "Open the drop monitor", go: "monitor" } as const;
+const FINDER = { text: "The problem finder, a free program for a computer at home, tells which part failed.", button: "Open the problem finder", go: "finder" } as const;
+const DEVICE = { text: "Test this device and another one in the same spot.", button: "Compare two devices", go: "device" } as const;
+const REPORT = { text: "Make a report and send it to your provider.", button: "Make a report", go: "times" } as const;
+
+export function guide(choice: Choice, k: Known): Answer {
+  const recent = alone(within(k.entries, DAYS, k.now), k.crowded).toSorted((a, b) => b.at - a.at).slice(0, LATEST);
+  const wifi = k.wifi && k.wifi.at > k.now - DAYS * DAY && k.wifi.at <= k.now ? k.wifi : null;
+  const checked = wifi ? [`Wi-Fi check on ${date(wifi.at)}: ${wifi.headline}`] : [];
+  const found = k.found && since(k.found, DAYS, k.now);
+  const watched = found?.hours.reduce((t, h) => t + h.watched, 0) ?? 0;
+  const usual = (key: "download" | "upload") => median(recent.map((e) => e.result[key]));
+  const measured = () => `Usually ${least(usual("download"), "download")} Mbps down and ${least(usual("upload"), "upload")} up, in ${tests(recent.length)} from ${span(recent.map((e) => e.at))}.`;
+  /** The side with most of these, if one has. */
+  const side = (sides: Side[]) => (["home", "provider"] as const).find((s) => sides.length > 0 && sides.filter((x) => x === s).length >= sides.length * MOST);
+
+  if (choice === "slow") {
+    if (!recent.length) return { says: "There's no recent test to go by.", evidence: [], next: { ...RUN, text: "Run a test first. It takes about 25 seconds." } };
+    const low = DIRECTIONS.filter((key) => k.plan[key] > 0 && usual(key) < k.plan[key] * LOW_SHARE && !atLimit(usual(key), key));
+    const evidence = [measured()];
+    if (low.length) {
+      evidence.push(`That's ${low.map((key) => `${Math.round((usual(key) / k.plan[key]) * 100)}% of the ${key}`).join(" and ")} you pay for.`, ...checked);
+      if (wifi?.kind === "lost") return { says: "Your Wi-Fi is likely part of it.", evidence, next: { text: "Move the router or add an access point, then check again.", button: "Open the Wi-Fi check", go: "wifi" } };
+      if (wifi?.kind === "same" && wifi.cable) return { says: "Likely your provider or the router, as Wi-Fi was as fast as the cable.", evidence, next: REPORT };
+      return { says: "You get much less than you pay for. It isn't clear yet whether that's Wi-Fi or your provider.", evidence, next: { ...WIFI, text: "Do the Wi-Fi check, with a cable at the router if you can." } };
+    }
+    const hours = slowTimes(within(k.entries, DAYS, k.now), k.crowded);
+    if (hours.enough && hours.brief !== NO_SLOW) return { says: "It's likely slow only at some times of day.", evidence: [...evidence, hours.text], next: { text: "Look at the hours.", button: "Open “When it's slow”", go: "times" } };
+    const weak = DIRECTIONS.filter((key) => usual(key) < (key === "download" ? 15 : 4) && !atLimit(usual(key), key));
+    if (weak.some((key) => !k.plan[key])) return { says: `Your ${weak.join(" and ")} ${weak.length > 1 ? "are" : "is"} low, but that may be what you pay for.`, evidence, next: { text: "Enter your plan's speeds to compare.", button: "Enter my plan", go: "plan" } };
+    if (weak.length) return { says: "Likely the plan itself: you get about what you pay for, and it isn't much.", evidence, next: { text: "Only a faster plan raises that. See how your tests compare.", button: "See the plan", go: "plan" } };
+    return { says: "Your tests look fine, so it may be one device or one site.", evidence: [...evidence, ...checked], next: DEVICE };
+  }
+
+  if (choice === "room") {
+    if (!wifi) return { says: "That sounds like Wi-Fi, but nothing here shows it yet.", evidence: [], next: WIFI };
+    const again = { ...WIFI, text: "Check again after you change something." };
+    if (wifi.kind === "lost") return { says: "Likely the Wi-Fi in that room.", evidence: checked, next: { text: "Walk around to find where it starts, before you move the router or buy anything.", button: "Open the Wi-Fi walk", go: "walk" } };
+    if (wifi.kind === "same") return { says: "The last Wi-Fi check found no loss there, so it may be the device.", evidence: checked, next: DEVICE };
+    return { says: "The last Wi-Fi check had no clear answer.", evidence: checked, next: again };
+  }
+
+  if (choice === "drops") {
+    // The finder sees more than a page can, so it comes first.
+    if (found && watched) {
+      const evidence = [`Problem finder, ${span(found.hours.map((h) => h.at))}: ${foundText(found)}`];
+      const where = side(found.outages.map(sideOf));
+      if (where === "home") return { says: "Likely at home: this computer's connection, or the router.", evidence, next: { text: "See each outage and what failed.", button: "Open the problem finder", go: "finder" } };
+      if (where) return { says: "Likely the line or your provider, as your router still answered.", evidence, next: REPORT };
+      if (found.outages.length) return { says: "The drops are real, but they don't all come from one place.", evidence, next: { text: "See each outage and what failed.", button: "Open the problem finder", go: "finder" } };
+      if (watched >= DAY) return { says: "The problem finder saw no outage, so it may be one device's Wi-Fi.", evidence, next: { ...MONITOR, text: "Let the drop monitor watch on the device that drops out." } };
+    }
+    const { watches, own } = withoutOwn(watchedWithin(k.watches, DAYS, k.now).filter((w) => w.pings > 0));
+    const out = dropouts(watches);
+    const total = watches.reduce((t, w) => t + Math.max(0, w.end - w.start - w.paused), 0);
+    if (own.length > out.length) return { says: "Likely this device's own connection: it said it had no network.", evidence: [`${own.length} of ${own.length + out.length} dropouts from ${span([...own, ...out].map((d) => d.start))} were like that.`], next: { text: "See where the Wi-Fi is bad.", button: "Open the Wi-Fi walk", go: "walk" } };
+    if (out.length) return { says: "The drops are real, but a page can't tell where they come from.", evidence: [`Drop monitor, ${span(out.map((d) => d.start))}: ${out.length} ${out.length === 1 ? "dropout" : "dropouts"} in ${lasted(total)} of watching.`], next: FINDER };
+    if (total) return { says: "No drop has been seen here yet.", evidence: [`The drop monitor watched for ${lasted(total)}, last on ${date(Math.max(...watches.map((w) => w.end)))}.`], next: MONITOR };
+    return { says: "Nothing has watched your connection yet.", evidence: [], next: MONITOR };
+  }
+
+  if (choice === "calls") {
+    if (found && watched) {
+      const bad = (["lag", "loss"] as const).map((kind) => ({ kind, hours: troubles(found, kind, k.found!) })).sort((a, b) => b.hours.length - a.hours.length)[0]!;
+      const where = side(bad.hours.map((t) => t.side));
+      const evidence = [`Problem finder, ${span(found.hours.map((h) => h.at))}: ${bad.kind === "lag" ? "slow" : "lost"} pings in ${bad.hours.length} of ${found.hours.length} hours.`];
+      const see = { text: "See when and where.", button: "Open the problem finder", go: "finder" } as const;
+      if (where === "home") return { says: "Likely at home: Wi-Fi, or something busy on your network.", evidence, next: see };
+      if (where) return { says: "Likely on the line or at your provider, unless big transfers at home fill it.", evidence, next: see };
+    }
+    if (!recent.length) return { says: "There's no recent test to go by.", evidence: [], next: { ...RUN, text: "Run a test first. It takes about 25 seconds." } };
+    const most = (is: (e: Entry) => unknown) => {
+      const those = recent.filter((e) => is(e));
+      return those.length * 2 >= recent.length && those.length > 0 ? those : null;
+    };
+    const steady = most((e) => unsteady(e.result));
+    // The Wi-Fi check knows more than a guess from spikes.
+    if (steady) {
+      const evidence = [`Ping jumped a lot in ${steady.length} of ${tests(recent.length)} from ${span(recent.map((e) => e.at))}.`, ...checked];
+      return wifi?.kind === "same" && wifi.cable
+        ? { says: "The connection is unsteady, and the Wi-Fi check points away from Wi-Fi.", evidence, next: FINDER }
+        : { says: "The connection is unsteady, which often means weak or crowded Wi-Fi.", evidence, next: WIFI };
+    }
+    const busy = most((e) => (diagnose(e.result).busy?.added ?? 0) >= 60);
+    if (busy) return {
+      says: "Likely big transfers: they hold up everything else on your line.",
+      evidence: [`Ping rose by 60 ms or more during ${busy.length} of ${tests(recent.length)} from ${span(recent.map((e) => e.at))}.`],
+      next: { text: "Look for “Smart Queue” or “QoS” in your router's settings, turn it on and test again.", button: "Run a test", go: "run" },
+    };
+    const far = most((e) => e.result.ping.median > 150);
+    if (far) return { says: "Likely the distance: ping is high even when nothing else is going on.", evidence: [`Usually ${ms(median(recent.map((e) => e.result.ping.median)))} ms in ${tests(recent.length)} from ${span(recent.map((e) => e.at))}.`], next: { text: "Turn off any VPN and test again.", button: "Run a test", go: "run" } };
+    const evidence = [`Ping was usually ${ms(median(recent.map((e) => e.result.ping.median)))} ms and steady in ${tests(recent.length)} from ${span(recent.map((e) => e.at))}.`];
+    return site.busyPing || found
+      ? { says: "Your tests show no reason for it.", evidence, next: MONITOR }
+      : { says: "Your tests show no reason for it, but this site can't measure ping while your connection is busy.", evidence, next: { ...FINDER, text: "The problem finder can: its command “finder lag” tests that from home." } };
+  }
+
+  if (choice === "times") {
+    const hours = slowTimes(k.entries, k.crowded);
+    const months = trend(k.entries, k.crowded).text;
+    const changed = months.startsWith("Compared with") ? [months] : [];
+    if (!hours.enough) return { says: "There aren't enough tests yet to compare times of day.", evidence: changed, next: { text: "Repeat the test for a few hours, on two days or more.", button: "Open “Repeat the test”", go: "repeat" } };
+    if (hours.enough && hours.brief !== NO_SLOW) return { says: "Yes, it is slower at some times. Many people online at once is the usual reason, but heavy use at home looks the same.", evidence: [hours.text, ...changed], next: REPORT };
+    return { says: "Your tests show no slow time of day.", evidence: [hours.text, ...changed], next: { text: "Repeat the test at the times that feel slow.", button: "Open “Repeat the test”", go: "repeat" } };
+  }
+
+  const lookups = found ? namesText(found).slice(0, 2) : [];
+  const evidence = [...(recent.length ? [measured()] : []), ...lookups];
+  if (!recent.length) return { says: "A speed test can't judge other sites, but it can show whether your connection is fine.", evidence, next: { ...RUN, text: "Run a test while that site is slow." } };
+  const fine = usual("download") >= 15 && usual("upload") >= 1.5;
+  return fine
+    ? { says: "Your connection looks fine, so it may be that site or app. A speed test can't show that.", evidence, next: { ...DEVICE, text: "See whether another device has the same trouble." } }
+    : { says: `Your connection itself is slow, at ${speed(usual("download"))} Mbps down. That may be all it is.`, evidence, next: { text: "Choose “Everything is slow” above, or test again now.", button: "Run a test", go: "run" } };
+}

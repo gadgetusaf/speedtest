@@ -1,0 +1,700 @@
+{
+ "cases": [
+  {
+   "name": "an older finder",
+   "hours": [
+    {
+     "count": 30
+    }
+   ],
+   "lookups": [
+    ""
+   ],
+   "want": []
+  },
+  {
+   "name": "a slow service for a day",
+   "hours": [
+    {
+     "count": 24,
+     "names": {
+      "services": [
+       [
+        36,
+        0,
+        48.2,
+        130
+       ],
+       [
+        12,
+        0,
+        11,
+        20
+       ],
+       [
+        12,
+        0,
+        14,
+        22
+       ],
+       [
+        12,
+        1,
+        19,
+        40
+       ]
+      ]
+     }
+    }
+   ],
+   "lookups": [],
+   "want": [
+    "Looking up website names usually takes 48 ms at your usual service and 11 ms at Cloudflare. One in ten takes longer than 130 ms at your usual service and 20 ms at Cloudflare. A faster one can make pages start sooner. You can change it in the router's settings.",
+    "Changing the name service isn't free: ad blockers, parental controls and company networks often work through the usual one."
+   ]
+  },
+  {
+   "name": "not yet a day",
+   "hours": [
+    {
+     "count": 23,
+     "names": {
+      "services": [
+       [
+        36,
+        0,
+        48.2,
+        130
+       ],
+       [
+        12,
+        0,
+        11,
+        20
+       ],
+       [
+        12,
+        0,
+        14,
+        22
+       ],
+       [
+        12,
+        1,
+        19,
+        40
+       ]
+      ]
+     }
+    }
+   ],
+   "lookups": [],
+   "want": [
+    "Looking up website names usually takes 48 ms at your usual service and 11 ms at Cloudflare. One in ten takes longer than 130 ms at your usual service and 20 ms at Cloudflare."
+   ]
+  },
+  {
+   "name": "hours of an older finder don't make it a day",
+   "hours": [
+    {
+     "count": 10
+    },
+    {
+     "count": 23,
+     "names": {
+      "services": [
+       [
+        36,
+        0,
+        48.2,
+        130
+       ],
+       [
+        12,
+        0,
+        11,
+        20
+       ],
+       [
+        12,
+        0,
+        14,
+        22
+       ],
+       [
+        12,
+        1,
+        19,
+        40
+       ]
+      ]
+     }
+    }
+   ],
+   "lookups": [],
+   "want": [
+    "Looking up website names usually takes 48 ms at your usual service and 11 ms at Cloudflare. One in ten takes longer than 130 ms at your usual service and 20 ms at Cloudflare."
+   ]
+  },
+  {
+   "name": "slower by 30 ms is enough",
+   "hours": [
+    {
+     "count": 24,
+     "names": {
+      "services": [
+       [
+        36,
+        0,
+        41,
+        130
+       ],
+       [
+        12,
+        0,
+        11,
+        20
+       ],
+       [
+        12,
+        0,
+        14,
+        22
+       ],
+       [
+        12,
+        1,
+        19,
+        40
+       ]
+      ]
+     }
+    }
+   ],
+   "lookups": [],
+   "want": [
+    "Looking up website names usually takes 41 ms at your usual service and 11 ms at Cloudflare. One in ten takes longer than 130 ms at your usual service and 20 ms at Cloudflare. A faster one can make pages start sooner. You can change it in the router's settings.",
+    "Changing the name service isn't free: ad blockers, parental controls and company networks often work through the usual one."
+   ]
+  },
+  {
+   "name": "slower by 29.9 ms is not",
+   "hours": [
+    {
+     "count": 24,
+     "names": {
+      "services": [
+       [
+        36,
+        0,
+        40.9,
+        130
+       ],
+       [
+        12,
+        0,
+        11,
+        20
+       ],
+       [
+        12,
+        0,
+        14,
+        22
+       ],
+       [
+        12,
+        1,
+        19,
+        40
+       ]
+      ]
+     }
+    }
+   ],
+   "lookups": [],
+   "want": [
+    "Looking up website names usually takes 41 ms at your usual service and 11 ms at Cloudflare. One in ten takes longer than 130 ms at your usual service and 20 ms at Cloudflare."
+   ]
+  },
+  {
+   "name": "slow in half of the hours is not most",
+   "hours": [
+    {
+     "count": 20,
+     "names": {
+      "services": [
+       [
+        36,
+        0,
+        48.2,
+        130
+       ],
+       [
+        12,
+        0,
+        11,
+        20
+       ],
+       [
+        12,
+        0,
+        14,
+        22
+       ],
+       [
+        12,
+        1,
+        19,
+        40
+       ]
+      ]
+     }
+    },
+    {
+     "count": 20,
+     "names": {
+      "services": [
+       [
+        36,
+        1,
+        12.04,
+        30
+       ],
+       [
+        12,
+        0,
+        11,
+        20
+       ],
+       [
+        12,
+        0,
+        9.96,
+        22
+       ],
+       [
+        12,
+        0,
+        19,
+        40
+       ]
+      ]
+     }
+    }
+   ],
+   "lookups": [],
+   "want": [
+    "Looking up website names usually takes 48 ms at your usual service and 11 ms at Cloudflare. One in ten takes longer than 130 ms at your usual service and 20 ms at Cloudflare."
+   ]
+  },
+  {
+   "name": "about the same",
+   "hours": [
+    {
+     "count": 30,
+     "names": {
+      "services": [
+       [
+        36,
+        1,
+        12.04,
+        30
+       ],
+       [
+        12,
+        0,
+        11,
+        20
+       ],
+       [
+        12,
+        0,
+        9.96,
+        22
+       ],
+       [
+        12,
+        0,
+        19,
+        40
+       ]
+      ]
+     }
+    }
+   ],
+   "lookups": [],
+   "want": [
+    "Looking up website names usually takes 12 ms at your usual service and 10.0 ms at Google. One in ten takes longer than 30 ms at your usual service and 22 ms at Google."
+   ]
+  },
+  {
+   "name": "all public services blocked",
+   "hours": [
+    {
+     "count": 30,
+     "names": {
+      "services": [
+       [
+        36,
+        0,
+        4,
+        9
+       ],
+       [
+        12,
+        12,
+        0,
+        0
+       ],
+       [
+        12,
+        12,
+        0,
+        0
+       ],
+       [
+        12,
+        12,
+        0,
+        0
+       ]
+      ]
+     }
+    }
+   ],
+   "lookups": [],
+   "want": [
+    "Looking up website names usually takes 4.0 ms at your usual service. That can't be compared: the public services don't answer name lookups here, perhaps because they are blocked."
+   ]
+  },
+  {
+   "name": "one blocked, one unreliable, so the third",
+   "hours": [
+    {
+     "count": 30,
+     "names": {
+      "services": [
+       [
+        36,
+        0,
+        60,
+        70
+       ],
+       [
+        12,
+        12,
+        0,
+        0
+       ],
+       [
+        12,
+        7,
+        2,
+        3
+       ],
+       [
+        12,
+        0,
+        30,
+        45
+       ]
+      ]
+     }
+    }
+   ],
+   "lookups": [],
+   "want": [
+    "Looking up website names usually takes 60 ms at your usual service and 30 ms at Quad9. One in ten takes longer than 70 ms at your usual service and 45 ms at Quad9. A faster one can make pages start sooner. You can change it in the router's settings.",
+    "Changing the name service isn't free: ad blockers, parental controls and company networks often work through the usual one."
+   ]
+  },
+  {
+   "name": "too early to call them blocked",
+   "hours": [
+    {
+     "count": 1,
+     "names": {
+      "services": [
+       [
+        3,
+        0,
+        4,
+        9
+       ],
+       [
+        3,
+        3,
+        0,
+        0
+       ],
+       [
+        0,
+        0,
+        0,
+        0
+       ],
+       [
+        0,
+        0,
+        0,
+        0
+       ]
+      ]
+     }
+    }
+   ],
+   "lookups": [],
+   "want": []
+  },
+  {
+   "name": "a VPN",
+   "hours": [
+    {
+     "count": 30,
+     "names": {
+      "skipped": 12,
+      "services": [
+       [
+        0,
+        0,
+        0,
+        0
+       ],
+       [
+        0,
+        0,
+        0,
+        0
+       ],
+       [
+        0,
+        0,
+        0,
+        0
+       ],
+       [
+        0,
+        0,
+        0,
+        0
+       ]
+      ]
+     }
+    }
+   ],
+   "lookups": [],
+   "want": [
+    "The speed of name lookups can't be compared: this computer used a VPN, which often has a name service of its own."
+   ]
+  },
+  {
+   "name": "a VPN for a few hours",
+   "hours": [
+    {
+     "count": 5,
+     "names": {
+      "skipped": 12,
+      "services": [
+       [
+        0,
+        0,
+        0,
+        0
+       ],
+       [
+        0,
+        0,
+        0,
+        0
+       ],
+       [
+        0,
+        0,
+        0,
+        0
+       ],
+       [
+        0,
+        0,
+        0,
+        0
+       ]
+      ]
+     }
+    },
+    {
+     "count": 24,
+     "names": {
+      "services": [
+       [
+        36,
+        0,
+        48.2,
+        130
+       ],
+       [
+        12,
+        0,
+        11,
+        20
+       ],
+       [
+        12,
+        0,
+        14,
+        22
+       ],
+       [
+        12,
+        1,
+        19,
+        40
+       ]
+      ]
+     }
+    }
+   ],
+   "lookups": [],
+   "want": [
+    "Looking up website names usually takes 48 ms at your usual service and 11 ms at Cloudflare. One in ten takes longer than 130 ms at your usual service and 20 ms at Cloudflare. A faster one can make pages start sooner. You can change it in the router's settings.",
+    "Changing the name service isn't free: ad blockers, parental controls and company networks often work through the usual one."
+   ]
+  },
+  {
+   "name": "a dead service",
+   "hours": [
+    {
+     "count": 30,
+     "names": {
+      "services": [
+       [
+        36,
+        36,
+        0,
+        0
+       ],
+       [
+        12,
+        0,
+        11,
+        20
+       ],
+       [
+        12,
+        0,
+        14,
+        22
+       ],
+       [
+        12,
+        0,
+        19,
+        40
+       ]
+      ]
+     }
+    }
+   ],
+   "lookups": [
+    "yes"
+   ],
+   "want": [
+    "When name lookups failed, a public service still answered in 1 of 1 case. Changing the name service in the router's settings would have helped then.",
+    "Changing the name service isn't free: ad blockers, parental controls and company networks often work through the usual one."
+   ]
+  },
+  {
+   "name": "lookups that failed: 3 of 4",
+   "hours": [
+    {
+     "count": 30,
+     "names": {
+      "services": [
+       [
+        36,
+        1,
+        12.04,
+        30
+       ],
+       [
+        12,
+        0,
+        11,
+        20
+       ],
+       [
+        12,
+        0,
+        9.96,
+        22
+       ],
+       [
+        12,
+        0,
+        19,
+        40
+       ]
+      ]
+     }
+    }
+   ],
+   "lookups": [
+    "yes",
+    "",
+    "no",
+    "yes",
+    "yes"
+   ],
+   "want": [
+    "Looking up website names usually takes 12 ms at your usual service and 10.0 ms at Google. One in ten takes longer than 30 ms at your usual service and 22 ms at Google.",
+    "When name lookups failed, a public service still answered in 3 of 4 cases. Changing the name service in the router's settings would have helped then.",
+    "Changing the name service isn't free: ad blockers, parental controls and company networks often work through the usual one."
+   ]
+  },
+  {
+   "name": "lookups that failed everywhere",
+   "hours": [
+    {
+     "count": 30,
+     "names": {
+      "services": [
+       [
+        36,
+        0,
+        4,
+        9
+       ],
+       [
+        12,
+        12,
+        0,
+        0
+       ],
+       [
+        12,
+        12,
+        0,
+        0
+       ],
+       [
+        12,
+        12,
+        0,
+        0
+       ]
+      ]
+     }
+    }
+   ],
+   "lookups": [
+    "no",
+    "no"
+   ],
+   "want": [
+    "Looking up website names usually takes 4.0 ms at your usual service. That can't be compared: the public services don't answer name lookups here, perhaps because they are blocked.",
+    "When name lookups failed, the public services didn't answer either, so changing the name service wouldn't have helped."
+   ]
+  }
+ ]
+}

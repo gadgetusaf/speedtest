@@ -292,7 +292,7 @@ test("the timeline puts each outage at its time, in the lane of whose side it wa
     near(gray[1]!, 6 / 9.5, 1, `${lane}, after the gap`);
   }
   const text = await says(p);
-  assert.ok(text.includes("Gray lines show when it was watching.") && !text.includes("Colors show where"), text);
+  assert.ok(text.includes("Gray lines show when it was watching.") && !text.includes("color show where"), text);
   await p.close();
 });
 
@@ -324,7 +324,7 @@ test("hours count from 1% lost, 5% slow and 300 pings", async () => {
     "In 3 of 6 hours at least 1% of pings got lost: 1 at home, 2 in the provider's network or beyond.",
     "In 2 of 6 hours at least 5% of pings took 60 ms longer than usual: 1 on the line to the provider, 1 in the provider's network or beyond.",
     "Slow pings on the line often come from big downloads or uploads at home, not from the provider.",
-    "Gray lines show when it was watching. Colors show where: At home Line or provider Other",
+    "Gray lines show when it was watching. Position and color show where: At home (upper half) Line or provider (lower half) Other (thin, in the middle)",
   ]) assert.ok(text.includes(line), `${line}\nnot in: ${text}`);
   assert.deepEqual(await table(p, "Hour from"), [
     ["Jun 10, 2025, 10:00 AM", "In the provider's network or beyond", "10% lost"],

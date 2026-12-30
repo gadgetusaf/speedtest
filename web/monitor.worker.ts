@@ -2,7 +2,7 @@ import { DropLog, EVERY, steady } from "./drops.ts";
 
 // In a worker, because browsers slow down the timers of pages in the background.
 
-export type ToMonitor = "pause" | "resume" | "stop";
+export type ToMonitor = "pause" | "resume" | "stop" | "froze";
 /** `failed` means it never connected at all. */
 export type FromMonitor = { watch: DropLog["watch"]; failed?: true };
 
@@ -107,7 +107,9 @@ tick();
 
 onmessage = (e: MessageEvent<ToMonitor>) => {
   const now = clock();
-  if (e.data === "resume") {
+  if (e.data === "froze") {
+    if (!paused) log.froze(now);
+  } else if (e.data === "resume") {
     if (!paused) return;
     paused = false;
     log.resume(now);

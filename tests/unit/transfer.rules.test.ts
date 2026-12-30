@@ -323,7 +323,7 @@ test("one failed connection ends the download and stops the others", async () =>
   assert.deepEqual(of(calls, "download").map((c) => c.init.signal!.aborted), [true, true, true]);
 });
 
-test("a download cut off halfway fails with the connection's own error", async () => {
+test("a download cut off again and again fails with the connection's own error", async () => {
   serve({
     download: () => new Response(new ReadableStream({
       start(c) {
@@ -332,7 +332,7 @@ test("a download cut off halfway fails with the connection's own error", async (
       },
     })),
   });
-  assert.equal((await failure(measureDownload(quick, nothing))).message, "network lost");
+  assert.equal((await failure(measureDownload({ ...quick, duration: 3 }, nothing))).message, "network lost");
 });
 
 test("a download with no data at all has stalled once 10 seconds have passed", async () => {

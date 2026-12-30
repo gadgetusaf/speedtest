@@ -1,6 +1,7 @@
 # Wave 9: say what's wrong, and say it in time
 
-Planned December 28, 2026. Three features, in build order. The first is built.
+Planned December 28, 2026. Three features, in build order. All three are built,
+the last two on December 29.
 
 Lag by location comes first, as the guide uses its results. Folded tools from Wave 10 comes before
 the guide, whose buttons open them.
@@ -56,7 +57,7 @@ sentence says when and where it is worst.
   gets no blame; a clean network shows none; and use stays under 1% of a
   processor, 50 MB of memory and 20 MB of traffic a day.
 
-## 2. "What's wrong?" guide
+## 2. "What's wrong?" guide (built)
 
 One place to start. The visitor picks what bothers them:
 
@@ -87,7 +88,7 @@ The answer has three parts: what is most likely, the evidence for it with dates,
   answer; no answer names a culprit without evidence; and it works by keyboard, with a
   screen reader and on a phone.
 
-## 3. Outage alerts from the finder
+## 3. Outage alerts from the finder (built)
 
 A message on your phone, such as "The internet was out from 19:02 to 19:14 (12 min).
 Your router still answered: modem, line or provider."
@@ -122,6 +123,17 @@ To prove before building the rest:
 - On Linux the installed finder runs as a user that systemd makes up. A file written by
   `sudo finder alert` must still be readable to it, and to nobody else.
 - The same on a Mac, where the service runs as the person who installed it.
+
+What was found and decided while building:
+
+- Linux is proven with real systemd: a file made by root stays unreadable to the service, so
+  `finder alert` gives it to the owner of the results folder. Nobody else can read it.
+- If the power goes between sending a message and noting that, the message comes twice.
+- An outage during which the finder restarts is told as one. If it ended unseen, the message
+  says "until at least 19:14". Failed name lookups are reported too.
+- `http://` works only for private addresses. NetBird's own 100.x addresses need `https://`.
+- Still to try: a real message on a phone, and an installed finder with alerts on a Mac and
+  on Windows.
 
 ## Rules for all three
 

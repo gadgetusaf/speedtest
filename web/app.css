@@ -23,6 +23,31 @@
   color: var(--ink);
   background: var(--page);
 }
+@media (prefers-contrast: more) {
+  :root {
+    --ink: light-dark(#000000, #ffffff);
+    --ink-2: light-dark(#404040, #cfcfcf);
+    --grid: light-dark(#b5b5b5, #5e5e5e);
+    --axis: light-dark(#5e5e5e, #a6a6a6);
+    --download: light-dark(#1257a8, #7db8ff);
+    --upload: light-dark(#a33a00, #ffa06b);
+    --at-home: light-dark(#7d5400, #ffc23d);
+    --at-provider: light-dark(#4a2fc4, #b9adff);
+    --good: light-dark(#07701a, #07801c);
+    --fair: light-dark(#a86c00, #fbb315);
+    --poor: light-dark(#b3202a, #ff6b6b);
+  }
+}
+/* Windows' contrast themes bring their own few colors; shapes tell the rest. */
+@media (forced-colors: active) {
+  :root {
+    --page: Canvas; --surface: Canvas; --ink: CanvasText; --ink-2: CanvasText; --grid: GrayText; --axis: CanvasText;
+    --download: CanvasText; --upload: CanvasText; --at-home: CanvasText; --at-provider: CanvasText;
+  }
+  svg, i { forced-color-adjust: none; }
+}
+/* Browsers leave backgrounds out of print, and legends are drawn with them. */
+i { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
 * { box-sizing: border-box; }
 body { margin: 0; }
 h1, h2, p, dl, dd { margin: 0; }

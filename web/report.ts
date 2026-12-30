@@ -1,4 +1,5 @@
 import { median } from "../engine/stats.ts";
+import { atLimit } from "./limit.ts";
 import { DIRECTIONS, LOW_SHARE, type Plan } from "./plan.ts";
 import type { Entry } from "./record.ts";
 import type { Drop, Watch } from "./drops.ts";
@@ -32,7 +33,7 @@ export function summarize(entries: Entry[], plan: Plan): Line[] {
     const v = entries.map((e) => e.result[key]);
     return {
       name: key === "download" ? "Download" : "Upload", plan: plan[key], usual: median(v), slowest: Math.min(...v),
-      low: plan[key] > 0 ? v.filter((x) => x < plan[key] * LOW_SHARE).length : null,
+      low: plan[key] > 0 ? v.filter((x) => x < plan[key] * LOW_SHARE && !atLimit(x, key)).length : null,
     };
   });
 }

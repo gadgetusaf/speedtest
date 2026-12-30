@@ -258,7 +258,11 @@ func TestSequenceMonitorHangsUp_srvsocket(t *testing.T) {
 				})
 				defer sending.Wait()
 				got, err := io.ReadAll(v.in)
-				if want := bytes.Repeat([]byte{0x82, 1, 0}, c.answers); err != nil || !bytes.Equal(got, want) {
+				want := bytes.Repeat([]byte{0x82, 1, 0}, c.answers)
+				if strings.Contains(c.name, "goodbye") {
+					want = append(want, 0x88, 0) // answered in kind
+				}
+				if err != nil || !bytes.Equal(got, want) {
 					t.Errorf("answered %x, %v; want %x", got, err, want)
 				}
 				if took := time.Since(start); took != c.ends {
@@ -748,23 +752,23 @@ func TestSequenceTestLife_srvsocket(t *testing.T) {
 }
 
 func TestSequenceTransferPlaces_srvsocket(t *testing.T) {
-	t.Run("both directions share six places, and a freed one is reused", func(t *testing.T) {
+	t.Run("both directions share the places, and a freed one is reused", func(t *testing.T) {
 		srvsocketSequenceRun(t, Config{}, func(t *testing.T, s *srvsocketSequenceSite) {
 			path := s.begin()
 			var all []*srvsocketSequenceVisitor
-			for range 3 {
-				all = append(all, s.open("192.0.2.1", path+"/socket/download"), s.open("192.0.2.1", path+"/socket/upload"))
+			for i := range maxTransfers {
+				all = append(all, s.open("192.0.2.1", path+[]string{"/socket/download", "/socket/upload"}[i%2]))
 			}
 			for _, kind := range []string{"download", "upload", "download"} {
 				if got := s.try("192.0.2.1", path+"/socket/"+kind); got != "429 too many transfers in this test" {
-					t.Errorf("a seventh, %s: %s", kind, got)
+					t.Errorf("one too many, %s: %s", kind, got)
 				}
 			}
 			all[0].Close()
 			synctest.Wait()
 			s.open("192.0.2.1", path+"/socket/upload")
-			if n := s.transfers(s.test(path)); n != 6 {
-				t.Errorf("%d transfers counted; want 6", n)
+			if n := s.transfers(s.test(path)); n != maxTransfers {
+				t.Errorf("%d transfers counted; want %d", n, maxTransfers)
 			}
 		})
 	})

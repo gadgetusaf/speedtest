@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { dateTime, ms, speed } from "./format.ts";
+  import { anyAtLimit } from "./limit.ts";
   import { dropouts, lasted, type Watch, watchText } from "./drops.ts";
   import { faultText, type Found, providerOutages, providerTroubles, since } from "./finder.ts";
   import { alone, type Crowded } from "./crowded.ts";
@@ -36,6 +37,7 @@
     const kinds = new Set(es.map((e) => e.name));
     return kinds.size > 1 ? [...kinds].filter((n) => n !== undefined) : [];
   }
+  const held = $derived(anyAtLimit(inReport.map((e) => e.result)));
   const slowed = $derived(inReport.filter((e) => crowded.has(e.at)).length);
   const mixed = $derived(mixedNames(inReport));
   const all = $derived(withoutOwn(made ? watchedWithin(watches, days, made).filter((w) => w.pings > 0) : []));
@@ -106,6 +108,7 @@
         {inReport.length} {inReport.length === 1 ? "test" : "tests"}{name ? ` named “${name}”` : ""}, {dateTime(inReport.at(-1)!.at)} to {dateTime(inReport[0]!.at)} ({zone}).
         {#if mixed.length}Includes tests named {mixed.map((n) => `“${n}”`).join(", ")}, so differences may come from the place, not the time.{/if}
         {#if slowed}{slowed} of {inReport.length} ran while others were testing on the same server, which can lower results.{/if}
+        {#if held.length}The server can't deliver more than about {held.map((key) => `${speed(site.limits[key])} Mbps ${key}`).join(" and ")}, so results close to that don't count as under the plan.{/if}
         {#if inReport.length < 5}More tests would make this report stronger.{/if}
       </p>
       <table>

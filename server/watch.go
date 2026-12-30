@@ -75,7 +75,7 @@ func (a *api) monitor(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	conn.SetDeadline(start.Add(monitorIdle))
 	answered := 0.0
-	readFrames(in, conn, func(n int) {
+	goodbye := readFrames(in, conn, func(n int) {
 		now := time.Now()
 		answered++
 		if n > 8 || answered > monitorBurst+monitorPerSec*now.Sub(start).Seconds() || now.Sub(start) > monitorLife {
@@ -85,4 +85,7 @@ func (a *api) monitor(w http.ResponseWriter, r *http.Request) {
 		conn.SetDeadline(now.Add(monitorIdle))
 		conn.Write(append(frameHeader(opBinary, 1), 0))
 	})
+	if goodbye {
+		conn.Write(frameHeader(opClose, 0)) // or the browser calls it a broken connection
+	}
 }

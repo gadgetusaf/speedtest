@@ -676,16 +676,16 @@ describe("the worker", () => {
   });
 
   for (const phase of ["download", "upload"] as const) {
-    test(`one ${phase} connection lost halfway ends the test once and closes the others`, async () => {
+    test(`one ${phase} connection lost halfway is opened again, and the test ends as usual`, async () => {
       const s = serve();
       while (s.phases().at(-1) !== phase && clock.now < 10_000) await clock.advance(10);
       const live = sockets.filter((ws) => ws.url.endsWith(`/${phase}`) && ws.readyState === 1);
       assert.equal(live.length, 2);
       live[0]!.drop();
-      await clock.advance(5_000);
-      failed(s, "The connection closed early");
-      assert.equal(s.phases().at(-1), phase, "nothing ran after the failure");
-      assert.equal(live[1]!.readyState, 3);
+      await clock.advance(10_000);
+      assert.deepEqual(s.ends().map((e) => e.type), ["done"]);
+      assert.equal(sockets.filter((ws) => ws.url.endsWith(`/${phase}`)).length, phase === "upload" ? 4 : 3, "one more, and for upload the check");
+      assert.ok(sockets.every((ws) => ws.readyState === 3), "one was left open");
       assert.equal(clock.pending, 0);
     });
   }

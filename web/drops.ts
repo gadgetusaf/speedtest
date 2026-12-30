@@ -35,6 +35,8 @@ export interface Watch {
   drops: Drop[];
   /** A dropout that hasn't ended yet began here. */
   since?: number;
+  /** When the person said "It just froze". */
+  froze?: number[];
 }
 
 /** The device's clock, but one that is set back goes on from where it was. */
@@ -121,6 +123,12 @@ export class DropLog {
     this.woke = now;
     return true;
   }
+  /** The person pressed "It just froze". Two quick presses are one. */
+  froze(now: number): void {
+    const all = this.watch.froze ?? [];
+    if (all.length && now - all.at(-1)! < TWICE) return;
+    this.watch.froze = [...all, now].slice(-MAX_FROZE);
+  }
   get waiting(): number {
     return this.sent;
   }
@@ -151,6 +159,35 @@ export class DropLog {
   }
 }
 
+/** A freeze is matched with trouble up to this long before it. */
+const LOOK = 120_000;
+/** People press while it is still frozen, so a check under way counts too. */
+export const AFTER = 3000;
+const TWICE = 10_000;
+const MAX_FROZE = 100;
+
+/** The trouble nearest to a freeze: "now" if there is still no answer, null if none was seen. */
+export function seenAt(w: Watch, at: number): Drop | "now" | null {
+  if (w.since !== undefined && w.since <= at + AFTER) return "now";
+  const ago = (d: Drop) => Math.max(0, at - d.end);
+  const near = w.drops.filter((d) => d.start <= at + AFTER && d.end >= at - LOOK);
+  return near.sort((a, b) => ago(a) - ago(b) || +(a.kind === "spike") - +(b.kind === "spike"))[0] ?? null;
+}
+export function frozeText(w: Watch, at: number): string {
+  const d = seenAt(w, at);
+  if (d === "now") return "There is no answer right now.";
+  if (!d) return "No trouble seen here. It may have been the other side, the app, or something too short to see.";
+  const when = at - d.end < 1500 ? "just then" : `${lasted(at - d.end)} before`;
+  return d.kind === "dropout" ? `Your connection here dropped for ${lasted(d.end - d.start)}, ${when}.` : `Your ping jumped to ${Math.round(d.worst!)} ms, ${when}.`;
+}
+/** "3 of 5 freezes matched trouble here." `outages` are what the problem finder saw. */
+export function frozeCount(w: Watch, outages: { start: number; end: number }[] = []): string {
+  const all = w.froze ?? [];
+  if (!all.length) return "";
+  const hit = all.filter((at) => seenAt(w, at) || outages.some((o) => o.start <= at + AFTER && o.end >= at - LOOK)).length;
+  return `${hit} of ${all.length} ${all.length === 1 ? "freeze" : "freezes"} matched trouble here.`;
+}
+
 const KEY = "speedtest.watches";
 const MAX_WATCHES = 20;
 const MAX_DROPS = 300;
@@ -169,7 +206,8 @@ export function cleanWatches(from: unknown): Watch[] {
       if (d.kind === "spike") return num(d.worst) ? [{ kind: d.kind, start: d.start, end: d.end, worst: d.worst }] : [];
       return d.kind === "dropout" ? [{ kind: d.kind, start: d.start, end: d.end, ...(d.offline === true && { offline: true }) }] : [];
     });
-    return [{ start: w.start, end: w.end, pings: w.pings, usual: w.usual, paused: w.paused, drops: once(drops, (d) => d.start + d.kind).slice(-MAX_DROPS) }];
+    const froze = Array.isArray(w.froze) ? w.froze.filter((t) => num(t) && t >= w.start && t <= w.end + ASLEEP).slice(-MAX_FROZE) : [];
+    return [{ start: w.start, end: w.end, pings: w.pings, usual: w.usual, paused: w.paused, drops: once(drops, (d) => d.start + d.kind).slice(-MAX_DROPS), ...(froze.length && { froze }) }];
   });
   return once(watches, (w) => w.start);
 }

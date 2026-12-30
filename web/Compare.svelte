@@ -5,6 +5,7 @@
   /** Newest first; at least two. */
   let { entries }: { entries: Entry[] } = $props();
 
+  let open = $state(false);
   let first = $state<number | null>(null);
   let second = $state<number | null>(null);
   // A picked test may have been deleted, so fall back to the two newest.
@@ -13,8 +14,9 @@
   const rows = $derived(changes(before.result, after.result));
 </script>
 
-<details>
+<details bind:open>
   <summary>Compare two tests</summary>
+  {#if open}
   <div class="pick">
     <label>Before <select bind:value={() => before.at, (v) => (first = v)}>{#each entries as e (e.at)}<option value={e.at}>{optionText(e)}</option>{/each}</select></label>
     <label>After <select bind:value={() => after.at, (v) => (second = v)}>{#each entries as e (e.at)}<option value={e.at}>{optionText(e)}</option>{/each}</select></label>
@@ -35,6 +37,7 @@
       <p>Two single tests can differ by luck. To be sure, run a few before and after, give them names, and compare the names.</p>
     {/if}
   </div>
+  {/if}
 </details>
 
 <style>

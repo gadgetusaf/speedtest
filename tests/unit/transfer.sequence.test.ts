@@ -222,20 +222,20 @@ const broken: [string, (clock: Clock) => Answer, string][] = [
   ["an error status", () => () => new Response("busy", { status: 503 }), "Download failed: HTTP 503"],
   ["an answer without a body", () => () => new Response(null, { status: 204 }), "Download failed: HTTP 204"],
   ["a refused connection", () => async () => { throw new TypeError("Failed to fetch"); }, "Failed to fetch"],
-  ["a line cut halfway", (clock) => steady(clock, undefined, (c, stop) => {
-    clock.add("server", 705, () => (stop(), c.error(new TypeError("network error"))));
+  ["a line cut again and again", (clock) => steady(clock, undefined, (c, stop) => {
+    clock.add("server", 5, () => (stop(), c.error(new TypeError("network error"))));
   }), "network error"],
 ];
 for (const [name, answer, message] of broken) {
   test(`download: ${name} on one stream fails the test and stops the others`, async (t) => {
     const w = world(t, (clock) => {
       const good = steady(clock), bad = answer(clock);
-      return { download: (signal, n) => (n === 1 ? bad : good)(signal, n) };
+      return { download: (signal, n) => (n === 1 || n > 2 ? bad : good)(signal, n) };
     });
     let calls = 0;
-    const { error, at } = await w.clock.finish(measureDownload(session(), () => calls++));
+    const { error, at } = await w.clock.finish(measureDownload(session({ duration: 3 }), () => calls++));
     assert.equal(error?.message, message);
-    assert.ok(at < 800, `reported only at ${at} ms`);
+    assert.ok(at < (error instanceof TypeError ? 1_600 : 800), `reported only at ${at} ms`);
     assert.ok(w.of("download").every((r) => r.init.signal!.aborted), "a stream wasn't stopped");
     await assertQuiet(w, () => calls);
   });
@@ -530,14 +530,15 @@ test("sockets: a download counts every message and closes every socket at the en
   assert.equal(w.of("download").length, 0);
 });
 
-test("sockets: one that drops halfway fails the download and closes the rest", async (t) => {
+test("sockets: one that drops halfway is opened again, and the result stands", async (t) => {
   const w = world(t);
   const all = sockets(w);
   w.clock.add("server", 450, () => all[1]!.close());
-  const { error, at } = await w.clock.finish(measureDownload(session({ sockets: true }), () => {}));
-  assert.equal(error?.message, "The connection closed early");
-  assert.equal(at, 450);
-  assert.deepEqual(all.map((s) => s.readyState), [3, 3, 3]);
+  const feed = w.clock.add("server", 10, () => all.forEach((s) => s.readyState < 3 && s.onmessage?.({ data: new ArrayBuffer(1000) })), 10);
+  const { value } = await w.clock.finish(measureDownload(session({ sockets: true }), () => {}));
+  w.clock.timers.delete(feed);
+  assert.ok(value!.mbps > 0);
+  assert.deepEqual(all.map((s) => s.readyState), [3, 3, 3, 3]);
   await assertQuiet(w, () => all.length);
 });
 

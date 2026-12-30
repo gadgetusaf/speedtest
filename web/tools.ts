@@ -7,9 +7,12 @@ import type { Entry } from "./record.ts";
 
 /** The rows below the results, in this order. */
 export const TOOLS = {
+  guide: "What's wrong?",
   history: "Your tests",
   times: "When it's slow",
   wifi: "Wi-Fi check",
+  walk: "Wi-Fi walk",
+  device: "Is it this device?",
   monitor: "Drop monitor",
   finder: "Problem finder",
   repeat: "Repeat the test",

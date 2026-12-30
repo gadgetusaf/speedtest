@@ -2,11 +2,13 @@ import type { Result } from "../engine/index.ts";
 import { median } from "../engine/stats.ts";
 import { LOW_SHARE, type Plan } from "./plan.ts";
 import { speed } from "./format.ts";
+import { site } from "./site.ts";
 
 /** A limit to suggest: 70% of the plan, or of what is usual here. 0 if unknown. */
 export function suggestLimit(recent: Result[], plan: Plan): number {
   const full = plan.download || (recent.length ? median(recent.slice(0, 10).map((r) => r.download)) : 0);
-  const v = full * LOW_SHARE;
+  // Below what this server can deliver, or every test would be slow.
+  const v = Math.min(full, site.limits.download || Infinity) * LOW_SHARE;
   return v >= 10 ? Math.round(v) : +v.toFixed(v < 1 ? 2 : 1);
 }
 export const isSlow = (r: Result, limit: number) => limit > 0 && r.download < limit;

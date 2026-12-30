@@ -3,10 +3,12 @@
 # provider and internet, each cut for 3 and 10 seconds. In "silent", one public
 # service that is also the first name server never answers. In "loss-" 3% of pings
 # get lost at that place, and in "lag-" it adds 100 ms. In "loss-inside" that is the
-# line, but the router also drops a fifth of the pings to itself. Takes about a minute.
+# line, but the router also drops a fifth of the pings to itself. In "names-slow" the usual
+# name service takes 100 ms longer than the public ones, in "names-dead" it stops answering,
+# and in "names-blocked" the public ones never answer lookups. Takes about a minute.
 # Needs Docker and Go; changes nothing outside its containers.
 set -eu
-cuts=${CUTS:-home unplugged line beyond dns one silent loss- loss-home loss-line loss-beyond loss-inside lag-home lag-line lag-beyond}
+cuts=${CUTS:-home unplugged line beyond dns one silent loss- loss-home loss-line loss-beyond loss-inside lag-home lag-line lag-beyond names-slow names-dead names-blocked}
 
 if [ "${1:-}" != inside ]; then
   cd "$(dirname "$0")/../server"
@@ -57,6 +59,16 @@ if [ "$cut" = silent ]; then
   printf 'nameserver 8.8.8.8\nnameserver 9.9.9.9\n' >/etc/netns/home/resolv.conf
   at internet iptables -I INPUT -d 8.8.8.8 -j DROP
 fi
+case $cut in names-*)
+  # The usual service is at the provider here, and the public ones all answer lookups.
+  names="--address=/example.com/ --address=/www.google.com/192.0.2.1 --address=/www.wikipedia.org/192.0.2.1 --address=/www.apple.com/192.0.2.1"
+  at internet pkill dnsmasq; sleep 0.5
+  # shellcheck disable=SC2086
+  at internet dnsmasq --no-resolv --no-hosts --bind-interfaces --listen-address=1.1.1.1,8.8.8.8,9.9.9.9 $names
+  # shellcheck disable=SC2086
+  at provider dnsmasq --no-resolv --no-hosts --bind-interfaces --listen-address=203.0.113.1 $names
+  echo nameserver 203.0.113.1 >/etc/netns/home/resolv.conf ;;
+esac
 at home sysctl -qw net.ipv4.ping_group_range="0 2147483647"
 chown 1000 /results
 
@@ -102,8 +114,32 @@ case $cut in
     else echo "BAD  $cut"; cat /results.txt; fi
     exit ;;
 esac
+case $cut in
+  names-slow)
+    at provider tc qdisc add dev to-router root handle 1: prio
+    at provider tc qdisc add dev to-router parent 1:3 netem delay 100ms
+    at provider tc filter add dev to-router parent 1: protocol ip u32 match ip src 203.0.113.1/32 match ip sport 53 0xffff flowid 1:3 ;;
+  names-blocked) at provider iptables -I FORWARD -p udp --dport 53 -j DROP; at provider iptables -I FORWARD -p tcp --dport 53 -j DROP ;;
+esac
 $run /f/finder run -dir /results >/results.txt 2>&1 &
 sleep 26
+case $cut in names-*)
+  if [ "$cut" = names-dead ]; then
+    at provider iptables -I INPUT -p udp --dport 53 -j DROP; sleep 35
+    at provider iptables -D INPUT -p udp --dport 53 -j DROP; sleep 10
+  fi
+  pkill -TERM finder; wait || true
+  $run /f/finder export -dir /results -o /results/out.json >/dev/null
+  # Only one public service has had its turn by now.
+  case $cut in
+    names-slow) want='(.outages | length) == 0 and (.hours[-1].names.services | .[0][2] - .[1][2] >= 95 and .[0][2] <= 150 and .[1][1] == 0)' ;;
+    names-dead) want='[.outages[] | [.fault, .elsewhere]] == [["dns", "yes"]]' ;;
+    names-blocked) want='(.outages | length) == 0 and (.hours[-1].names.services | .[0][1] == 0 and .[1][:2] == [3, 3])' ;;
+  esac
+  if jq -e "$want" /results/out.json >/dev/null; then echo "ok   $cut"
+  else echo "BAD  $cut"; cat /results.txt; jq -c . /results/out.json; fi
+  exit ;;
+esac
 expected=
 lengths="3 10"
 [ "$cut" = dns ] && lengths=30 # lookups are only checked every 20 s

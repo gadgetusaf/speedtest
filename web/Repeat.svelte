@@ -18,9 +18,11 @@
     /** Runs a test; null if it didn't finish. */
     run: () => Promise<Entry | null>;
     active: boolean;
+    /** Why it stopped by itself, if it did. */
+    stopped: string;
     report: (s: State) => void;
   }
-  let { recent, crowded, plan, running, blocked, run, active = $bindable(), report }: Props = $props();
+  let { recent, crowded, plan, running, blocked, run, active = $bindable(), stopped = $bindable(), report }: Props = $props();
 
   const last = $derived(recent[0]?.result);
   let alerting = $state(false);
@@ -54,6 +56,7 @@
     done = failed = 0;
     slow = [];
     finished = false;
+    stopped = "";
   }
 
   // Checks the clock rather than counting, since computers sleep and browsers
@@ -88,14 +91,14 @@
     }
   }
   const count = $derived(`${done} ${done === 1 ? "test" : "tests"} done${failed ? `, ${failed} couldn't run` : ""}.`);
-  const status = $derived(active ? `${running ? "Testing now." : `Next test at ${time(Math.max(next, Date.now()))}.`} ${count}` : finished ? `Finished after ${HOURS} hours. ${count}` : "");
+  const status = $derived(active ? `${running ? "Testing now." : `Next test at ${time(Math.max(next, Date.now()))}.`} ${count}` : finished ? `Finished after ${HOURS} hours. ${count}` : stopped ? `${stopped} ${count}` : "");
   $effect(() => {
     const low = slow.at(-1);
     report({
       on: active ? "Repeating" : "",
       news: status ? `${status}${slow.length ? ` ${slow.length} below your limit.` : ""}` : "Every 15, 30 or 60 minutes, to see when it slows down",
       // The page itself says when a test runs.
-      say: finished ? status : low ? `Below your limit at ${time(low.at)}: ${speed(low.result.download)} Mbps.` : "",
+      say: finished || stopped ? status : low ? `Below your limit at ${time(low.at)}: ${speed(low.result.download)} Mbps.` : "",
     });
   });
 </script>

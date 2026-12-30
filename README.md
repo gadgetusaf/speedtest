@@ -3,8 +3,9 @@
 Tests download, upload and ping, including ping while the connection is busy.
 Results can be named, compared with your internet plan, repeated on a timer,
 shared as a link or image, exported, backed up and moved to another device. A guided check tells slow Wi-Fi
-from a slow provider, a drop monitor catches short outages, and a printable report
-shows when the connection is slow. It can be installed as an app and opens offline
+from a slow provider, a walk through your home finds bad Wi-Fi spots, two devices can be
+compared, a drop monitor catches short outages, and a printable report shows when the
+connection is slow. A short guide names the likeliest cause from all of that. It counts the data tests use, and can ask before passing a monthly limit. It can be installed as an app and opens offline
 to saved tests. [docs/wave-10.md](docs/wave-10.md) has the latest plan.
 
     npm install
@@ -12,7 +13,7 @@ to saved tests. [docs/wave-10.md](docs/wave-10.md) has the latest plan.
     npm run dev          # live-reloading page; needs `npm start` running too
     npm test             # unit tests
     npm run test:page    # uses the page in Chrome, about 2 min
-    npm run accuracy     # engine vs iperf3 on simulated links, about 50 s
+    npm run accuracy     # engine vs iperf3 on simulated links, about 50 s; add -- far for distant ones
 
 ## Running it with Docker
 
@@ -34,8 +35,13 @@ The other settings go in the same file, and are optional:
 
     BIND_IP=127.0.0.1                 # this machine's address to listen on
     PORT=8080                         # the port on that address
-    DAILY_GB=130
+    DAILY_GB=130                      # stop starting tests after this much data in a day
+    MAX_TESTS=10                      # tests at the same time
+    TESTS_PER_HOUR=30                 # per visitor
+    TRUST_PROXY=true                  # false only if visitors connect without a proxy
     HIDE_BUSY_PING=true               # if the proxy adds delay under load; see below
+    MAX_DOWNLOAD=930                  # the most this server can deliver, in Mbps; see below
+    MAX_UPLOAD=930
     SITE_NAME='Example Speed Test'    # instead of "Speed test", up to 40 characters
     ACCENT='#0a7d4f'                  # the Start button and icon; keep the quotes
     STATUS_ADDR=127.0.0.1:9090        # your private status page; see Monitoring
@@ -51,7 +57,7 @@ firewall lets only the proxy in; Docker's published ports bypass `ufw`.
 What the proxy must do is listed below.
 Set `PROXY_LOGS` to match all of its logs: the privacy policy shows it to visitors.
 
-With `docker run`, options go after the image name, such as `speedtest -tests-per-hour=60`:
+The limits are explained below. With `docker run`, options go after the image name, such as `speedtest -tests-per-hour=60`:
 
 | Option | Default | What it does |
 |---|---|---|
@@ -60,6 +66,7 @@ With `docker run`, options go after the image name, such as `speedtest -tests-pe
 | `-daily-gb` | no limit | Stops starting tests after this much data in a UTC day. Restarting resets the count. |
 | `-trust-proxy` | on | Reads visitors' addresses from `X-Forwarded-For`. Use `-trust-proxy=false` if visitors connect without a proxy, or they can fake their address and dodge the limits. |
 | `-hide-busy-ping` | off | Leaves out ping under load, its grade and the advice based on it. |
+| `-max-download`, `-max-upload` | unknown | The most Mbps a visitor can get through this server, proxy included. Results of 90% of that or more then read "at least". To find it, take the best of a few tests from a line that is surely faster, at a quiet time. Rather too high than too low: too low excuses real faults. |
 | `-site-name`, `-accent` | "Speed test", none | The site's name, and the color of the Start button and icon. |
 | `-metrics-addr` | off | Serves the status page and `/metrics` on another port, such as `:9090`. Never make that port public. |
 | `-operator`, `-contact`, `-hosting`, `-proxy-logs` | empty | Fill in the privacy policy at `/privacy`. Without `-proxy-logs`, it says a proxy may keep visitors' addresses. |
@@ -160,6 +167,35 @@ It also says in which hours pings got lost or slow, and where: at home, on the l
 beyond. To see where delay builds up while the connection is busy, run `./finder lag` and
 start a speed test when it says so. It takes a minute, and works without installing.
 
+After a day it also says if your usual name service is much slower than Cloudflare's, Google's
+or Quad9's, and when name lookups fail, if one of those still worked. Changing it isn't free:
+ad blockers, parental controls and company networks often work through the usual one.
+
+To get a message after an outage, set up alerts. They work with [ntfy](https://ntfy.sh), Slack,
+Discord and Home Assistant; other addresses get plain text:
+
+    ./finder alert                             # on Linux with sudo
+    docker exec -it finder /finder alert       # with Docker
+
+It asks for the address, sends a test message, and a running finder uses it within a minute.
+`./finder alert -off` stops the alerts and deletes the address.
+
+- During an outage nothing can be sent, so the message comes when the internet is back. Outages
+  under 2 minutes are left out; `-after=10m` changes that. If you watch your own site, you hear
+  after 2 minutes that it is down, and again when it is back.
+- There is at most one message every 15 minutes, with everything since the last one. If it can't
+  be sent, it is tried again for a day, also after a restart.
+- To hear about an outage while it lasts, or about a power cut, enter a second address when asked,
+  such as a check at [Healthchecks.io](https://healthchecks.io). The finder calls it every
+  5 minutes, and that service alerts you when the calls stop.
+- The address works like a password, so the finder never prints, logs or exports it. It is
+  kept in `alert.json` beside the results, where only the finder and administrators can read it.
+  It must start with `https://`, unless it is inside your home network.
+- The service learns your home's internet address and when the internet was out. Messages don't
+  contain names or addresses.
+
+Some things to know about the finder:
+
 - Slow pings on the line often come from big downloads or uploads at home. The finder can't see
   those, so they don't prove a fault of the provider. Lost pings are stronger evidence.
 - Use a cable if you can: over Wi-Fi it can't tell bad Wi-Fi from a broken router.
@@ -168,7 +204,11 @@ start a speed test when it says so. It takes a minute, and works without install
 - `-site=https://speedtest.example.com/healthz` after `install`, `run` or `check` also
   watches your own site.
 - It pings Cloudflare, Google and Quad9, which see your address, and looks up made-up names
-  under `example.com`. It uses about 15 MB a day, opens no port and sends results nowhere.
+  under `example.com`. It uses about 15 MB a day, opens no port and sends results nowhere,
+  unless you set up alerts.
+- To compare name services it looks up `www.google.com`, `www.wikipedia.org` and `www.apple.com`
+  every 5 minutes, at your usual service and one of those three. They see only these fixed
+  names, never what anyone visits. It doesn't do this on a VPN.
 - Results are updated once a minute and kept for 90 days.
 - The programs aren't signed. Downloaded with a browser instead of the commands above,
   macOS and Windows warn about them. `SHA256SUMS` beside the downloads has their checksums.

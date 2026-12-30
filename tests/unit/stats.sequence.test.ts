@@ -359,7 +359,7 @@ test("watchPing stopped between pings sends no more", async (t) => {
   assert.equal(result()?.count, 1);
 });
 
-test("watchPing stopped mid-ping cancels it and leaves it out of the result", async (t) => {
+test("watchPing stopped mid-ping cancels it and counts how long it had waited", async (t) => {
   const b = browser(t, (i) => ({ after: i === 0 ? 10 : 3_000 }));
   const stop = new AbortController();
   const result = watchPing(session(), stop.signal, () => true);
@@ -369,7 +369,7 @@ test("watchPing stopped mid-ping cancels it and leaves it out of the result", as
   await b.advance(5_000);
   assert.equal(b.state.open, 0);
   assert.equal(b.requests[1]!.signal.aborted, true);
-  assert.deepEqual(result(), { median: 10, min: 10, max: 10, jitter: 0, spikes: 0, count: 1 });
+  assert.deepEqual(result(), { median: 185, min: 10, max: 360, jitter: 175, spikes: 1, count: 2 });
 });
 
 test("watchPing that fails halfway keeps its earlier pings and raises no stray error", async (t) => {

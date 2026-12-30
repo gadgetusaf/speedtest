@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unicode"
@@ -25,6 +26,7 @@ computer at home that is always on, preferably connected by cable.
   finder run       watch until stopped, and save what it finds
   finder report    print what it found
   finder export    write what it found to a file, to open on the speed test page
+  finder alert     set up messages about outages, or stop them with -off
   finder install   start it now, and with this computer
   finder uninstall stop it and remove it, but keep the results
 
@@ -51,6 +53,8 @@ func start(args []string) error {
 	site := fs.String("site", "", "run, check, install: also watch this address, such as https://speedtest.example.com/healthz")
 	days := fs.Int("days", 30, "report: how many days to look back, up to 90")
 	out := fs.String("o", "finder-results.json", "export: the file to write, or - to print it")
+	after := fs.Duration("after", alertAfter, "alert: leave out outages shorter than this")
+	off := fs.Bool("off", false, "alert: stop the alerts and delete the address")
 	fs.Usage = func() {
 		fmt.Fprint(fs.Output(), usage)
 		fs.PrintDefaults()
@@ -74,9 +78,12 @@ func start(args []string) error {
 	if *dir != "" && installs {
 		return errors.New("an installed finder always uses its usual folder, so leave out -dir")
 	}
-	reads := command == "report" || command == "export"
+	reads := command == "report" || command == "export" || command == "alert"
 	if *dir == "" && (reads || command == "run" || command == "background") {
 		if err := elsewhere(); err != nil && reads {
+			if command == "alert" {
+				return errors.New("the installed finder keeps its settings private: use sudo to set up alerts")
+			}
 			return err
 		}
 		d, err := defaultDir()
@@ -102,6 +109,11 @@ func start(args []string) error {
 		return install(*site)
 	case "uninstall":
 		return uninstall()
+	case "alert":
+		if *off {
+			return removeAlerts(*dir, os.Stdout)
+		}
+		return setUpAlerts(context.Background(), *dir, *after, os.Stdin, os.Stdout)
 	case "background": // how Windows starts an installed one
 		return background(*dir, *site)
 	case "report":
@@ -153,8 +165,18 @@ func run(dir, site string) error {
 	s.say("Watching. Results are kept in %s", dir)
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	newWatcher(realProber{site}, s, site != "").run(ctx)
+	watchAndTell(ctx, realProber{site}, s, openAlerts(dir, s.say), site != "")
 	return nil
+}
+
+// watchAndTell runs the checks, and beside them the alerts.
+func watchAndTell(ctx context.Context, p prober, j journal, a *alerts, hasSite bool) {
+	told := &alerting{journal: j, alerts: a}
+	told.w = newWatcher(p, told, hasSite)
+	var wg sync.WaitGroup
+	wg.Go(func() { a.run(ctx) })
+	told.w.run(ctx)
+	wg.Wait()
 }
 
 // canPing tells apart a system that forbids pings from a network that is down.

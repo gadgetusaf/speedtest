@@ -147,6 +147,9 @@ func report(out io.Writer, r results, days int, now time.Time) {
 	for _, line := range troubles(hours, r.Hours) {
 		fmt.Fprintln(out, line)
 	}
+	for _, line := range namesText(hours, outages) {
+		fmt.Fprintln(out, line)
+	}
 	if sum.Rounds < settled {
 		fmt.Fprintln(out, "It has only just started, so it can't yet tell which steps it can check.")
 		return

@@ -1,6 +1,7 @@
 # Wave 10: eight chosen ideas
 
-Planned December 28, 2026, from the ideas the owner chose (see `ideas.md`). The first is built.
+Planned December 28, 2026, from the ideas the owner chose (see `ideas.md`). All eight are built;
+2 to 8 on December 29. See "What was built differently" at the end.
 
 **Order.** Folded tools comes first, even before the "What's wrong?" guide of Wave 9, as the
 guide's buttons open these rows. Then the rest of Wave 9 (guide, alerts), then 2 to 8 below.
@@ -9,13 +10,13 @@ They don't depend on each other, except that 6 and 7 use the limits from 2.
 | | Feature | Size | Changes |
 |---|---|---|---|
 | 1 | Folded tools (built) | medium | page |
-| 2 | "At least" speeds | medium | page, server setting |
-| 3 | Data guard | small | page |
-| 4 | Charts without color, high contrast | small | page |
-| 5 | "It just froze" button | small | page |
-| 6 | Is it this device? | small | page |
-| 7 | Walk-around Wi-Fi test | medium | page |
-| 8 | Name lookup speed | medium | finder, page |
+| 2 | "At least" speeds (built) | medium | page, server setting |
+| 3 | Data guard (built) | small | page |
+| 4 | Charts without color, high contrast (built) | small | page |
+| 5 | "It just froze" button (built) | small | page |
+| 6 | Is it this device? (built) | small | page |
+| 7 | Walk-around Wi-Fi test (built) | medium | page |
+| 8 | Name lookup speed (built) | medium | finder, page |
 
 ## 1. Folded tools (built)
 
@@ -49,7 +50,7 @@ opens in place. In a trial, the page went from 3,301 to 1,547 pixels high on a w
 - *Done when:* every tool works opened, closed and closed while running; the provider report
   prints; Undo stays in view on an iPhone; and all earlier browser checks still pass.
 
-## 2. "At least" speeds
+## 2. "At least" speeds (built)
 
 The owner sets the most a visitor can get through this server, proxy included:
 
@@ -72,7 +73,7 @@ deliver, so your line may be faster."
   each direction; nonsense settings stop the server with a clear message; and a site without the
   settings looks as it does today.
 
-## 3. Data guard
+## 3. Data guard (built)
 
 Under the start button: "About 1.2 GB per test at your last speed. 3.4 GB used for tests this month."
 
@@ -89,7 +90,7 @@ Under the start button: "About 1.2 GB per test at your last speed. 3.4 GB used f
 - *Done when:* finished, stopped and failed tests are counted within 10% of the server; a limit
   holds for single, repeated and Wi-Fi tests, also with two tabs open; and a new month starts at zero.
 
-## 4. Charts without color, high contrast
+## 4. Charts without color, high contrast (built)
 
 - **Upload is dashed**, download solid, in the lines and their legends. Bars side by side get
   a pattern in the upload bar.
@@ -105,7 +106,7 @@ Under the start button: "About 1.2 GB per test at your last speed. 3.4 GB used f
 - *Done when:* every chart can be read in a gray screenshot, light and dark; text reaches 7 to 1
   contrast in the high contrast setting; and an owner's own button color still works.
 
-## 5. "It just froze" button
+## 5. "It just froze" button (built)
 
 While the drop monitor watches, one large button: "It just froze". It answers at once:
 
@@ -126,7 +127,7 @@ While the drop monitor watches, one large button: "It just froze". It answers at
 - *Done when:* pretend sessions with each kind of trouble before, during and after a press get the
   right answer; two quick presses count once; and old sessions and backups still open.
 
-## 6. Is it this device?
+## 6. Is it this device? (built)
 
 Test the slow device twice. It then shows a QR code. Scan that with another device in the same spot,
 and test there twice. That one gives the verdict:
@@ -144,7 +145,7 @@ and test there twice. That one gives the verdict:
 - *Done when:* each verdict comes from made-up speeds; a damaged, old or hostile link does nothing
   but say so; and it works from a computer to an iPhone, which opens the link in Safari.
 
-## 7. Walk-around Wi-Fi test
+## 7. Walk-around Wi-Fi test (built)
 
 Start, walk through the home and tap a room's name on entering it, or type a new one. A large
 strip shows each reply as it comes. At the end the rooms are ranked:
@@ -169,7 +170,7 @@ strip shows each reply as it comes. At the end the rooms are ranked:
 - *Done when:* a made-up walk with one bad room, one gap between rooms and one internet hiccup is
   ranked right; and a real walk on an iPhone finds a spot the owner knows is bad.
 
-## 8. Name lookup speed
+## 8. Name lookup speed (built)
 
 The finder adds: "Looking up website names usually takes 48 ms at your usual service and 11 ms at
 Cloudflare. A faster one can make pages start sooner; you can change it in the router's settings."
@@ -202,3 +203,15 @@ Cloudflare. A faster one can make pages start sooner; you can change it in the r
 - Give the server's real limit for feature 2.
 - Walk through the home with a phone for feature 7.
 - Try feature 6 between a computer and a phone on the live site.
+
+## What was built differently
+
+- **It just froze:** real trouble shows at once. "No trouble seen" always waits 3 seconds, not only
+  while a check is under way, as the page can't see that. Freezes less than 10 seconds apart count once.
+- **Is it this device?** and the **Wi-Fi walk** are rows of their own, as they answer other questions
+  than the Wi-Fi check. "Both are about as slow" became "about as fast", which is true either way.
+- **Wi-Fi walk:** a visit is bad when at least 1 in 10 replies is slow, or slow ones fill a tenth of
+  the time. Trouble beside the router ends the comparison, and says so. The walk isn't saved.
+- **Data guard:** changing the day a month starts keeps the count, as use isn't known by day.
+- **Still to try by hand:** a walk with a phone in a home with a known bad spot, scanning a device's
+  code with an iPhone, and finding the server's real limit for the "at least" setting.

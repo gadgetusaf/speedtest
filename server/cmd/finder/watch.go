@@ -49,6 +49,8 @@ type outage struct {
 	// Offline means this computer had no network at all.
 	Offline bool `json:"offline,omitempty"`
 	VPN     bool `json:"vpn,omitempty"`
+	// Elsewhere is for failed name lookups: "yes" or "no" if a public service still answered.
+	Elsewhere string `json:"elsewhere,omitempty"`
 }
 
 // hour sums up the checks in one hour.
@@ -68,6 +70,8 @@ type hour struct {
 	ProviderPing float64 `json:"providerPing,omitempty"`
 	// Steps counts first pings while the internet worked, to find lag and loss.
 	Steps tally `json:"steps,omitzero"`
+	// Names compares the usual name service with the public ones.
+	Names nameHour `json:"names,omitzero"`
 }
 
 // ms is a time since 1970, or a length, in milliseconds, as the page uses.
@@ -115,6 +119,9 @@ type open struct {
 	// How many checks in a row blamed the home first, and when one no longer did.
 	homeFirst int
 	past      time.Time
+	// If a public name service still answered, once that is known.
+	elsewhere chan bool
+	helped    string
 }
 
 func (o *open) vote(f fault, now time.Time) {
@@ -143,7 +150,7 @@ func (o *open) close(end time.Time) outage {
 	if o.restarting() {
 		worst = atHome
 	}
-	return outage{Start: at(o.start), End: max(at(o.start), at(end)), Fault: worst, Offline: o.offline > 0 && worst == atHome, VPN: o.vpn}
+	return outage{Start: at(o.start), End: max(at(o.start), at(end)), Fault: worst, Offline: o.offline > 0 && worst == atHome, VPN: o.vpn, Elsewhere: o.heard()}
 }
 
 // journal is told what the watcher finds.
@@ -177,7 +184,9 @@ type watcher struct {
 	slow        [2]*slowCheck
 	cur         hour
 	times       timings
+	names       naming
 	saved       time.Time
+	cut         bool // the outage being closed ends where it was last seen, and may go on
 	toldNoIPv4  bool
 }
 
@@ -226,6 +235,8 @@ func (w *watcher) run(ctx context.Context) {
 
 // stop ends whatever is going on where it was last seen.
 func (w *watcher) stop(t time.Time) {
+	w.cut = true
+	defer func() { w.cut = false }()
 	w.endOutage(t)
 	w.endSlow(t)
 	w.endHour()
@@ -295,6 +306,7 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 		w.woke = start
 		w.discovered, w.saved = time.Time{}, time.Time{}
 		w.times = timings{} // it may be on another network now
+		w.names = naming{turn: w.names.turn}
 		gap = 0
 	}
 	w.lastRun = start
@@ -320,6 +332,7 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 	if s.net.router.IsValid() && s.net.router != w.routerAddr {
 		w.endHour()
 		w.times = timings{}
+		w.names = naming{turn: w.names.turn}
 		w.routerAddr, w.router = s.net.router, habit{}
 		w.providerAt, w.discovered, w.discovering = 0, time.Time{}, nil
 	}
@@ -354,6 +367,7 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 		if w.down == nil {
 			w.down = &open{start: middle(w.lastOK, start), votes: map[fault]int{}}
 			w.endSlow(w.down.start)
+			w.names.forget()
 			w.saved = time.Time{}
 		}
 		f := w.blame(s)
@@ -378,6 +392,7 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 		}
 		w.discover(start, s.net)
 		w.checkSlow(start)
+		w.compareNames(start, s.net.vpn)
 	}
 	if start.Sub(w.saved) >= time.Minute {
 		w.saved = start
@@ -488,6 +503,9 @@ func (w *watcher) checkSlow(now time.Time) {
 				} else if c.down == nil {
 					c.down = &open{start: c.failed, votes: map[fault]int{c.fault: 1}}
 					w.saved = time.Time{}
+					if c.fault == lookups {
+						w.askElsewhere(c.down)
+					}
 					w.j.say("%s", explain(c.fault, false))
 				}
 				if c.down != nil {
@@ -508,6 +526,9 @@ func (w *watcher) checkSlow(now time.Time) {
 
 // endSlow forgets slow checks under way, whose failures now mean something else.
 func (w *watcher) endSlow(t time.Time) {
+	was := w.cut
+	w.cut = true
+	defer func() { w.cut = was }()
 	for _, c := range w.slow {
 		if c == nil {
 			continue
@@ -564,6 +585,7 @@ func (w *watcher) summary() hour {
 	h := w.cur
 	h.RouterPing, h.InternetPing = median(w.times.pings[0]), median(w.times.public())
 	h.ProviderPing, h.Steps = median(w.times.pings[1]), w.times.tally()
+	h.Names = w.names.summary()
 	return h
 }
 
@@ -573,6 +595,7 @@ func (w *watcher) endHour() {
 	}
 	w.cur = hour{}
 	w.times.next()
+	w.names.endHour()
 }
 
 func median(v []float64) float64 {

@@ -1,19 +1,22 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
   import { dateTime, ms } from "./format.ts";
-  import { type Drop, lasted, type Watch, watchText } from "./drops.ts";
+  import { AFTER, type Drop, frozeCount, frozeText, lasted, seenAt, type Watch, watchText } from "./drops.ts";
+  import type { Found } from "./finder.ts";
   import { monitorNews, type State } from "./tools.ts";
   import type { FromMonitor, ToMonitor } from "./monitor.worker.ts";
 
   interface Props {
     /** Newest first. */
     watches: Watch[];
+    /** What the problem finder saw, if its results were opened. */
+    found: Found | null;
     onchange: (w: Watch[]) => void;
     /** A speed test fills the connection, which would look like trouble. */
     testing: boolean;
     report: (s: State) => void;
   }
-  let { watches, onchange, testing, report }: Props = $props();
+  let { watches, found, onchange, testing, report }: Props = $props();
 
   const HOURS = 12;
   let worker = $state.raw<Worker | null>(null);
@@ -70,6 +73,14 @@
   $effect(() => {
     if (worker) tell(testing ? "pause" : "resume");
   });
+  const pressed = $derived(shown?.froze?.at(-1));
+  /** Trouble is known at once; no trouble only after a check that is under way. */
+  const frozen = $derived(
+    !shown || pressed === undefined ? ""
+    : worker && !seenAt(shown, pressed) && shown.end < pressed + AFTER ? "Checking…"
+    : `${time(pressed)}: ${frozeText(shown, pressed)}`,
+  );
+  const outages = $derived(found?.outages.filter((o) => !o.offline) ?? []);
   const status = $derived(problem || (worker ? (testing ? "Paused during the speed test." : shown?.since && shown.start === started ? "No answer right now." : "Watching.") : ""));
   $effect(() => report({
     on: worker ? (testing ? "Paused" : "Watching") : "",
@@ -86,9 +97,16 @@
   <button class="quiet" bind:this={button} onclick={() => (worker ? stop() : start())}>{worker ? "Stop watching" : "Start watching"}</button>
   <span class="note" role="status">{status}</span>
 </div>
+{#if worker}
+  <div class="row">
+    <button class="quiet froze" disabled={testing || !started} onclick={() => tell("froze")}>It just froze</button>
+    <span role="status">{shown?.start === started ? frozen : ""}</span>
+  </div>
+  <p class="note">Press it when a call or game freezes, on this device or another one here. It checks every 2 seconds, so shorter losses are missed, and trouble at this site looks the same as trouble at home.</p>
+{/if}
 
 {#if shown}
-  <p>{watchText([shown])}{shown.usual ? ` Usual ping ${ms(shown.usual)} ms.` : ""}</p>
+  <p>{watchText([shown])}{shown.usual ? ` Usual ping ${ms(shown.usual)} ms.` : ""} {frozeCount(shown, outages)}</p>
   <div class="plot" bind:clientWidth={width}>
     <svg {width} height="44" role="img" aria-label="Timeline of dropouts and lag spikes. The list below has each one.">
       <rect class="base" y="14" {width} height="4" rx="2" />
@@ -117,7 +135,7 @@
   {#if watches.length > 1}
     <details>
       <summary>Earlier sessions ({watches.length - 1})</summary>
-      <ul>{#each watches.slice(1) as w (w.start)}<li>{dateTime(w.start)}: {watchText([w])}</li>{/each}</ul>
+      <ul>{#each watches.slice(1) as w (w.start)}<li>{dateTime(w.start)}: {watchText([w])} {frozeCount(w, outages)}</li>{/each}</ul>
     </details>
   {/if}
 {/if}
@@ -125,6 +143,7 @@
 <style>
   .note { font-size: 0.875rem; color: var(--ink-2); max-width: 46rem; }
   .row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin-block: 0.75rem; }
+  .froze { min-height: 3.5rem; padding-inline: 1.75rem; font-size: 1.125rem; font-weight: 600; }
   .plot { margin-top: 0.75rem; min-width: 0; }
   svg { display: block; }
   text { fill: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }

@@ -19,8 +19,10 @@
     backup: () => string;
     /** Adds a backup's tests and says what happened. */
     onrestore: (text: string) => string;
+    /** Someone picked this test from the list. */
+    onpick: (hash: string) => void;
   }
-  let { entries, current, crowded, onchange, backup, onrestore }: Props = $props();
+  let { entries, current, crowded, onchange, backup, onrestore, onpick }: Props = $props();
 
   const FIRST = 10;
   const MORE = 100;
@@ -115,7 +117,7 @@
     <tbody>
       {#each rows as e (e.at)}
         <tr class={{ current: e.at === current }}>
-          <th scope="row"><a data-at={e.at} href={toHash(e)} aria-current={e.at === current ? "true" : undefined}>{dateTime(e.at)}</a>{#if e.name}<span class="name">{e.name}</span>{/if}{#if crowded.has(e.at)}<span class="name">Other tests were running</span>{/if}</th>
+          <th scope="row"><a data-at={e.at} href={toHash(e)} onclick={(c) => { if (!c.metaKey && !c.ctrlKey && !c.shiftKey && !c.altKey) onpick(toHash(e)); }} aria-current={e.at === current ? "true" : undefined}>{dateTime(e.at)}</a>{#if e.name}<span class="name">{e.name}</span>{/if}{#if crowded.has(e.at)}<span class="name">Other tests were running</span>{/if}</th>
           <td>{speed(e.result.download)}</td>
           <td>{speed(e.result.upload)}</td>
           <td class="wide">{ms(e.result.ping.median)}</td>

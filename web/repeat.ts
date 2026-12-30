@@ -11,7 +11,10 @@ export function gb(n: number): string {
   return n < 0.01 ? "under 10 MB" : n < 0.995 ? `${Math.round(n * 100) * 10} MB` : `${n < 10 ? n.toFixed(1) : Math.round(n)} GB`;
 }
 
+/** "about 1.2 GB", or "under 10 MB", which needs no "about". */
+export const about = (n: number) => (n < 0.01 ? gb(n) : `about ${gb(n)}`);
+
 export function dataText(r: Result, minutes: number): string {
   const each = testGB(r);
-  return `At your last speeds, that's about ${gb(each)} a test, or ${gb((each * HOURS * 60) / minutes)} over ${HOURS} hours.`;
+  return `At your last speeds, that's ${about(each)} a test, or ${gb((each * HOURS * 60) / minutes)} over ${HOURS} hours.`;
 }

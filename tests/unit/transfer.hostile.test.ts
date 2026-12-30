@@ -315,15 +315,15 @@ test("download: data that starts just before the stall limit is measured from th
   assert.equal(end.ms, 9_900 + 1_500); // the wait, then warm-up and test in full
 });
 
-test("download: one broken stream of five ends the test with its own error", async () => {
+test("download: a stream of five that keeps breaking ends the test with its own error", async () => {
   const shown: number[] = [];
   const seen = serve({
     download: async ({ signal }, nth) => pieces(signal, (n) => {
-      if (nth === 3 && n === 60) throw new TypeError("network error on stream 4");
+      if (nth === 3 && n === 60 || nth > 4) throw new TypeError("network error on stream 4");
       return 1000;
     }),
   });
-  sameError(await download({ streams: 5 }, (v) => shown.push(v)), "network error on stream 4");
+  sameError(await download({ streams: 5, duration: 5 }, (v) => shown.push(v)), "network error on stream 4");
   const calls = shown.length;
   await advance(() => false, now + 3_000);
   assert.deepEqual([stillOpen(seen), shown.length - calls], [0, 0], "open streams, late updates");
@@ -394,14 +394,14 @@ function sockets(script: (ws: FakeSocket) => void) {
   return FakeSocket.all;
 }
 
-test("download: a socket the proxy cuts ends the test and closes the others", async () => {
+test("download: a socket the proxy keeps cutting ends the test and closes the others", async () => {
   serve({});
   const all = sockets((ws) => {
     add(() => ws.onmessage!({ data: new ArrayBuffer(1000) }), 5, 10);
-    if (all.length === 2) add(() => ws.onclose!(), 700);
+    if (all.length === 2 || all.length > 3) add(() => ws.onclose!(), all.length > 3 ? 1 : 100);
   });
-  sameError(await download({ sockets: true, streams: 3 }), "The connection closed early");
-  assert.deepEqual(all.map((ws) => [ws.url, ws.closed]), Array(3).fill(["ws://test/api/test/1/socket/download", true]));
+  sameError(await download({ sockets: true, streams: 3, duration: 5 }), "The connection closed early");
+  assert.deepEqual(all.map((ws) => [ws.url, ws.closed]), Array(6).fill(["ws://test/api/test/1/socket/download", true]));
 });
 
 test("download: a text message on the socket can't keep the test running forever", async () => {

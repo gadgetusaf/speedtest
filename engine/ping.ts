@@ -4,6 +4,8 @@ import type { Latency, Session } from "./types.ts";
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let count = 0;
+/** For the browser to record a request's timing. */
+const RECORD_MS = 30;
 
 /** Times one small request. */
 export async function probe(url: string, stop?: AbortSignal): Promise<{ rtt: number; body: string; protocol: string }> {
@@ -16,7 +18,7 @@ export async function probe(url: string, stop?: AbortSignal): Promise<{ rtt: num
   if (!res.ok) throw new Error(`Ping failed: HTTP ${res.status}`);
   const body = await res.text();
   const wall = performance.now() - start;
-  await sleep(30); // lets the timing entry get recorded
+  await sleep(RECORD_MS);
 
   // The browser's network timing leaves out script scheduling delays.
   const e = performance.getEntriesByName(new URL(url, location.href).href)[0] as PerformanceResourceTiming | undefined;
@@ -38,11 +40,27 @@ export async function measurePing(o: Session, onValue: (ms: number) => void): Pr
 /** Pings alongside a download once `ready`, until stopped. */
 export function watchPing(o: Session, stop: AbortSignal, ready: () => boolean): () => Latency | null {
   const rtts: number[] = [];
+  let asked = 0;
+  let stopped = 0;
+  stop.addEventListener("abort", () => (stopped = performance.now()), { once: true });
   void (async () => {
     while (!stop.aborted) {
-      if (ready()) rtts.push((await probe(o.test, stop)).rtt);
+      if (ready()) {
+        asked = performance.now();
+        // A failure that matters also stops the transfer, which reports it.
+        const answer = await probe(o.test, stop).catch(() => null);
+        if (stop.aborted) return;
+        asked = 0;
+        if (answer) rtts.push(answer.rtt);
+      }
       await sleep(70);
     }
-  })().catch(() => {}); // a real failure also stops the transfer, which reports it
-  return () => (rtts.length > 0 ? latency(rtts) : null);
+  })();
+  return () => {
+    if (rtts.length === 0) return null;
+    // The slowest is the likeliest to be still under way at the end. It took at
+    // least this long, and leaving it out would flatter the connection.
+    const waited = asked && stopped - asked - RECORD_MS;
+    return latency(waited > latency(rtts).median ? [...rtts, waited] : rtts);
+  };
 }

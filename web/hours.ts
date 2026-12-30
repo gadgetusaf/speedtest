@@ -2,6 +2,7 @@ import { groupBy } from "../engine/compat.ts";
 import { median } from "../engine/stats.ts";
 import { speed } from "./format.ts";
 import { alone, type Crowded } from "./crowded.ts";
+import { least } from "./limit.ts";
 import type { Entry } from "./record.ts";
 
 type Key = "download" | "upload";
@@ -46,10 +47,11 @@ function verdict(parts: { name: string; es: Entry[] }[], key: Key): { slow: bool
   return {
     slow: true,
     brief,
-    text: `${slow.name.toLowerCase()} (${hourName(range)} to ${hourName((range + 6) % 24)}) have ${Math.round(gap * 100)}% slower ${key} than ${fast.name.toLowerCase()}: usually ${speed(slow.mbps)} Mbps, not ${speed(fast.mbps)}`,
+    text: `${slow.name.toLowerCase()} (${hourName(range)} to ${hourName((range + 6) % 24)}) have ${Math.round(gap * 100)}% slower ${key} than ${fast.name.toLowerCase()}: usually ${speed(slow.mbps)} Mbps, not ${least(fast.mbps, key)}`,
   };
 }
 
+export const NO_SLOW = "No slow time of day stands out";
 /** Says when the connection is slow, or what is missing to tell. */
 export function slowTimes(entries: Entry[], crowded: Crowded): { enough: boolean; text: string; /** In a few words. */ brief: string } {
   const groups = groupBy(alone(entries, crowded), (e) => partOf(e.at));
@@ -60,5 +62,5 @@ export function slowTimes(entries: Entry[], crowded: Crowded): { enough: boolean
   const cap = (s: string) => s[0]!.toUpperCase() + s.slice(1);
   const names = parts.sort((a, b) => PARTS.indexOf(a.name) - PARTS.indexOf(b.name)).map((p) => p.name.toLowerCase()).join(", ");
   const text = [down, up].map((v) => cap(v.text) + ".").join(" ");
-  return { enough: true, brief: down.brief ?? up.brief ?? "No slow time of day stands out", text: down.slow || up.slow ? text : `No slow time of day stands out. ${text} Compared: ${names}.` };
+  return { enough: true, brief: down.brief ?? up.brief ?? NO_SLOW, text: down.slow || up.slow ? text : `No slow time of day stands out. ${text} Compared: ${names}.` };
 }

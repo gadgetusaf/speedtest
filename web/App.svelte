@@ -1,14 +1,21 @@
 <script lang="ts">
-  import { type Snippet, untrack } from "svelte";
+  import { type Snippet, tick, untrack } from "svelte";
   import { LoadError, RefusedError, runSpeedTest, type Latency, type Phase } from "../engine/index.ts";
   import { combine, restore, restoredText, type Saved, takeBack, toBackup } from "./backup.ts";
+  import { askText, type DataUse, loadData, movedGB, saveData, tooMuch } from "./data.ts";
+  import { type Device, fromHash as deviceFrom } from "./device.ts";
+  import DeviceCheck from "./DeviceCheck.svelte";
+  import DataForm from "./DataForm.svelte";
   import Finder from "./Finder.svelte";
   import { type Found, loadFound, merge, packFound, saveFound } from "./finder.ts";
   import { type Crowded, loadCrowded, saveCrowded } from "./crowded.ts";
+  import Guide from "./Guide.svelte";
+  import type { Go } from "./guide.ts";
   import Gauge from "./Gauge.svelte";
   import SpeedChart, { type Point } from "./SpeedChart.svelte";
   import Diagnosis from "./Diagnosis.svelte";
   import { diagnose, fair } from "./diagnose.ts";
+  import { atLimit, LIMITED } from "./limit.ts";
   import { dateTime, ms, refusalText, speed } from "./format.ts";
   import History from "./History.svelte";
   import Insights from "./Insights.svelte";
@@ -20,12 +27,15 @@
   import { cleanPlan, loadPlan, NO_PLAN, type Plan, planText, savePlan } from "./plan.ts";
   import PlanForm from "./PlanForm.svelte";
   import { compare, encode, type Entry, fromHash, load, rebase, save, settle, tidyName } from "./record.ts";
+  import { testGB } from "./repeat.ts";
   import Repeat from "./Repeat.svelte";
   import { site } from "./site.ts";
   import Share from "./Share.svelte";
   import ToolRow from "./Tool.svelte";
   import { finderNews, historyNews, loadOpen, saveOpen, type State, timesNews, type Tool, TOOLS } from "./tools.ts";
+  import { type KeptCheck, loadKept, saveKept } from "./wifi.ts";
   import WifiCheck from "./WifiCheck.svelte";
+  import WifiWalk from "./WifiWalk.svelte";
 
   const WARMUP = 2;
   const DURATION = 8;
@@ -44,6 +54,7 @@
   const readPlan = () => stored(() => loadPlan(localStorage), NO_PLAN);
   const readWatches = () => stored(() => loadWatches(localStorage), []);
   const readFound = () => stored(() => loadFound(localStorage), null);
+  const readData = (or: DataUse) => stored(() => loadData(localStorage), or);
   /** What was last read or saved, to tell what changed here from what another tab changed. */
   const disk = { history: readHistory(), crowded: [] as number[], plan: readPlan(), watches: readWatches(), found: readFound() };
   disk.crowded = [...readCrowded(disk.history)];
@@ -55,6 +66,8 @@
   let linked = $state.raw(fromHash(location.hash));
   /** A code in the address, to get another device's tests: undefined if there is none, null if broken. */
   let incoming = $state(takeCode());
+  /** Another device's speeds in the address, likewise. */
+  let other = $state.raw<Device | null | undefined>(takeDevice());
   let history = $state.raw(disk.history);
   let crowded = $state.raw<Crowded>(new Set(disk.crowded));
   let saveFailed = $state(false);
@@ -66,6 +79,13 @@
   let shared = $state(false);
   let plan = $state.raw(disk.plan);
   let repeating = $state(false);
+  let data = $state.raw(readData(loadData({ getItem: () => null })));
+  /** A question about the data limit, while it is on screen. */
+  let asking = $state.raw<{ text: string; answer: (yes: boolean) => void } | null>(null);
+  let dialog = $state<HTMLDialogElement>();
+  /** Why repeated tests stopped by themselves. */
+  let heldBack = $state("");
+  let kept = $state.raw(stored(() => loadKept(localStorage), null));
   let watches = $state.raw(disk.watches);
   let found = $state.raw(disk.found);
   let open = $state(stored(() => loadOpen(localStorage), loadOpen(null)));
@@ -76,6 +96,8 @@
   let online = $state(true);
   let abort: AbortController | null = null;
   let main = $state<HTMLButtonElement>();
+  let meter = $state<HTMLElement>();
+  let heading = $state<HTMLElement>();
 
   const running = $derived(phase !== null);
   const shown = $derived(running ? null : (linked ?? latest));
@@ -103,7 +125,7 @@
   const gauge = $derived(
     phase === "ping" ? { label: "Ping", value: live.ping ? ms(live.ping) : "–", unit: "ms" }
     : phase === "upload" ? { label: "Upload", value: speed(live.upload), unit: "Mbps" }
-    : phase === "download" || result ? { label: "Download", value: speed(speeds.download), unit: "Mbps" }
+    : phase === "download" || result ? { label: result && atLimit(result.download, "download") ? "Download, at least" : "Download", value: speed(speeds.download), unit: "Mbps" }
     : { label: "Ready", value: "0", unit: "Mbps" },
   );
 
@@ -117,10 +139,53 @@
     if (code !== undefined) window.history.replaceState(null, "", location.pathname + location.search);
     return code;
   }
+  function takeDevice() {
+    const d = deviceFrom(location.hash);
+    if (d !== undefined) window.history.replaceState(null, "", location.pathname + location.search);
+    return d;
+  }
   function onhashchange() {
+    const device = takeDevice();
+    if (device !== undefined) return void (other = device);
     const code = takeCode();
     if (code === undefined) linked = fromHash(location.hash);
     else incoming = code;
+  }
+
+  /** A picked test opens at the top, which may be far away from the list. */
+  async function showPicked(hash: string) {
+    if (running) return;
+    linked = fromHash(hash); // the address follows only after the click
+    await tick();
+    heading?.focus({ preventScroll: true }); // not there if this is the test just done
+    meter?.scrollIntoView();
+  }
+
+  async function openTool(tool: Tool) {
+    open[tool] = true;
+    await tick();
+    const row = document.getElementById(tool)?.closest("summary");
+    row?.focus({ preventScroll: true });
+    row?.scrollIntoView();
+  }
+  /** Where the guide's one button leads. */
+  async function follow(go: Go) {
+    if (go === "run") {
+      meter?.scrollIntoView();
+      if (!abort) toggle();
+    } else if (go === "plan") {
+      if (opened && !mine) clearLink(); // someone else's result has no plan
+      await tick();
+      const form = document.querySelector<HTMLDetailsElement>(".results details");
+      if (!form) return;
+      form.open = true;
+      form.querySelector("summary")?.focus({ preventScroll: true });
+      form.scrollIntoView({ block: "center" });
+    } else void openTool(go);
+  }
+  function keepCheck(k: KeptCheck) {
+    kept = k;
+    stored(() => saveKept(localStorage, k), undefined);
   }
 
   function hear(tool: Tool, s: State) {
@@ -132,6 +197,8 @@
   }
   const reports = {
     wifi: (s: State) => hear("wifi", s),
+    walk: (s: State) => hear("walk", s),
+    device: (s: State) => hear("device", s),
     monitor: (s: State) => hear("monitor", s),
     repeat: (s: State) => hear("repeat", s),
     move: (s: State) => hear("move", s),
@@ -199,6 +266,28 @@
     // While watching here, this happens at each ping, and the session on show stays.
     if (!states.monitor?.on) setWatches(watches, false);
     setFound(found, false);
+    data = readData(data);
+    kept = stored(() => loadKept(localStorage), kept);
+  }
+  function setData(d: DataUse) {
+    data = d;
+    stored(() => saveData(localStorage, d), undefined);
+  }
+  /** What the next test will use, in GB, if it goes like the last one. */
+  const each = $derived(history[0] ? testGB(history[0].result) : null);
+  /** Asks first if this many tests would pass the limit. */
+  async function allowed(tests: number): Promise<boolean> {
+    data = readData(data);
+    const need = (each ?? 0) * tests;
+    if (!tooMuch(data, need)) return true;
+    asking?.answer(false);
+    let mine: typeof asking = null;
+    const yes = await new Promise<boolean>((answer) => {
+      asking = mine = { text: askText(data, need, tests), answer };
+      void tick().then(() => dialog?.showModal());
+    });
+    if (asking === mine) asking = null;
+    return yes;
   }
 
   function rename(at: number, text: string) {
@@ -242,13 +331,19 @@
   }
 
   function toggle() {
-    if (!abort) return void run();
+    if (!abort) return void allowed(1).then((yes) => yes && !abort && run());
     repeating = false;
     abort.abort();
   }
   const runCheck = async (name: string) => ((await run(name)) ? latest : null);
   /** Repeated tests carry on the name given to the one before. */
   async function repeat(): Promise<Entry | null> {
+    data = readData(data);
+    if (tooMuch(data, each ?? 0)) { // nobody may be there to ask
+      repeating = false;
+      heldBack = `Stopped. ${askText(data, each ?? 0, 1)}`;
+      return null;
+    }
     const mine = round; // it may be stopped, and another begun, before this test ends
     if (!(await run(history.find((e) => e.at === mine.last)?.name))) return null;
     mine.last = latest?.at;
@@ -297,15 +392,23 @@
         : `The test couldn't finish (${(e as Error).message}). Check your connection and try again.`;
       return false;
     } finally {
+      // One that was stopped moved data too.
+      const used = latest ? testGB((latest as Entry).result) : movedGB(download) + movedGB(upload);
+      data = readData(data);
+      if (used > 0) setData({ ...data, used: data.used + used });
       phase = null;
       abort = null;
     }
   }
 
   const pingText = (p: Latency | null | undefined) => (p ? `${ms(p.median)} ms` : "–");
+  const speedRow = (name: string, key: "download" | "upload", note: string) => {
+    const held = result !== null && atLimit(result[key], key);
+    return { name, key, value: result ? `${held ? "At least " : ""}${speed(result[key])} Mbps` : "–", note: held ? LIMITED : note };
+  };
   const rows = $derived([
-    { name: "Download", key: "download", value: result ? `${speed(result.download)} Mbps` : "–", note: "Loading pages, streaming, getting files" },
-    { name: "Upload", key: "upload", value: result ? `${speed(result.upload)} Mbps` : "–", note: "Sending files, backups, your side of video calls" },
+    speedRow("Download", "download", "Loading pages, streaming, getting files"),
+    speedRow("Upload", "upload", "Sending files, backups, your side of video calls"),
     { name: "Ping", key: "", value: pingText(result?.ping), note: "Delay before anything responds, when idle" },
     ...(site.busyPing ? [
     { name: "Ping while downloading", key: "", value: pingText(result?.downloadPing), note: "The same delay with the connection busy" },
@@ -329,7 +432,7 @@
 
 <main>
   <h1>{site.name}</h1>
-  <section class="meter" aria-label="Test">
+  <section bind:this={meter} class="meter" aria-label="Test">
     <Gauge download={speeds.download} upload={speeds.upload} {...gauge} />
     <button bind:this={main} class={{ running }} onclick={toggle}>{running ? "Stop" : opened ? "Test my connection" : result || message ? "Run again" : "Start test"}</button>
     <p class="status" role="status">{status}</p>
@@ -338,10 +441,11 @@
         {#if shown && crowded.has(shown.at)}{CROWDED}{/if}
         {#if shared}This site's setup put the whole test on one connection, so fast speeds may read low{site.busyPing ? " and busy ping high" : ""}.{/if}
         {#if wasHidden}This page was in the background for part of the test, so the result may be low.{/if}
-      {:else if !running && !result}
+      {:else if !running && !result && each === null}
         Fast connections can use several GB of data per test.
       {/if}
     </p>
+    {#if !running && (each !== null || data.used || data.limit)}<DataForm {data} {each} onchange={setData} />{/if}
     {#if shown}{#key shown}<Share entry={shown} />{#if saved}<NameTest name={saved.name ?? ""} known={names} onchange={(name) => rename(saved.at, name)} />{/if}{/key}{/if}
   </section>
   {#if diagnosis}
@@ -352,7 +456,7 @@
   {/if}
   {#if opened && shown}
     <section class="chart" aria-labelledby="opened">
-      <h2 id="opened">{mine ? "Saved result" : "Shared result"}</h2>
+      <h2 id="opened" tabindex="-1" bind:this={heading}>{mine ? "Saved result" : "Shared result"}</h2>
       <p>{dateTime(shown.at)}</p>
       <p class="fine">
         {mine
@@ -386,25 +490,40 @@
     {#snippet tool(id: Tool, state: Partial<State> | undefined, children: Snippet)}
       <ToolRow {id} {state} bind:open={open[id]} onchoose={(now) => choose(id, now)} {children} />
     {/snippet}
+    {#snippet guided()}<Guide known={{ entries: history, crowded, plan, watches, found, wifi: kept }} busy={running || repeating} ongo={follow} />{/snippet}
     {#snippet tests()}
       {#if saveFailed}<p class="fine">This browser won't let the page save anything, so these will be gone when you close it.</p>{/if}
-      <History entries={history} {crowded} current={saved?.at ?? null} onchange={setHistory} backup={() => toBackup(everything())} onrestore={(text) => addBackup(text)?.text ?? restoredText(null, [])} />
+      <History entries={history} {crowded} current={saved?.at ?? null} onchange={setHistory} backup={() => toBackup(everything())} onrestore={(text) => addBackup(text)?.text ?? restoredText(null, [])} onpick={showPicked} />
     {/snippet}
     {#snippet times()}<Insights entries={history} {crowded} {plan} {watches} {found} />{/snippet}
-    {#snippet wifi()}<WifiCheck entries={history} {crowded} {plan} busy={running || repeating} {message} run={runCheck} stop={() => abort?.abort()} report={reports.wifi} />{/snippet}
-    {#snippet monitor()}<Monitor {watches} onchange={setWatches} testing={running} report={reports.monitor} />{/snippet}
+    {#snippet wifi()}<WifiCheck entries={history} {crowded} {plan} busy={running || repeating} {message} run={runCheck} {allowed} stop={() => abort?.abort()} keep={keepCheck} report={reports.wifi} />{/snippet}
+    {#snippet walk()}<WifiWalk {names} testing={running} oncheck={() => openTool("wifi")} report={reports.walk} />{/snippet}
+    {#snippet device()}<DeviceCheck bind:incoming={other} entries={history} {crowded} busy={running || repeating} {message} run={runCheck} {allowed} stop={() => abort?.abort()} report={reports.device} show={() => (open.device = true)} />{/snippet}
+    {#snippet monitor()}<Monitor {watches} {found} onchange={setWatches} testing={running} report={reports.monitor} />{/snippet}
     {#snippet finder()}<Finder {found} onchange={setFound} />{/snippet}
-    {#snippet repeated()}<Repeat recent={history} {crowded} {plan} {running} blocked={running} run={repeat} bind:active={repeating} report={reports.repeat} />{/snippet}
+    {#snippet repeated()}<Repeat recent={history} {crowded} {plan} {running} blocked={running} run={repeat} bind:stopped={heldBack} bind:active={repeating} report={reports.repeat} />{/snippet}
     {#snippet move()}<Move bind:incoming any={history.length > 0 || watches.length > 0 || found !== null} testing={running} backup={() => toBackup(everything())} look={lookAt} add={addBackup} report={reports.move} show={() => (open.move = true)} />{/snippet}
+    {@render tool("guide", { news: "Not sure where to start? Pick what bothers you" }, guided)}
     {@render tool("history", { news: historyNews(history) }, tests)}
     {#if history.length > 0 || found}{@render tool("times", { news: timesNews(history, crowded) }, times)}{/if}
     {@render tool("wifi", states.wifi, wifi)}
+    {@render tool("walk", states.walk, walk)}
+    {@render tool("device", states.device, device)}
     {@render tool("monitor", states.monitor, monitor)}
     {@render tool("finder", { news: finderNews(found) }, finder)}
     {@render tool("repeat", states.repeat, repeated)}
     {@render tool("move", states.move, move)}
     <p class="sr" role="status">{said}</p>
   </div>
+  {#if asking}
+    <dialog bind:this={dialog} aria-labelledby="ask" onclose={() => asking?.answer(dialog?.returnValue === "yes")}>
+      <p id="ask">{asking.text}</p>
+      <div>
+        <button class="quiet" onclick={() => dialog?.close("yes")}>Test anyway</button>
+        <button class="quiet" onclick={() => dialog?.close("no")}>Don't test</button>
+      </div>
+    </dialog>
+  {/if}
   <footer><a href="/privacy">Privacy policy</a></footer>
 </main>
 
@@ -417,8 +536,12 @@
   }
   h1 { font-size: 1.125rem; font-weight: 600; overflow-wrap: anywhere; }
   h2 { font-size: 0.9375rem; font-weight: 600; margin-bottom: 0.5rem; }
+  h2:focus { outline: none; }
   .tools { border-bottom: 1px solid var(--grid); }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  dialog { max-width: 26rem; padding: 1.25rem; border: 1px solid var(--axis); border-radius: 0.75rem; color: var(--ink); background: var(--surface); }
+  dialog::backdrop { background: rgb(0 0 0 / 0.5); }
+  dialog div { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 1rem; }
   footer { font-size: 0.875rem; color: var(--ink-2); }
   .meter { text-align: center; }
   button:not(.quiet) {
@@ -432,7 +555,7 @@
   .chart .quiet { margin-top: 1rem; }
   .compare { margin-bottom: 0.75rem; }
   .chart { background: var(--surface); padding: 1rem; border-radius: 0.75rem; align-self: start; }
-  dl > div { display: grid; grid-template-columns: 1fr auto; column-gap: 1rem; padding-block: 0.7rem; border-top: 1px solid var(--grid); }
+  dl > div { display: grid; align-content: start; grid-template-columns: 1fr auto; column-gap: 1rem; padding-block: 0.7rem; border-top: 1px solid var(--grid); }
   dt { display: flex; align-items: center; gap: 0.5rem; }
   dt i { width: 10px; height: 10px; border-radius: 50%; }
   i.download { background: var(--download); }

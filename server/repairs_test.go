@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -208,5 +209,27 @@ func TestStopsAtOnceWithATestRunning(t *testing.T) {
 	}
 	if status := <-waited; status != http.StatusNoContent {
 		t.Errorf("a page waiting to send got %d", status)
+	}
+}
+
+// The owner can say what this server can deliver, and the page is told.
+func TestDeliveryLimits(t *testing.T) {
+	page := []byte(`<meta name="limits" content="">`)
+	for _, c := range []struct {
+		c    Config
+		want string
+	}{
+		{Config{}, ""},
+		{Config{MaxDownload: 930}, "930,0"},
+		{Config{MaxDownload: 0.5, MaxUpload: 1e6}, "0.5,1000000"},
+	} {
+		if got := string(brandPage(page, c.c)); got != `<meta name="limits" content="`+c.want+`">` {
+			t.Errorf("%+v: %s", c.c, got)
+		}
+	}
+	for _, v := range []float64{-1, 1e7, math.NaN(), math.Inf(1)} {
+		if err := (&Config{MaxUpload: v}).tidyBrand(); err == nil {
+			t.Errorf("-max-upload=%v is allowed", v)
+		}
 	}
 }

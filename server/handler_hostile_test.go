@@ -356,7 +356,7 @@ func TestHostile_srvhandlerHostileRandomTransfers(t *testing.T) {
 	}
 }
 
-// A page that opens far too many transfers gets six; the rest are told so.
+// A page that opens far too many transfers gets eleven; the rest are told so.
 func TestHostile_srvhandlerHostileFlood(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := srvhandlerHostileNew(t, Config{})
@@ -368,15 +368,15 @@ func TestHostile_srvhandlerHostileFlood(t *testing.T) {
 			}()
 		}
 		synctest.Wait()
-		if len(done) != 34 {
-			t.Errorf("%d of 40 were refused, want 34", len(done))
+		if len(done) != 40-maxTransfers {
+			t.Errorf("%d of 40 were refused, want %d", len(done), 40-maxTransfers)
 		}
 		for range len(done) {
-			s.want("upload while six run", <-done, http.StatusTooManyRequests, "too many transfers in this test\n")
+			s.want("upload while all run", <-done, http.StatusTooManyRequests, "too many transfers in this test\n")
 		}
 		close(finish)
 		synctest.Wait()
-		s.counted("six uploads of a byte", test, 0, 6)
+		s.counted("uploads of a byte", test, 0, maxTransfers)
 	})
 }
 
@@ -390,7 +390,7 @@ func TestHostile_srvhandlerHostileDeadlines(t *testing.T) {
 	}{
 		{"a ping", "GET", "", 0, 30 * time.Second},
 		{"a late download", "GET", "/download?bytes=1", 0, 10 * time.Second}, // the test's last 10 s
-		{"a refused upload", "POST", "/upload", 6, 30 * time.Second},
+		{"a refused upload", "POST", "/upload", maxTransfers, 30 * time.Second},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {

@@ -36,6 +36,8 @@ type Config struct {
 	TrustProxy       bool
 	HideBusyPing     bool   // for proxies that add delay of their own under load
 	SiteName, Accent string // see tidyBrand
+	// The most a visitor can get through this server, in Mbps; 0 if unknown.
+	MaxDownload, MaxUpload float64
 	// Shown in the privacy policy.
 	Operator, Contact, Hosting string
 	ProxyLogs                  string // how long the proxy keeps visitors' addresses

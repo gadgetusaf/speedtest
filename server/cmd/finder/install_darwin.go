@@ -104,7 +104,7 @@ func handOver(dir string, give func(root *os.Root, name string) error) error {
 		return err
 	}
 	defer root.Close()
-	for _, name := range []string{".", "lock", logName, nowName} {
+	for _, name := range []string{".", "lock", logName, nowName, alertName, queueName} {
 		if err := give(root, name); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}

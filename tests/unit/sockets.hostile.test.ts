@@ -695,19 +695,19 @@ test("a ping failing halfway ends the test there, with the reason", async () => 
   assert.deepEqual(calls.filter((c) => /load$/.test(c)), []);
 });
 
-test("one socket cut off in the middle of a download ends the test and the others", async () => {
+test("a socket cut off in the middle of a download is opened again, and the test goes on", async () => {
   let downloads = 0;
   const { end, progress } = await runWorker({
     protocol: "h2",
     socket: (ws) => {
       working(ws);
-      if (ws.url.endsWith("/download") && ++downloads === 2) setTimeout(() => ws.drop(), 200);
+      if (ws.url.endsWith("/download") && ++downloads === 2) setTimeout(() => ws.drop(), 20);
     },
   });
-  assert.deepEqual(end, { type: "error", message: "The connection closed early", refusal: undefined });
-  assert.ok(progress.some((p) => p.progress.phase === "download"), "it had begun");
-  assert.ok(!progress.some((p) => p.progress.phase === "upload"), "no upload follows");
-  assert.deepEqual(FakeSocket.all.map((ws) => ws.readyState), [3, 3, 3]);
+  assert.equal(end.type, "done", end.message);
+  assert.ok(progress.some((p) => p.progress.phase === "upload"), "the upload follows");
+  assert.equal(downloads, 3);
+  assert.ok(FakeSocket.all.every((ws) => ws.readyState === 3), "one was left open");
 });
 
 test("a server that can't be told goodbye doesn't cost the result", async () => {

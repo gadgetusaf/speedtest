@@ -120,6 +120,9 @@ func uninstallNow() error {
 	if _, err := os.Stat(filepath.Join(dir, logName)); err == nil {
 		fmt.Printf("Its results are still in %s; delete that folder if you don't need them.\n", dir)
 	}
+	if _, err := os.Stat(filepath.Join(dir, alertName)); err == nil {
+		fmt.Printf("The address for outage alerts is still there too, in %s.\n", alertName)
+	}
 	return nil
 }
 

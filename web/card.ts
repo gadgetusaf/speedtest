@@ -1,5 +1,6 @@
 import { diagnose, type Level } from "./diagnose.ts";
 import { dateTime, ms, speed } from "./format.ts";
+import { atLimit } from "./limit.ts";
 import type { Entry } from "./record.ts";
 import { site } from "./site.ts";
 
@@ -55,8 +56,8 @@ export async function drawCard(entry: Entry): Promise<Blob> {
     const width = text(value, x - 4, 288, 104, INK, 600, "left", 300);
     text(unit, x + width + 8, 288, 30, INK_2);
   };
-  figure("Download", speed(r.download), "Mbps", PAD, "#338ced");
-  figure("Upload", speed(r.upload), "Mbps", 500, "#e76624");
+  figure(`Download${atLimit(r.download, "download") ? ", at least" : ""}`, speed(r.download), "Mbps", PAD, "#338ced");
+  figure(`Upload${atLimit(r.upload, "upload") ? ", at least" : ""}`, speed(r.upload), "Mbps", 500, "#e76624");
   if (site.busyPing) figure("Busy-ping grade", d.busy?.grade ?? "–", "", 900);
 
   const ping = d.busy ? `Ping ${ms(r.ping.median)} ms idle, ${ms(d.busy.ping)} ms when busy` : `Ping ${ms(r.ping.median)} ms`;

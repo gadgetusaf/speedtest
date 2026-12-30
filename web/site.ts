@@ -1,6 +1,11 @@
 const meta = (name: string) =>
   typeof document === "undefined" ? undefined : document.querySelector<HTMLMetaElement>(`meta[name="${name}"]`)?.content;
 
+function readLimits(text = ""): { download: number; upload: number } {
+  const [download, upload] = text.split(",").map((v) => (+v > 0 && +v < Infinity ? +v : 0));
+  return { download: download ?? 0, upload: upload ?? 0 };
+}
+
 /** How this copy of the site is set up. The server writes it into the page. */
 export const site = {
   name: meta("application-name") || "Speed test",
@@ -9,6 +14,8 @@ export const site = {
   /** False if something in front of the server adds delay of its own under load,
    * which would be blamed on the visitor's connection. */
   busyPing: meta("busy-ping") !== "hide",
+  /** The most this server can deliver, in Mbps; 0 if the owner didn't say. */
+  limits: readLimits(meta("limits")),
 };
 
 /** Black or white, whichever is easier to read on the color. */

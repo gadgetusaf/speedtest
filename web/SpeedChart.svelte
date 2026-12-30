@@ -128,9 +128,10 @@
 <style>
   .legend { display: flex; gap: 1.25rem; font-size: 0.875rem; color: var(--ink-2); }
   .legend span, .tip span { display: flex; align-items: center; gap: 0.4rem; }
-  i { width: 14px; height: 3px; border-radius: 2px; }
+  i { width: 24px; height: 3px; border-radius: 2px; }
   i.download { background: var(--download); }
-  i.upload { background: var(--upload); }
+  /* Dashed, so that color is never the only difference. */
+  i.upload { background: repeating-linear-gradient(90deg, var(--upload) 0 6px, transparent 6px 9px); }
   .plot { position: relative; margin-top: 0.5rem; min-width: 0; }
   svg { display: block; max-width: 100%; touch-action: pan-y; }
   text { fill: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
@@ -141,7 +142,7 @@
   .axis, .cross { stroke: var(--axis); }
   .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
   .line.download { stroke: var(--download); }
-  .line.upload { stroke: var(--upload); }
+  .line.upload { stroke: var(--upload); stroke-dasharray: 6 5; }
   .area { opacity: 0.1; }
   .area.download, circle.download { fill: var(--download); }
   .area.upload, circle.upload { fill: var(--upload); }

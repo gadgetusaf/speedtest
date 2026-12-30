@@ -454,11 +454,11 @@ func TestSequence_srvlimitsAtOnce(t *testing.T) {
 		}
 	})
 
-	t.Run("a test's rush of transfers gets exactly 6", func(t *testing.T) {
+	t.Run("a test's rush of transfers gets exactly what is allowed", func(t *testing.T) {
 		g := newRegistry(Limits{})
 		s := g.tests[srvlimitsSequenceBegin(t, g, "a", noon)]
-		if ok := srvlimitsSequenceAtOnce(30, func(int) bool { _, ok := g.transfer(s); return ok }); ok != 6 {
-			t.Errorf("%d transfers at once, want 6", ok)
+		if ok := srvlimitsSequenceAtOnce(30, func(int) bool { _, ok := g.transfer(s); return ok }); ok != maxTransfers {
+			t.Errorf("%d transfers at once, want %d", ok, maxTransfers)
 		}
 	})
 

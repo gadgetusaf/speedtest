@@ -12,8 +12,13 @@ services:
       - "${STATUS_ADDR:-127.0.0.1:0}:9090"
     command:
       - "-daily-gb=${DAILY_GB:-0}"
+      - "-max-tests=${MAX_TESTS:-10}"
+      - "-tests-per-hour=${TESTS_PER_HOUR:-30}"
+      - "-trust-proxy=${TRUST_PROXY:-true}"
       - "-hide-busy-ping=${HIDE_BUSY_PING:-false}"
       - "-metrics-addr=${STATUS_ADDR:+:9090}"
+      - "-max-download=${MAX_DOWNLOAD:-0}"
+      - "-max-upload=${MAX_UPLOAD:-0}"
       - "-site-name=${SITE_NAME:-}"
       - "-accent=${ACCENT:-}"
       - "-operator=${OPERATOR:-}"

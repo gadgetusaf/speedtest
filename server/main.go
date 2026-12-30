@@ -27,6 +27,8 @@ func main() {
 	dailyGB := flag.Float64("daily-gb", 0, "stop starting tests after this much data in a UTC day, in GB; 0 for no limit")
 	flag.BoolVar(&c.TrustProxy, "trust-proxy", true, "take visitors' addresses from X-Forwarded-For; turn off if visitors can connect without a proxy")
 	flag.BoolVar(&c.HideBusyPing, "hide-busy-ping", false, "leave out ping under load; for when a proxy in front adds delay of its own")
+	flag.Float64Var(&c.MaxDownload, "max-download", 0, "the most a visitor can download through this server, in Mbps; results near it read \"at least\" (default unknown)")
+	flag.Float64Var(&c.MaxUpload, "max-upload", 0, "the same for upload")
 	flag.StringVar(&c.SiteName, "site-name", "", "name shown on the page (default \"Speed test\")")
 	flag.StringVar(&c.Accent, "accent", "", "color of the Start button and icon, such as #0a7d4f")
 	flag.StringVar(&c.Operator, "operator", "", "who runs this site, for the privacy policy")

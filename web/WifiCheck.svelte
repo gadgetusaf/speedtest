@@ -3,9 +3,9 @@
   import type { Crowded } from "./crowded.ts";
   import type { Plan } from "./plan.ts";
   import { type Entry, MAX_NAME, tidyName } from "./record.ts";
-  import { gb, testGB } from "./repeat.ts";
+  import { about, testGB } from "./repeat.ts";
   import type { State } from "./tools.ts";
-  import { type Check, EACH, loadCheck, nearName, NEW_CHECK, roomName, saveCheck, wifiVerdict } from "./wifi.ts";
+  import { type Check, type KeptCheck, kindOf, EACH, loadCheck, nearName, NEW_CHECK, roomName, saveCheck, wifiVerdict } from "./wifi.ts";
 
   interface Props {
     entries: Entry[];
@@ -17,10 +17,14 @@
     message: string;
     /** Runs a test; null if it didn't finish. */
     run: (name: string) => Promise<Entry | null>;
+    /** Asks first if this many tests would pass a data limit. */
+    allowed: (tests: number) => Promise<boolean>;
     stop: () => void;
+    /** Remembers the answer for the guide. */
+    keep: (k: KeptCheck) => void;
     report: (s: State) => void;
   }
-  let { entries, crowded, plan, busy, message, run, stop, report }: Props = $props();
+  let { entries, crowded, plan, busy, message, run, allowed, stop, keep, report }: Props = $props();
 
   let check = $state.raw(read());
   let spot = $state<"near" | "far" | null>(null);
@@ -62,7 +66,14 @@
     say: verdict ? verdict.headline : failed ? failed.why : "",
   }));
 
+  let agreed = 0; // tests still covered by the last question about data
   async function measure(where: "near" | "far") {
+    if (agreed < EACH) {
+      const need = where === "near" && far.length < EACH ? EACH * 2 : EACH;
+      if (!(await allowed(need)) || busy || spot) return;
+      agreed = need;
+    }
+    agreed -= EACH;
     spot = where;
     failed = null;
     set({ [where]: [] });
@@ -75,12 +86,15 @@
       set({ [where]: [...check[where], e.at] });
     }
     spot = null;
+    // Not whenever it is worked out again, or two tabs would answer each other forever.
+    if (verdict && !failed) keep({ at: Math.max(...check.near, ...check.far), cable: check.cable, kind: kindOf(verdict), headline: verdict.headline });
     // The results above appear and push this down, which Safari doesn't make up for.
     await tick();
     (where === "near" ? room : outcome)?.scrollIntoView({ block: "center" });
   }
   async function restart() {
     failed = null;
+    agreed = 0;
     set(NEW_CHECK);
     // The button just pressed disappears, so move focus rather than lose it.
     await tick();
@@ -90,7 +104,7 @@
 </script>
 
 <p class="note">
-  Is it your Wi-Fi or your provider? Test in two spots with the same device to find out. Each spot takes {EACH} tests, about a minute.{last ? ` At your last speeds, all of it uses about ${gb(testGB(last) * EACH * 2)}.` : ""}
+  Is it your Wi-Fi or your provider? Test in two spots with the same device to find out. Each spot takes {EACH} tests, about a minute.{last ? ` At your last speeds, all of it uses ${about(testGB(last) * EACH * 2)}.` : ""}
 </p>
 <ol>
   <li>

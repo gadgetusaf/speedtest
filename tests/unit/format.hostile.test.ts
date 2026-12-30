@@ -277,7 +277,7 @@ async function styled(accent: string): Promise<Record<string, string>> {
   applyAccent({ setProperty: (k: string, v: string) => { set[k] = v; } } as unknown as CSSStyleDeclaration);
   return set;
 }
-const USUAL = { name: "Speed test", accent: "", busyPing: true };
+const USUAL = { name: "Speed test", accent: "", busyPing: true, limits: { download: 0, upload: 0 } };
 
 test("site: works in a worker, where there is no page to read", async () => {
   assert.deepEqual((await siteWith()).site, USUAL);

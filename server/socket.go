@@ -125,18 +125,19 @@ func frameHeader(op byte, size int) []byte {
 // readFrames reports data as it arrives, until the browser closes or breaks
 // the rules. The data is random, so there is no need to unmask it. Empty frames
 // are reported too, so that nothing can arrive without being counted. Firefox
-// pings when the network changes, and takes silence for a lost connection.
-func readFrames(r *bufio.Reader, w io.Writer, received func(int)) {
+// pings when the network changes, and takes silence for a lost connection. It
+// says whether the browser said goodbye, which deserves an answer.
+func readFrames(r *bufio.Reader, w io.Writer, received func(int)) (goodbye bool) {
 	buf := make([]byte, 64<<10)
 	pings := 0
 	for {
 		var h [14]byte
 		if _, err := io.ReadFull(r, h[:2]); err != nil {
-			return
+			return false
 		}
 		op, size, extra := h[0]&0x0f, uint64(h[1]&0x7f), 4 // the mask
 		if h[1]&0x80 == 0 {
-			return // browsers always mask
+			return false // browsers always mask
 		}
 		switch size {
 		case 126:
@@ -145,7 +146,7 @@ func readFrames(r *bufio.Reader, w io.Writer, received func(int)) {
 			extra += 8
 		}
 		if _, err := io.ReadFull(r, h[2:2+extra]); err != nil {
-			return
+			return false
 		}
 		switch size {
 		case 126:
@@ -155,24 +156,24 @@ func readFrames(r *bufio.Reader, w io.Writer, received func(int)) {
 		}
 		if op == opPing || op == opPong {
 			if pings++; pings > maxPings || size > 125 || h[0]&0x80 == 0 {
-				return
+				return false
 			}
 			data, mask := buf[:size], h[extra-2:extra+2]
 			if _, err := io.ReadFull(r, data); err != nil {
-				return
+				return false
 			}
 			for i := range data {
 				data[i] ^= mask[i%4]
 			}
 			if op == opPing {
 				if _, err := w.Write(append(frameHeader(opPong, len(data)), data...)); err != nil {
-					return
+					return false
 				}
 			}
 			continue
 		}
 		if op >= opClose || size > maxSent {
-			return
+			return op == opClose
 		}
 		if size == 0 {
 			received(0)
@@ -184,7 +185,7 @@ func readFrames(r *bufio.Reader, w io.Writer, received func(int)) {
 			}
 			size -= uint64(n)
 			if err != nil {
-				return
+				return false
 			}
 		}
 	}

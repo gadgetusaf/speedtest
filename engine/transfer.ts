@@ -11,6 +11,12 @@ const DOWNLOAD_BYTES = 1 << 30;
 // Safari reads each upload into memory first: bigger pieces cost gigabytes
 // across the streams and add pauses that understate fast links.
 const UPLOAD_BYTES = 4 << 20;
+// Each piece is followed by a wait for its answer. On a distant link that adds
+// up, so there they grow, unless something in between won't take them.
+const UPLOAD_MOST = 16 << 20;
+/** How often one stream may break in a transfer, and the first pause before it goes on. */
+const RETRIES = 3;
+const RETRY_MS = 250;
 
 type OnValue = (mbps: number, elapsedMs: number) => void;
 
@@ -19,16 +25,38 @@ export interface Transfer {
   ping: Latency | null;
 }
 /** What the server says about a test so far. */
-type Report = Sample & { crowded?: boolean };
+type Count = Sample & { crowded?: boolean };
 
-/** Runs `task` on parallel connections, forever, until aborted. */
-function runStreams(count: number, signal: AbortSignal, task: () => Promise<void>): Promise<never>[] {
+/** The server or something in between answered no. Asking again won't help. */
+class StatusError extends Error {}
+
+/** Runs a task on parallel connections, forever, until aborted. One that breaks
+ * is opened again: the time that takes is part of how the link performs. */
+function runStreams(count: number, signal: AbortSignal, stream: () => () => Promise<void>): Promise<never>[] {
   return Array.from({ length: count }, async () => {
-    for (;;) {
+    const task = stream();
+    for (let broken = 0; ; ) {
       signal.throwIfAborted();
-      await task();
+      try {
+        await task();
+      } catch (e) {
+        if (signal.aborted || e instanceof StatusError || ++broken > RETRIES) throw e;
+        await sleep(RETRY_MS * broken);
+      }
     }
   });
+}
+
+/** `probe`, asking again if the connection breaks. fetch says so with a TypeError. */
+async function report(test: string, signal: AbortSignal): Promise<{ rtt: number; body: string }> {
+  for (let broken = 0; ; ) {
+    try {
+      return await probe(test, signal);
+    } catch (e) {
+      if (signal.aborted || !(e instanceof TypeError) || ++broken > RETRIES) throw e;
+      await sleep(RETRY_MS * broken);
+    }
+  }
 }
 
 /** Notices time in which nothing here ran. Data didn't flow either, so it would
@@ -47,13 +75,13 @@ const INTERRUPTED = "it was interrupted, as when a device sleeps";
 export async function measureDownload(o: Session, onValue: OnValue): Promise<Transfer> {
   const stop = new AbortController();
   let bytes = 0;
-  const streams = runStreams(o.streams, stop.signal, async () => {
+  const streams = runStreams(o.streams, stop.signal, () => async () => {
     if (o.sockets) return socketDownload(o.test, stop.signal, (n) => (bytes += n));
     const res = await fetch(`${o.test}/download?bytes=${DOWNLOAD_BYTES}`, {
       cache: "no-store",
       signal: stop.signal,
     });
-    if (!res.ok || !res.body) throw new Error(`Download failed: HTTP ${res.status}`);
+    if (!res.ok || !res.body) throw new StatusError(`Download failed: HTTP ${res.status}`);
     const reader = res.body.getReader();
     for (;;) {
       const { done, value } = await reader.read();
@@ -97,14 +125,30 @@ export async function measureDownload(o: Session, onValue: OnValue): Promise<Tra
 export async function measureUpload(o: Session, onValue: OnValue): Promise<Transfer & { crowded: boolean }> {
   const stop = new AbortController();
   let crowded = false; // since the test began, so the last answer is the one that counts
-  const body = randomBlob(UPLOAD_BYTES);
-  const samples: Sample[] = [JSON.parse((await probe(o.test)).body)];
+  const all = randomBlob(UPLOAD_MOST);
+  const pieces = new Map([[UPLOAD_MOST, all]]);
+  for (let n = UPLOAD_BYTES; n < UPLOAD_MOST; n *= 2) pieces.set(n, all.slice(0, n));
+  let most = UPLOAD_MOST;
+  const first = await probe(o.test);
+  const samples: Sample[] = [JSON.parse(first.body)];
   const rtts: number[] = [];
 
-  const streams = runStreams(o.streams, stop.signal, async () => {
-    if (o.sockets) return socketUpload(o.test, stop.signal);
-    const r = await fetch(`${o.test}/upload`, { method: "POST", body, signal: stop.signal });
-    if (!r.ok) throw new Error(`Upload failed: HTTP ${r.status}`);
+  const streams = runStreams(o.streams, stop.signal, () => {
+    let size = UPLOAD_BYTES;
+    return async () => {
+      if (o.sockets) return socketUpload(o.test, stop.signal);
+      size = Math.min(size, most);
+      const begun = performance.now();
+      const r = await fetch(`${o.test}/upload`, { method: "POST", body: pieces.get(size)!, signal: stop.signal }).catch((e) => {
+        // Some refuse a big piece by hanging up.
+        if (size > UPLOAD_BYTES && !stop.signal.aborted) return null;
+        throw e;
+      });
+      if (r?.ok) {
+        if (performance.now() - begun < 10 * first.rtt) size *= 2;
+      } else if (size > UPLOAD_BYTES) most = UPLOAD_BYTES;
+      else throw new StatusError(`Upload failed: HTTP ${r!.status}`);
+    };
   });
   const pulse = new Pulse();
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -122,9 +166,9 @@ export async function measureUpload(o: Session, onValue: OnValue): Promise<Trans
     let asked = moved;
     while (elapsed(samples) < (o.warmup + o.duration) * 1000) {
       const warm = elapsed(samples) >= o.warmup * 1000;
-      const { rtt, body } = await probe(o.test, stop.signal);
+      const { rtt, body } = await report(o.test, stop.signal);
       pulse.beat(); // the timer may be later than this
-      const sample = JSON.parse(body) as Report;
+      const sample = JSON.parse(body) as Count;
       if (!Number.isFinite(sample.t) || !Number.isFinite(sample.bytes) || sample.bytes < samples.at(-1)!.bytes)
         throw new Error("The server sent a damaged report");
       // Some clocks stop while a computer sleeps, but not the server's.

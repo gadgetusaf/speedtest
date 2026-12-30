@@ -27,7 +27,7 @@ func TestPlist(t *testing.T) {
 func TestResultsAreHandedOver(t *testing.T) {
 	dir := t.TempDir()
 	outside := filepath.Join(t.TempDir(), "secret")
-	for _, p := range []string{filepath.Join(dir, "lock"), filepath.Join(dir, logName), filepath.Join(dir, "other"), outside} {
+	for _, p := range []string{filepath.Join(dir, "lock"), filepath.Join(dir, logName), filepath.Join(dir, alertName), filepath.Join(dir, queueName), filepath.Join(dir, "other"), outside} {
 		if err := os.WriteFile(p, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -43,12 +43,12 @@ func TestResultsAreHandedOver(t *testing.T) {
 		}
 		return err
 	}
-	if err := handOver(dir, give); err != nil || !slices.Equal(given, []string{".", "lock", logName, nowName}) {
+	if err := handOver(dir, give); err != nil || !slices.Equal(given, []string{".", "lock", logName, nowName, alertName, queueName}) {
 		t.Errorf("gave %q, %v", given, err)
 	}
 	given = nil
 	os.Remove(filepath.Join(dir, "lock"))
-	if err := handOver(dir, give); err != nil || !slices.Equal(given, []string{".", logName, nowName}) {
+	if err := handOver(dir, give); err != nil || !slices.Equal(given, []string{".", logName, nowName, alertName, queueName}) {
 		t.Errorf("without a lock: gave %q, %v", given, err)
 	}
 	given = nil

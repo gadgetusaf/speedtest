@@ -1,7 +1,7 @@
 import { groupBy } from "../engine/compat.ts";
 import { median } from "../engine/stats.ts";
 import { alone, type Crowded } from "./crowded.ts";
-import { speed } from "./format.ts";
+import { least } from "./limit.ts";
 import { days, partOf, PARTS, quarter } from "./hours.ts";
 import type { Entry } from "./record.ts";
 
@@ -49,7 +49,7 @@ function change(old: Entry[], now: Entry[], key: Key): string | null {
   const [low, high] = by < 0 ? [now, old] : [old, now];
   if (quarter(low, key, 0.75) >= quarter(high, key, 0.25)) return null;
   const how = by < 0 ? `${Math.round(-by * 100)}% slower ${key}` : by >= 1 ? `${key} ${(1 + by).toFixed(1)} times as fast` : `${Math.round(by * 100)}% faster ${key}`;
-  return `${how}, usually ${speed(is)} instead of ${speed(was)} Mbps`;
+  return `${how}, usually ${least(is, key)} instead of ${least(was, key)} Mbps`;
 }
 
 /** Compares the latest two months that can be, at the same times of day. */

@@ -1,6 +1,7 @@
 import type { Result } from "../engine/index.ts";
 import { ms, speed } from "./format.ts";
 import { CLOSE_SHARE, DIRECTIONS, LOW_SHARE, NO_PLAN, type Plan, share } from "./plan.ts";
+import { atLimit } from "./limit.ts";
 import { site } from "./site.ts";
 
 export type Grade = "A+" | "A" | "B" | "C" | "D" | "F";
@@ -117,7 +118,7 @@ const distant = (r: Result, busy: Diagnosis["busy"]) =>
   r.ping.median > GAME_PING.fair || (busy !== null && busy.added < 60 && busy.ping > GAME_PING.fair);
 
 /** Spikes over the whole test, or null if the connection was steady. */
-function unsteady(r: Result): { spikes: number; count: number; max: number } | null {
+export function unsteady(r: Result): { spikes: number; count: number; max: number } | null {
   const pings = [r.ping, r.downloadPing, r.uploadPing].filter((p) => p !== null);
   const sum = (key: "spikes" | "count") => pings.reduce((total, p) => total + p[key], 0);
   const spikes = sum("spikes");
@@ -154,8 +155,10 @@ function advise(r: Result, busy: Diagnosis["busy"], plan: Plan): Advice[] {
       detail: "High ping when idle usually means a long route: a VPN, a satellite link or a distant server.",
     });
   }
-  const low = DIRECTIONS.filter((key) => (share(r, plan, key) ?? 1) < LOW_SHARE);
-  const slow = DIRECTIONS.filter((key) => r[key] < (key === "download" ? UHD : CALL.good));
+  // Where this server is what held the test back, the line can't be judged.
+  const own = DIRECTIONS.filter((key) => !atLimit(r[key], key));
+  const low = own.filter((key) => (share(r, plan, key) ?? 1) < LOW_SHARE);
+  const slow = own.filter((key) => r[key] < (key === "download" ? UHD : CALL.good));
   const unknown = slow.filter((key) => !plan[key]);
   const short = slow.filter((key) => (share(r, plan, key) ?? 1) < CLOSE_SHARE);
   const about: Advice | null =

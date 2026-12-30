@@ -33,6 +33,8 @@
 <p class="title">Typical speed by month, at all hours, Mbps <span><i class="download"></i>Download</span> <span><i class="upload"></i>Upload</span></p>
 <div class="plot" bind:clientWidth={width}>
   <svg viewBox="0 0 {width} {HEIGHT}" preserveAspectRatio="xMinYMid" role="img" aria-label="Typical download and upload speed for each month, in Mbps. The table below has every value." onpointermove={onmove} onpointerdown={onmove} onpointerleave={() => (hover = null)}>
+    <!-- Striped, so that color is never the only difference. -->
+    <pattern id="stripes" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect class="upload" width="6" height="6" /><rect class="gap" width="2" height="6" /></pattern>
     {#each ticks as t (t)}
       <line class={t === 0 ? "axis" : "grid"} x1={M.left} x2={width - M.right} y1={y(t)} y2={y(t)} />
       <text class="ytick" x={M.left - 8} y={y(t)} dy="4">{t >= 10000 ? `${t / 1000}K` : t.toLocaleString("en-US")}</text>
@@ -71,7 +73,10 @@
   .axis { stroke: var(--axis); }
   .month { text-anchor: middle; }
   path.download, i.download { fill: var(--download); background: var(--download); }
-  path.upload, i.upload { fill: var(--upload); background: var(--upload); }
+  path.upload { fill: url(#stripes); stroke: var(--upload); }
+  rect.upload { fill: var(--upload); }
+  rect.gap { fill: var(--surface); }
+  i.upload { background: repeating-linear-gradient(45deg, var(--surface) 0 1.5px, var(--upload) 1.5px 4.5px); border: 1px solid var(--upload); }
   .title span { margin-left: 0.75rem; white-space: nowrap; }
   .title i { display: inline-block; width: 10px; height: 10px; margin-right: 0.4rem; border-radius: 2px; }
   .dim { opacity: 0.5; }

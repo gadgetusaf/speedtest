@@ -239,9 +239,34 @@ func (h hasty) SetDeadline(t time.Time) error {
 func (realProber) lookup() bool { return lookup(resolver) }
 
 func lookup(resolver *net.Resolver) bool {
+	return resolves(resolver, fmt.Sprintf("finder-%08x.example.com.", rand.Uint32()))
+}
+
+// publicResolvers ask one public service each, whatever this computer is set to.
+var publicResolvers = func() (all [len(publicServices)]*net.Resolver) {
+	for i, a := range publicServices {
+		all[i] = newResolver(func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, netip.AddrPortFrom(a, 53).String())
+		})
+	}
+	return all
+}()
+
+func (realProber) name(service int, name string) (time.Duration, bool) {
+	r := resolver
+	if service > 0 {
+		r = publicResolvers[service-1]
+	}
+	elapsed := stopwatch()
+	ok := resolves(r, name)
+	return elapsed(), ok
+}
+
+// resolves is true for any answer, even that there is no such name.
+func resolves(resolver *net.Resolver, name string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), slowWait)
 	defer cancel()
-	_, err := resolver.LookupNetIP(ctx, "ip4", fmt.Sprintf("finder-%08x.example.com.", rand.Uint32()))
+	_, err := resolver.LookupNetIP(ctx, "ip4", name)
 	var no *net.DNSError
 	return err == nil || errors.As(err, &no) && no.IsNotFound
 }

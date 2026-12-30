@@ -190,7 +190,7 @@ func join(a, b hour) hour {
 		At: a.At, Watched: a.Watched + b.Watched, Rounds: a.Rounds + b.Rounds, Lost: a.Lost + b.Lost,
 		Router: a.Router + b.Router, Provider: a.Provider + b.Provider, VPN: a.VPN + b.VPN,
 		RouterPing: mean(a.RouterPing, b.RouterPing), InternetPing: mean(a.InternetPing, b.InternetPing),
-		ProviderPing: mean(a.ProviderPing, b.ProviderPing), Steps: steps,
+		ProviderPing: mean(a.ProviderPing, b.ProviderPing), Steps: steps, Names: joinNames(a.Names, b.Names),
 	}
 }
 

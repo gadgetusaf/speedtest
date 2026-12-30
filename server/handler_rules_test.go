@@ -352,10 +352,10 @@ func TestRules_srvhandlerRulesUploadCutOff(t *testing.T) {
 func TestRules_srvhandlerRulesTransferPlaces(t *testing.T) {
 	s := srvhandlerRulesNew(Config{})
 	path, test := s.begin(t)
-	for range 5 {
+	for range maxTransfers - 1 {
 		s.reg.transfer(test)
 	}
-	// Each of these must give the sixth place back, however it ends.
+	// Each of these must give the last place back, however it ends.
 	for _, end := range []struct {
 		name string
 		room int
@@ -367,8 +367,8 @@ func TestRules_srvhandlerRulesTransferPlaces(t *testing.T) {
 		}
 	}
 	s.reg.transfer(test)
-	srvhandlerRulesAnswer(t, "seventh download", s.do("GET", path+"/download?bytes=10", nil), 429, "too many transfers in this test\n")
-	srvhandlerRulesAnswer(t, "seventh upload", s.do("POST", path+"/upload", strings.NewReader("x")), 429, "too many transfers in this test\n")
+	srvhandlerRulesAnswer(t, "one download more", s.do("GET", path+"/download?bytes=10", nil), 429, "too many transfers in this test\n")
+	srvhandlerRulesAnswer(t, "one upload more", s.do("POST", path+"/upload", strings.NewReader("x")), 429, "too many transfers in this test\n")
 	if got := test.received.Load(); got != 0 {
 		t.Errorf("a refused upload counted %d bytes", got)
 	}
@@ -655,7 +655,7 @@ func TestRules_srvhandlerRulesRunning(t *testing.T) {
 	defer client.CloseIdleConnections()
 
 	// The options that compose.yaml passes for this .env. One detail for the policy isn't enough.
-	public, private, stop := srvhandlerRulesRun(t, "-daily-gb=1.5", "-hide-busy-ping=false", "-site-name=", "-accent=", "-operator=Example Co", "-contact=", "-hosting=", "-proxy-logs=")
+	public, private, stop := srvhandlerRulesRun(t, "-daily-gb=1.5", "-max-tests=10", "-tests-per-hour=30", "-trust-proxy=true", "-hide-busy-ping=false", "-site-name=", "-accent=", "-operator=Example Co", "-contact=", "-hosting=", "-proxy-logs=")
 	t.Run("status page only on its own address", func(t *testing.T) {
 		if status, _ := srvhandlerRulesFetch(t, client, "GET", public+"/metrics"); status != 404 {
 			t.Errorf("/metrics on the public address: %d", status)

@@ -318,7 +318,7 @@ describe("ping", () => {
     assert.deepEqual(requests.map((r) => r.at - 1000), [0, 300, 600]);
   });
 
-  test("stopping drops the busy ping under way and sends no more", async () => {
+  test("stopping counts the busy ping under way for as long as it took, and sends no more", async () => {
     reply = (n) => ({ wall: n < 2 ? 10 + n : 400 });
     const stop = new AbortController();
     const result = watchPing(session(20), stop.signal, () => true);
@@ -326,7 +326,7 @@ describe("ping", () => {
     stop.abort();
     await pass(5000);
     assert.equal(requests.length, 3);
-    assert.deepEqual(result(), { median: 10.5, min: 10, max: 11, jitter: 0.5, spikes: 0, count: 2 });
+    assert.deepEqual(result(), { median: 11, min: 10, max: 249, jitter: 1, spikes: 1, count: 3 });
   });
 
   test("a failed busy ping keeps those before it", async () => {

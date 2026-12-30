@@ -10,6 +10,7 @@ import (
 	"image/png"
 	"math"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode"
@@ -29,12 +30,18 @@ const (
 	nameTag     = `name="application-name" content="` + defaultName + `"`
 	accentTag   = `name="accent" content=""`
 	busyPingTag = `name="busy-ping" content="show"`
+	limitsTag   = `name="limits" content=""`
 )
 
 var hexColor = regexp.MustCompile(`^#?([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$`)
 
-// tidyBrand checks the name and color, and puts them in one form.
+// tidyBrand checks what the page is told, and puts the name and color in one form.
 func (c *Config) tidyBrand() error {
+	for _, v := range []float64{c.MaxDownload, c.MaxUpload} {
+		if !(v >= 0 && v <= 1e6) { // also catches NaN
+			return errors.New("-max-download and -max-upload are speeds in Mbps, from 0 to 1000000")
+		}
+	}
 	c.SiteName = strings.TrimSpace(c.SiteName)
 	if c.SiteName == "" {
 		c.SiteName = defaultName
@@ -65,6 +72,10 @@ func brandPage(page []byte, c Config) []byte {
 	if c.HideBusyPing {
 		busy = "hide"
 	}
+	limits := ""
+	if c.MaxDownload > 0 || c.MaxUpload > 0 {
+		limits = strconv.FormatFloat(c.MaxDownload, 'f', -1, 64) + "," + strconv.FormatFloat(c.MaxUpload, 'f', -1, 64)
+	}
 	// One pass, so a name that looks like a tag isn't changed again.
 	return []byte(strings.NewReplacer(
 		titleTag, "<title>"+name+"</title>",
@@ -72,6 +83,7 @@ func brandPage(page []byte, c Config) []byte {
 		nameTag, `name="application-name" content="`+name+`"`,
 		accentTag, `name="accent" content="`+c.Accent+`"`,
 		busyPingTag, `name="busy-ping" content="`+busy+`"`,
+		limitsTag, `name="limits" content="`+limits+`"`,
 	).Replace(string(page)))
 }
 

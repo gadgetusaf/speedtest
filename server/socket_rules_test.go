@@ -226,13 +226,13 @@ func TestRules_srvsocketTransfersShareOneLimit(t *testing.T) {
 		h, g := srvsocketRulesHandler(Config{})
 		path, _ := srvsocketRulesTest(t, g)
 		first := srvsocketRulesOpen(t, h, path+"/socket/upload")
-		for i := range 5 {
+		for i := range maxTransfers - 1 {
 			defer srvsocketRulesOpen(t, h, path+[]string{"/socket/download", "/socket/upload"}[i%2]).Close()
 		}
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, srvsocketRulesRequest(path+"/socket/download"))
 		if w.Code != 429 || w.Body.String() != "too many transfers in this test\n" {
-			t.Errorf("the seventh: %d %q", w.Code, w.Body)
+			t.Errorf("one too many: %d %q", w.Code, w.Body)
 		}
 		first.Close() // without a goodbye
 		<-first.done

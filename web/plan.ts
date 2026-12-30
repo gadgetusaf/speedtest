@@ -1,4 +1,5 @@
 import type { Result } from "../engine/index.ts";
+import { atLimit } from "./limit.ts";
 
 /** Mbps the person pays for; 0 if they didn't say. */
 export interface Plan {
@@ -43,7 +44,7 @@ export const share = (r: Result, plan: Plan, key: "download" | "upload") => (pla
 export function planText(r: Result, plan: Plan): string | null {
   const parts = DIRECTIONS.flatMap((key) => {
     const s = share(r, plan, key);
-    return s === null ? [] : [`${Math.round(s * 100)}% of the ${key} speed`];
+    return s === null ? [] : [`${s < 1 && atLimit(r[key], key) ? "at least " : ""}${Math.round(s * 100)}% of the ${key} speed`];
   });
   return parts.length ? `You got ${parts.join(" and ")} you pay for.` : null;
 }

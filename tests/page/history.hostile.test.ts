@@ -48,8 +48,12 @@ const names = (p: Page) => p.eval(() => {
   return [...(t?.querySelectorAll("tbody tr") ?? [])].map((r) => [r.querySelector("th")!.textContent, r.querySelector("td:last-child")!.textContent]);
 });
 /** The comparison: the picked times, and its table or what it says instead. */
-const compared = (p: Page) => p.eval(() => {
+const compared = (p: Page) => p.eval(async () => {
   const d = [...document.querySelectorAll("details")].findLast((d) => d.querySelector("summary")!.textContent === "Compare two tests")!;
+  if (!d.open) { // it is filled only once it opens
+    d.querySelector("summary")!.click();
+    await new Promise((r) => setTimeout(r, 50));
+  }
   const pick = (name: string) => Number([...d.querySelectorAll("label")].find((l) => l.textContent!.startsWith(name))!.querySelector("select")!.value);
   return {
     before: pick("Before"), after: pick("After"),
@@ -119,6 +123,7 @@ test("markup in names is shown as text everywhere", async () => {
   const p = await start([entry(T, {}, img), entry(T - HOUR, {}, end), entry(T - 2 * HOUR, {}, "&lt;i&gt;&amp;")]);
   assert.deepEqual((await rows(p)).map((r) => r.notes), [[img], [end], ["&lt;i&gt;&amp;"]]);
   assert.deepEqual((await names(p)).map((n) => n[0]).sort(), ["&lt;i&gt;&amp;", end, img].sort());
+  await p.click("Compare two tests");
   const options = await p.eval(() => [...document.querySelectorAll("label")].filter((l) => l.textContent!.startsWith("Before ")).flatMap((l) => [...l.querySelectorAll("option")].map((o) => o.textContent!)));
   assert.equal(options.length, 3);
   for (const [i, name] of [img, end, "&lt;i&gt;&amp;"].entries()) assert.ok(options[i]!.endsWith(`, ${name}: 480 / 41.0 Mbps`), `option ${i}: ${options[i]}`);

@@ -353,13 +353,13 @@ func TestRulesRunningTest_srvlimits(t *testing.T) {
 }
 
 func TestRulesTransfers_srvlimits(t *testing.T) {
-	t.Run("six at once in each test", func(t *testing.T) {
+	t.Run("no more at once than allowed in each test", func(t *testing.T) {
 		g := newRegistry(Limits{})
 		a := g.tests[srvlimitsRulesBegin(t, g, "a", srvlimitsRulesNoon)]
 		b := g.tests[srvlimitsRulesBegin(t, g, "a", srvlimitsRulesNoon)]
-		for i := 1; i <= 8; i++ {
+		for i := 1; i <= maxTransfers+2; i++ {
 			release, ok := g.transfer(a)
-			if want := i <= 6; ok != want || (release != nil) != want {
+			if want := i <= maxTransfers; ok != want || (release != nil) != want {
 				t.Errorf("transfer %d: allowed %v, with release %v; want %v", i, ok, release != nil, want)
 			}
 		}
@@ -468,6 +468,8 @@ func TestRulesClientKey_srvlimits(t *testing.T) {
 	}{
 		{"the last of several headers", "10.0.0.1:1", []string{"203.0.113.9", "203.0.113.8, 198.51.100.7"}, "198.51.100.7"},
 		{"a home's IPv6 network, from the proxy", "10.0.0.1:1", []string{"2001:db8:1:2:ffff::9"}, "2001:db8:1:2::/64"},
+		{"IPv6 in brackets, without a port", "10.0.0.1:1", []string{"[2001:db8:1:2:ffff::9]"}, "2001:db8:1:2::/64"},
+		{"IPv6 in brackets, with a port", "10.0.0.1:1", []string{"[2001:db8:1:2:ffff::9]:443"}, "2001:db8:1:2::/64"},
 		{"IPv4 written as IPv6, from the proxy", "10.0.0.1:1", []string{"::ffff:198.51.100.7"}, "198.51.100.7"},
 		{"a network card's name is left out", "[fe80::1%eth0]:5000", nil, "fe80::/64"},
 		{"an address without a port", "192.0.2.1", nil, "192.0.2.1"},

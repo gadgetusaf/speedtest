@@ -1,6 +1,7 @@
 import type { Result } from "../engine/index.ts";
 import { median } from "../engine/stats.ts";
 import { speed } from "./format.ts";
+import { atLimit, least } from "./limit.ts";
 import { CLOSE_SHARE, DIRECTIONS, LOW_SHARE, type Plan } from "./plan.ts";
 import { tidyName } from "./record.ts";
 
@@ -38,6 +39,25 @@ export interface WifiVerdict {
   headline: string;
   notes: string[];
 }
+/** The room lost speed, or didn't, or there is no clear answer. */
+type Kind = "lost" | "same" | "unclear";
+const LOSES = "Your Wi-Fi loses speed";
+const SAME = "is about as fast as";
+export const kindOf = (v: WifiVerdict): Kind => (v.headline.startsWith(LOSES) ? "lost" : v.headline.includes(SAME) ? "same" : "unclear");
+
+/** The last answer, kept for the guide after the check itself is gone. */
+export interface KeptCheck { at: number; cable: boolean; kind: Kind; headline: string }
+const KEPT = "speedtest.wifi-result";
+export function loadKept(store: Pick<Storage, "getItem">): KeptCheck | null {
+  try {
+    const k = JSON.parse(store.getItem(KEPT) ?? "null") as Partial<KeptCheck> | null;
+    if (typeof k?.at !== "number" || !["lost", "same", "unclear"].includes(k.kind!) || typeof k.headline !== "string") return null;
+    return { at: k.at, cable: k.cable === true, kind: k.kind!, headline: k.headline.slice(0, 200) };
+  } catch {
+    return null;
+  }
+}
+export const saveKept = (store: Pick<Storage, "setItem">, k: KeptCheck) => store.setItem(KEPT, JSON.stringify(k));
 
 /** Null until both spots have enough tests. */
 export function wifiVerdict(near: Result[], far: Result[], check: Check, plan: Plan, crowded = false): WifiVerdict | null {
@@ -59,17 +79,18 @@ export function wifiVerdict(near: Result[], far: Result[], check: Check, plan: P
   const notes: string[] = [];
   let headline: string;
   if (lost.length) {
-    headline = `Your Wi-Fi loses speed on the way to “${room}”.`;
-    for (const c of lost) notes.push(`${c.key === "download" ? "Download" : "Upload"} is ${Math.round(c.loss * 100)}% lower there: ${speed(c.b)} Mbps, against ${speed(c.a)} ${first}.`);
+    headline = `${LOSES} on the way to “${room}”.`;
+    for (const c of lost) notes.push(`${c.key === "download" ? "Download" : "Upload"} is ${Math.round(c.loss * 100)}% lower there: ${speed(c.b)} Mbps, against ${least(c.a, c.key)} ${first}.`);
     notes.push("Try moving the router closer or into the open, or add a mesh unit or access point near that room.");
   } else if (unclear) {
     headline = "The tests varied too much to tell.";
     notes.push("Pause other downloads and streams, then test both spots again.");
   } else {
-    headline = `“${room}” is about as fast as ${check.cable ? "the cable" : "beside the router"}.`;
+    headline = `“${room}” ${SAME} ${check.cable ? "the cable" : "beside the router"}.`;
+    if (compared.some((c) => atLimit(c.a, c.key) && atLimit(c.b, c.key))) notes.push("Both spots reached about all this site's server can deliver, so a difference above that wouldn't show.");
     notes.push(check.cable ? "Wi-Fi isn't what's slowing you down there." : "Distance from the router isn't what's slowing you down there.");
   }
-  const under = (share: number) => DIRECTIONS.filter((key) => plan[key] > 0 && usual(near, key) / plan[key] < share);
+  const under = (share: number) => DIRECTIONS.filter((key) => plan[key] > 0 && usual(near, key) / plan[key] < share && !atLimit(usual(near, key), key));
   const parts = (keys: readonly ("download" | "upload")[]) => keys.map((key) => `${Math.round((usual(near, key) / plan[key]) * 100)}% of your plan's ${key} speed`).join(" and ");
   const low = under(LOW_SHARE);
   const short = under(CLOSE_SHARE);
@@ -78,7 +99,8 @@ export function wifiVerdict(near: Result[], far: Result[], check: Check, plan: P
     notes.push(`Even ${first} you got ${got}. ${check.cable ? "That points to your provider or the router itself, though this site's server can also be the limit." : "To see whether that's your provider, repeat the first step on a cable."}`);
   } else if (short.length) {
     notes.push(`You got ${parts(short)} ${first}. ${check.cable ? "That's a little under what you pay for, which is common." : "Wi-Fi often takes that much; a test on a cable would show what your provider delivers."}`);
-  } else if (DIRECTIONS.some((key) => plan[key] > 0)) notes.push(`You got close to your plan's speed ${first}, so your provider looks fine.`);
+  } else if (DIRECTIONS.some((key) => plan[key] > 0 && usual(near, key) / plan[key] < CLOSE_SHARE)) notes.push(`You got about all this site's server can deliver, so this can't show whether your provider gives you all of your plan.`);
+  else if (DIRECTIONS.some((key) => plan[key] > 0)) notes.push(`You got close to your plan's speed ${first}, so your provider looks fine.`);
   else notes.push("Enter your plan's speeds under Results to see whether your provider delivers them.");
   return { headline, notes };
 }

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { lasted } from "./drops.ts";
-  import { detailText, faultText, type Found, foundText, MAX_FINDER_FILE, merge, readFinderFile, placeText, SIDES, sideOf, since, troubles, troubleText } from "./finder.ts";
+  import { detailText, faultText, type Found, foundText, MAX_FINDER_FILE, merge, namesText, readFinderFile, placeText, type Side, SIDES, sideOf, since, troubles, troubleText } from "./finder.ts";
   import { dateTime } from "./format.ts";
 
   interface Props {
@@ -17,6 +17,8 @@
   const LISTED = 100;
   const LANE = 26;
   const LEFT = 112;
+  /** Where a mark sits in its lane, so that it isn't told by color alone. */
+  const SPOT: Record<Side, { y: number; height: number }> = { home: { y: 2, height: 10 }, provider: { y: 14, height: 10 }, other: { y: 10, height: 6 } };
   const PERIODS = [{ days: 1, name: "Last day" }, { days: 7, name: "Last 7 days" }, { days: 30, name: "Last 30 days" }, { days: 0, name: "Everything" }];
   let days = $state(30);
   let width = $state(600);
@@ -40,6 +42,7 @@
   const to = $derived(Math.max(found?.made ?? 0, from + 1));
   const x = $derived((at: number) => LEFT + ((Math.min(to, Math.max(from, at)) - from) / (to - from)) * (width - LEFT));
   const slow = $derived(shown && found ? troubleText(shown, found) : []);
+  const names = $derived(shown ? namesText(shown) : []);
   const lanes = $derived(shown && found && slow.length ? [
     { name: "Lost pings", what: "of pings lost", hours: troubles(shown, "loss", found) },
     { name: "Slow pings", what: "of pings slow", hours: troubles(shown, "lag", found) },
@@ -105,6 +108,10 @@
   }
 </script>
 
+{#snippet mark(side: Side)}
+  <svg class="mark" width="10" height="26" viewBox="0 0 10 26" aria-hidden="true"><rect class={side} width="10" y={SPOT[side].y} height={SPOT[side].height} rx="1.5" /></svg>
+{/snippet}
+
 <p class="note">
   The problem finder is a small free program for a computer at home that is always on. It checks your router, your provider and the internet every 2 seconds, day and night, and tells which one failed. <a href={GUIDE}>How to get it</a>
 </p>
@@ -128,7 +135,7 @@
           {#each stretches as w (w.from)}<rect class="watched" x={x(w.from)} y={LANE * i + 11} width={wide(w.from, w.to)} height="4" />{/each}
         {/each}
         {#each shown.outages as o (o.start + o.fault)}
-          <rect class={sideOf(o)} x={Math.min(width - wide(o.start, o.end), x(o.start))} y={LANE * SIDES.findIndex((s) => s.side === sideOf(o)) + 2} width={wide(o.start, o.end)} height="22" rx="1.5">
+          <rect class={sideOf(o)} x={Math.min(width - wide(o.start, o.end), x(o.start))} y={LANE * SIDES.findIndex((s) => s.side === sideOf(o)) + SPOT[sideOf(o)].y} width={wide(o.start, o.end)} height={SPOT[sideOf(o)].height} rx="1.5">
             <title>{dateTime(o.start)}, {lasted(o.end - o.start)}. {faultText(o)}</title>
           </rect>
         {/each}
@@ -136,7 +143,7 @@
           <text class="lane" y={LANE * (SIDES.length + i) + 17}>{l.name}</text>
           {#each stretches as w (w.from)}<rect class="watched" x={x(w.from)} y={LANE * (SIDES.length + i) + 11} width={wide(w.from, w.to)} height="4" />{/each}
           {#each l.hours as h (h.at)}
-            <rect class={h.side} x={Math.min(width - wide(h.at, h.at + 3_600_000), x(h.at))} y={LANE * (SIDES.length + i) + 2} width={wide(h.at, h.at + 3_600_000)} height="22" rx="1.5">
+            <rect class={h.side} x={Math.min(width - wide(h.at, h.at + 3_600_000), x(h.at))} y={LANE * (SIDES.length + i) + SPOT[h.side].y} width={wide(h.at, h.at + 3_600_000)} height={SPOT[h.side].height} rx="1.5">
               <title>{dateTime(h.at)}, for an hour. {pct(h.share)}{" "}{l.what}, {placeText(h.place)}</title>
             </rect>
           {/each}
@@ -145,14 +152,14 @@
         <text class="end" x={width} y={LANE * rows + 15}>{width < 480 ? new Date(to).toLocaleDateString() : dateTime(to)}</text>
       </svg>
     </div>
-    <p class="note">Gray lines show when it was watching.{#if bad.length}{" "}Colors show where: {#each SIDES as s (s.side)}<span class="key"><i class={s.side}></i>{s.name}</span>{" "}{/each}{/if}</p>
+    <p class="note">Gray lines show when it was watching.{#if bad.length}{" "}Position and color show where: {#each SIDES as s (s.side)}<span class="key">{@render mark(s.side)}{s.name}{s.side === "home" ? " (upper half)" : s.side === "provider" ? " (lower half)" : " (thin, in the middle)"}</span>{" "}{/each}{/if}</p>
   {/if}
   {#if events.length}
     <table>
       <thead><tr><th scope="col">Started</th><th scope="col">Where the problem was</th><th scope="col">Lasted</th></tr></thead>
       <tbody>
         {#each all ? events : events.slice(0, FIRST) as o (o.start + o.fault)}
-          <tr><th scope="row">{dateTime(o.start)}</th><td><i class={sideOf(o)}></i>{faultText(o)}</td><td>{lasted(o.end - o.start)}</td></tr>
+          <tr><th scope="row">{dateTime(o.start)}</th><td>{@render mark(sideOf(o))}{faultText(o)}</td><td>{lasted(o.end - o.start)}</td></tr>
         {/each}
       </tbody>
     </table>
@@ -166,13 +173,14 @@
         <thead><tr><th scope="col">Hour from</th><th scope="col">Where the problem was</th><th scope="col">Pings</th></tr></thead>
         <tbody>
           {#each bad.slice(0, LISTED) as h (h.at + h.what)}
-            <tr><th scope="row">{dateTime(h.at)}</th><td><i class={h.side}></i>{placeText(h.place).replace(/^./, (c) => c.toUpperCase())}</td><td>{pct(h.share)} {h.what.split(" ").at(-1)}</td></tr>
+            <tr><th scope="row">{dateTime(h.at)}</th><td>{@render mark(h.side)}{placeText(h.place).replace(/^./, (c) => c.toUpperCase())}</td><td>{pct(h.share)} {h.what.split(" ").at(-1)}</td></tr>
           {/each}
         </tbody>
       </table>
       {#if bad.length > LISTED}<p class="note">These are the latest {LISTED} of {bad.length}.</p>{/if}
     </details>
   {/if}
+  {#each names as line (line)}<p class="line">{line}</p>{/each}
   <p class="note">{detailText(shown)} Results up to {dateTime(found.made)}, saved only in this browser.</p>
 {/if}
 
@@ -191,17 +199,22 @@
   rect.home { fill: var(--at-home); }
   rect.provider { fill: var(--at-provider); }
   rect.other { fill: var(--ink-2); }
-  i { display: inline-block; width: 10px; height: 10px; margin-right: 0.5rem; border-radius: 2px; }
+  .mark { display: inline-block; height: 1.25em; margin-right: 0.5rem; vertical-align: -0.3em; }
   .line { margin-block: 0.4rem; max-width: 46rem; }
   .key { white-space: nowrap; margin-right: 0.5rem; }
-  .key i { margin-right: 0.3rem; }
+  .key .mark { margin-right: 0.3rem; }
   summary { cursor: pointer; padding-block: 0.4rem; font-size: 0.875rem; }
-  i.home { background: var(--at-home); }
-  i.provider { background: var(--at-provider); }
-  i.other { background: var(--ink-2); }
   table { width: 100%; max-width: 46rem; margin-block: 0.75rem; border-collapse: collapse; font-variant-numeric: tabular-nums; }
   th, td { padding: 0.35rem 0.4rem; text-align: left; font-weight: 400; border-bottom: 1px solid var(--grid); }
   th:first-child { padding-left: 0; }
   th:last-child, td:last-child { text-align: right; white-space: nowrap; }
   thead th { font-size: 0.875rem; color: var(--ink-2); }
+  @media (forced-colors: active) {
+    rect.home, rect.provider, rect.other { fill: CanvasText; }
+    .watched { fill: GrayText; }
+    text { fill: CanvasText; }
+  }
+  @media print {
+    rect.home, rect.provider, rect.other { fill: var(--ink); }
+  }
 </style>

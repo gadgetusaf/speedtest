@@ -230,7 +230,7 @@ on("a session grows in place, keeps its last words, and a new one goes on top", 
 
 on("history can be deleted only while not watching, and then all of it goes", { storage: saved(watch(), watch({ start: T - HOUR, end: T - 1000 })) }, async (p) => {
   await p.click("Start watching");
-  assert.deepEqual(await buttons(p), ["Stop watching"]);
+  assert.deepEqual(await buttons(p), ["Stop watching", "It just froze"]);
   await p.click("Stop watching");
   await p.click("Delete monitor history");
   assert.deepEqual(await buttons(p), ["Start watching"]);

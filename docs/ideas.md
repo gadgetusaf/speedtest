@@ -1,7 +1,7 @@
 # Ideas
 
 From a round of 20 idea workers on December 28, 2026. The owner decided on each one.
-None is built yet. The chosen ones are planned in `wave-10.md`.
+The chosen ones are all built; see `wave-10.md`.
 
 ## Chosen, in the suggested build order
 

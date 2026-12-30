@@ -1,5 +1,5 @@
 // Compares the engine with iperf3 over simulated links, about 50 s per set.
-// Usage: node scripts/accuracy.mjs [basic|fast|bloat|rough|http2] [chrome|firefox|simulator]
+// Usage: node scripts/accuracy.mjs [basic|fast|far|bloat|rough|http2] [chrome|firefox|simulator]
 // The simulator must already be booted; it runs one link at a time, so slower.
 import { execFile, spawn } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -21,6 +21,11 @@ const SETS = {
     { name: "Gigabit", down: 940, up: 940, rtt: 10 },
     { name: "2.5 Gig", down: 2350, up: 2350, rtt: 5 },
     { name: "Far gigabit", down: 940, up: 940, rtt: 100 },
+  ],
+  // Every upload's answer takes long to come back.
+  far: [
+    { name: "Far gigabit", down: 940, up: 940, rtt: 100 },
+    { name: "Farther", down: 500, up: 500, rtt: 250 },
   ],
   // The link queues data, so ping under load has a known right answer.
   bloat: [
@@ -56,7 +61,7 @@ const BROWSERS = {
 const [setName = "basic", browserName = "chrome"] = process.argv.slice(2);
 const links = SETS[setName]?.flatMap((l) => Array.from({ length: l.repeat ?? 1 }, () => ({ ...l })));
 const browser = BROWSERS[browserName];
-if (!links || !browser) throw new Error("Usage: accuracy.mjs [basic|fast|bloat|rough|http2] [chrome|firefox|simulator]");
+if (!links || !browser) throw new Error("Usage: accuracy.mjs [basic|fast|far|bloat|rough|http2] [chrome|firefox|simulator]");
 // Each set has its own ports, so different sets can run side by side.
 const base = 18000 + Object.keys(SETS).indexOf(setName) * 50 + Object.keys(BROWSERS).indexOf(browserName) * 300;
 

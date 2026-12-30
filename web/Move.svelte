@@ -2,6 +2,7 @@
   import { onDestroy, tick } from "svelte";
   import { Gate, LIFE, MoveError, newCode, readCode, receive, send, showCode, toLink } from "./move.ts";
   import { qr } from "./qr.ts";
+  import Qr from "./Qr.svelte";
   import type { State } from "./tools.ts";
 
   interface Props {
@@ -140,10 +141,7 @@
       <p>Scan this with the other device, or choose Receive there and type the code:</p>
       <p class="code">{showCode(step.code)}</p>
       {#if step.dots}
-        <svg viewBox="0 0 {step.dots.length + 8} {step.dots.length + 8}" role="img" aria-label="QR code that opens this page with the code above" shape-rendering="crispEdges">
-          <rect width="100%" height="100%" fill="#fff" />
-          <path d={step.dots.flatMap((row, y) => row.flatMap((on, x) => (on ? `M${x + 4} ${y + 4}h1v1h-1z` : []))).join("")} fill="#000" />
-        </svg>
+        <Qr dots={step.dots} label="QR code that opens this page with the code above" />
       {/if}
       {#if testing}<p class="note">Paused while a speed test runs. The code works again when it ends.</p>{/if}
       <p class="note">Keep this page open. The code works once, until {step.until}. Anyone who has it can get your tests, so use it only for your own device. If you use the installed app on an iPhone, type the code there, because scanning opens the browser.</p>
@@ -173,7 +171,6 @@
   [role="status"] { min-height: 1.5em; }
   .row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin-block: 0.75rem; }
   .code { margin-block: 0.5rem; font: 600 1.25rem ui-monospace, monospace; letter-spacing: 0.02em; }
-  svg { display: block; width: 14rem; max-width: 100%; margin-block: 0.75rem; border-radius: 0.5rem; }
   label { display: grid; gap: 0.4rem; max-width: 20rem; }
   input { min-width: 0; min-height: 2.5rem; padding: 0.4rem 0.6rem; font: 1rem ui-monospace, monospace; color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 0.5rem; }
 </style>

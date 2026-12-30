@@ -132,7 +132,7 @@ test("a new test joins an open report only once it has the chosen name", async (
   await speedTest(p, { download: 100 });
   assert.equal(await sum(p), one, "with a new test that has no name");
   assert.equal(await chosen(p, NAMES), "Desk");
-  await p.fill(".meter input", "Desk");
+  await p.fill(".meter input[list]", "Desk");
   assert.match(await sum(p), /^2 tests named “Desk”, Dec 15, 2026, 12:00 PM to Dec 16, 2026, 12:0\d PM /);
   assert.deepEqual((await table(p, "Mbps", REPORT))![0], ["Download", "–", "150", "100", "–"]);
   await p.close();
@@ -144,8 +144,8 @@ test("renaming the last test of the chosen name goes back to all tests, in the l
   await p.click(MAKE, TIMES);
   await p.fill(NAMES, "Desk");
   await p.eval((at) => document.querySelector<HTMLElement>(`[data-at="${at}"]`)!.click(), desk.at);
-  await p.until(() => document.querySelector(".meter input"));
-  await p.fill(".meter input", "Office");
+  await p.until(() => document.querySelector(".meter input[list]"));
+  await p.fill(".meter input[list]", "Office");
   assert.equal(await chosen(p, NAMES), "All");
   assert.deepEqual(await p.eval((s) => [...document.querySelector<HTMLSelectElement>(s)!.options].map((o) => o.text), NAMES), ["All", "Attic", "Office"]);
   assert.equal(await sum(p), `2 tests, Dec 14, 2026, 12:00 PM to Dec 15, 2026, 12:00 PM (America/New_York). Includes tests named “Office”, “Attic”, so differences may come from the place, not the time. ${FEW}`);

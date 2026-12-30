@@ -299,7 +299,7 @@ function styles() {
   return { set, style: { setProperty: (k: string, v: string) => void (set[k] = v) } as unknown as CSSStyleDeclaration };
 }
 
-const usual = { name: "Speed test", accent: "", busyPing: true };
+const usual = { name: "Speed test", accent: "", busyPing: true, limits: { download: 0, upload: 0 } };
 
 test("the page as shipped has the usual look", async (t) => {
   assert.deepEqual((await load(t, shipped)).site, usual);
@@ -324,14 +324,14 @@ test("a name left empty falls back to the usual one", async (t) => {
 test("a reload picks up new settings, and another drops them again", async (t) => {
   const mine = branded({ "application-name": "Lab net", accent: "#0a7d4f", "busy-ping": "hide" });
   assert.deepEqual((await load(t, shipped)).site, usual, "first load");
-  assert.deepEqual((await load(t, mine)).site, { name: "Lab net", accent: "#0a7d4f", busyPing: false }, "after setting them");
+  assert.deepEqual((await load(t, mine)).site, { name: "Lab net", accent: "#0a7d4f", busyPing: false, limits: { download: 0, upload: 0 } }, "after setting them");
   assert.deepEqual((await load(t, shipped)).site, usual, "after removing them");
 });
 
 test("an open page keeps its settings when its tags change under it", async (t) => {
   const { site } = await load(t, branded({ "application-name": "Lab net", accent: "#0a7d4f", "busy-ping": "hide" }));
   setPage(shipped);
-  assert.deepEqual({ ...site }, { name: "Lab net", accent: "#0a7d4f", busyPing: false });
+  assert.deepEqual({ ...site }, { name: "Lab net", accent: "#0a7d4f", busyPing: false, limits: { download: 0, upload: 0 } });
 });
 
 test("applying the site's color twice gives the same look as once", async (t) => {

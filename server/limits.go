@@ -19,7 +19,7 @@ const (
 	testLife     = 90 * time.Second // a test takes about 25 s, longer on slow links
 	idleAfter    = 5 * time.Second  // with no requests for this long, a test frees its place
 	quietAfter   = 25 * time.Second // with open transfers but nothing moving, it was probably cut off; one that runs asks something every 20 s or so
-	maxTransfers = 6                // per test; a browser opens 5
+	maxTransfers = 11               // per test; a browser opens 5, and again if they break before we notice
 	maxPerClient = 3                // tests at once; more would only slow each other down
 )
 
@@ -305,7 +305,7 @@ func clientKey(r *http.Request, trustProxy bool) string {
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
 	}
-	ip, err := netip.ParseAddr(host)
+	ip, err := netip.ParseAddr(strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")) // some proxies leave the brackets
 	if err != nil {
 		return host
 	}
