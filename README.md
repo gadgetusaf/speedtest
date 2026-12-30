@@ -35,7 +35,7 @@ name. `docker network ls` lists yours. If your proxy isn't in Docker, create one
 
 The other settings go in the same file, and are optional:
 
-    BIND_IP=127.0.0.1                 # this machine's address to listen on
+    BIND_IP=0.0.0.0                   # all of this machine's addresses; 127.0.0.1 for itself only
     PORT=8080                         # the port on that address
     DAILY_GB=130                      # stop starting tests after this much data in a day
     MAX_TESTS=10                      # tests at the same time
@@ -60,8 +60,10 @@ The other settings go in the same file, and are optional:
     LINK_DAYS=30                      # let visitors make short links, kept this long
 
 Point the proxy at `http://speedtest:8080`, or at `BIND_IP` and `PORT` if it isn't
-on that network. Don't use a public address or `0.0.0.0` for `BIND_IP` unless a
-firewall lets only the proxy in; Docker's published ports bypass `ufw`.
+on that network. The site listens on all addresses unless you set `BIND_IP`. Anyone who
+reaches it without the proxy can fake their address, and so dodge the limits and the block
+list. Set `BIND_IP=127.0.0.1` if the proxy is on that network, or have your host's firewall
+let only the proxy in; Docker's published ports bypass `ufw`.
 What the proxy must do is listed below.
 Set `PROXY_LOGS` to match all of its logs: the privacy policy shows it to visitors.
 
@@ -128,6 +130,10 @@ last restart and since counting began. It has no password. The safest address is
 from your computer with
 
     ssh -L 9090:127.0.0.1:9090 you@your-server      # then open http://127.0.0.1:9090
+
+`STATUS_ADDR=0.0.0.0:9191` opens it on all addresses, at `http://your-server:9191`. Anyone can then
+read the status page unless a firewall stops them, and your password for the other pages travels
+unprotected. If you do this, let only your own address in.
 
 A VPN address also works, but if the VPN isn't up when Docker starts, Docker can't
 use the address and **the whole site stays down**. Other containers on the proxy's

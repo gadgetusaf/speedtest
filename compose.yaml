@@ -6,9 +6,11 @@ services:
     build: .
     restart: unless-stopped
     ports:
-      # Only the proxy should be able to reach this: anyone else could fake their address.
-      - "${BIND_IP:-127.0.0.1}:${PORT:-8080}:8080"
-      # The owner's status page. Without STATUS_ADDR nothing answers on this port.
+      # On all of this machine's addresses. Let a firewall keep others than the proxy out, or set
+      # BIND_IP=127.0.0.1: whoever gets past the proxy can fake their address.
+      - "${BIND_IP:-0.0.0.0}:${PORT:-8080}:8080"
+      # The owner's pages. Without STATUS_ADDR nothing answers on this port. 0.0.0.0:9191 is all
+      # addresses, but there is no HTTPS, and the status page has no password.
       - "${STATUS_ADDR:-127.0.0.1:0}:9090"
     command:
       - "-daily-gb=${DAILY_GB:-0}"
