@@ -1,0 +1,168 @@
+package main
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"errors"
+	"io"
+	"maps"
+	"net/http"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Short share links. Each stores one packed result, exactly as the long link has
+// it, until its time is over or the browser that made it says so.
+
+const (
+	maxLinks     = 10_000
+	linksPerHour = 20 // per visitor
+	maxLinkDays  = 365
+	linksFile    = "links.json"
+)
+
+// Only a packed result fits: see encode in web/record.ts, which checks it again
+// when it is opened. So nobody can keep anything else here.
+var packedResult = func() *regexp.Regexp {
+	n := `\d{1,9}(\.\d{1,2})?`
+	ping := n + `(,` + n + `){5}`
+	return regexp.MustCompile(`^1_[0-9a-z]{1,9}_` + n + `_` + n + `_` + ping + `_(n|` + ping + `)_(n|` + ping + `)$`)
+}()
+
+type link struct {
+	Result string    `json:"result"`
+	Key    string    `json:"key"` // SHA-256 of what may delete it
+	Until  time.Time `json:"until"`
+}
+
+type links struct {
+	*saved[link]
+	days    int
+	mu      sync.Mutex
+	buckets map[string]bucket // by visitor; in memory only
+}
+
+func openLinks(dir string, days int) (*links, error) {
+	if days < 1 || days > maxLinkDays {
+		return nil, errors.New("-link-days must be from 1 to 365")
+	}
+	s, err := openSaved[link](dir, linksFile)
+	if err != nil {
+		return nil, err
+	}
+	l := &links{saved: s, days: days, buckets: map[string]bucket{}}
+	l.sweep(time.Now())
+	return l, nil
+}
+
+func (l *links) sweep(now time.Time) {
+	if l == nil {
+		return
+	}
+	// A shorter time set since then holds for older links too.
+	last := now.AddDate(0, 0, l.days)
+	l.drop(func(_ string, x link) bool { return !now.Before(x.Until) })
+	early := false
+	for _, x := range l.now() {
+		early = early || x.Until.After(last)
+	}
+	if early {
+		l.change(func(m map[string]link) error {
+			for k, x := range m {
+				if x.Until.After(last) {
+					x.Until = last.UTC()
+					m[k] = x
+				}
+			}
+			return nil
+		})
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	maps.DeleteFunc(l.buckets, func(c string, _ bucket) bool { return refill(l.buckets, c, linksPerHour, now).tokens >= linksPerHour })
+}
+
+// allowed counts one more link for a visitor, if they may have it.
+func (l *links) allowed(client string, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	b := refill(l.buckets, client, linksPerHour, now)
+	ok := b.tokens >= 1-1e-6
+	if ok {
+		b.tokens--
+	}
+	l.buckets[client] = b
+	return ok
+}
+
+func fingerprint(key string) string {
+	sum := sha256.Sum256([]byte(key))
+	return hex.EncodeToString(sum[:])
+}
+
+var errLinksFull = errors.New("no room for more links")
+
+func (l *links) add(result string, now time.Time) (code, key string, until time.Time, err error) {
+	code, key = strings.ToLower(rand.Text()[:8]), rand.Text()
+	until = now.UTC().AddDate(0, 0, l.days).Truncate(time.Second)
+	err = l.change(func(m map[string]link) error {
+		if len(m) >= maxLinks {
+			return errLinksFull
+		}
+		if _, taken := m[code]; taken {
+			return errors.New("that code is taken") // about one in a hundred million
+		}
+		m[code] = link{result, fingerprint(key), until}
+		return nil
+	})
+	return
+}
+
+func (a *api) makeLink(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<10))
+	if err != nil || !packedResult.Match(body) {
+		http.Error(w, "that isn't a result", http.StatusBadRequest)
+		return
+	}
+	now := time.Now()
+	if !a.links.allowed(clientKey(r, a.trustProxy), now) {
+		http.Error(w, "too many links in an hour", http.StatusTooManyRequests)
+		return
+	}
+	code, key, until, err := a.links.add(string(body), now)
+	if err != nil {
+		http.Error(w, "the link couldn't be saved", http.StatusServiceUnavailable)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"code": code, "key": key, "until": until.UnixMilli()})
+}
+
+func (a *api) deleteLink(w http.ResponseWriter, r *http.Request) {
+	code := r.PathValue("code")
+	x, ok := a.links.now()[code]
+	if ok && subtle.ConstantTimeCompare([]byte(fingerprint(r.Header.Get("X-Link-Key"))), []byte(x.Key)) != 1 {
+		http.Error(w, "wrong key", http.StatusForbidden)
+		return
+	}
+	if ok {
+		if a.links.change(func(m map[string]link) error { delete(m, code); return nil }) != nil {
+			http.Error(w, "it couldn't be deleted", http.StatusServiceUnavailable)
+			return
+		}
+	}
+	w.WriteHeader(http.StatusNoContent) // also if it was gone already
+}
+
+// openLink sends the browser on to the long link, which it reads by itself.
+func (a *api) openLink(w http.ResponseWriter, r *http.Request) {
+	to := "/#r=gone"
+	if x, ok := a.links.now()[r.PathValue("code")]; ok && time.Now().Before(x.Until) {
+		to = "/#r=" + x.Result
+	}
+	w.Header().Set("Location", to)
+	w.WriteHeader(http.StatusFound)
+}

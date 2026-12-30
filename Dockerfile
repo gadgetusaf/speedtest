@@ -14,11 +14,14 @@ WORKDIR /src
 COPY server .
 COPY --from=web /src/server/static static
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /speedtest .
+RUN mkdir -m 700 /empty
 
 # Only the program: no shell, no packages to keep patched, and not run as root.
 FROM scratch
 COPY --from=server /speedtest /speedtest
+# For all that is kept over a restart. A new volume takes over its owner, who must be the user below.
+COPY --from=server --chown=65532:65532 /empty /data
 USER 65532:65532
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s CMD ["/speedtest", "-health=http://127.0.0.1:8080/healthz"]
-ENTRYPOINT ["/speedtest", "-addr=:8080"]
+ENTRYPOINT ["/speedtest", "-addr=:8080", "-data-dir=/data"]

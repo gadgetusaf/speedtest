@@ -16,7 +16,18 @@ export const site = {
   busyPing: meta("busy-ping") !== "hide",
   /** The most this server can deliver, in Mbps; 0 if the owner didn't say. */
   limits: readLimits(meta("limits")),
+  /** What the owner's log keeps of addresses: full, short or none. Empty if tests aren't logged. */
+  log: meta("test-log") ?? "",
+  /** How long short links last; 0 if this site has none. */
+  linkDays: Number(meta("short-links")) || 0,
 };
+
+/** What visitors are told before they start a test, or "" if nothing is kept. */
+export function logNotice(log: string): string {
+  if (!log) return "";
+  const address = { full: "your IP address", short: "part of your IP address" }[log];
+  return `This site keeps a record of each test: the results${address ? `, your browser and ${address}` : " and your browser"}.`;
+}
 
 /** Black or white, whichever is easier to read on the color. */
 export function inkOn(hex: string): string {

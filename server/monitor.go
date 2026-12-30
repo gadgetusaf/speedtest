@@ -8,12 +8,13 @@ import (
 	"time"
 )
 
-// totals is what the private pages show. Nothing in it is about a single visitor.
+// totals is what the status page shows. Nothing in it is about a single visitor;
+// those are only in the test log, which needs a password: see admin.go.
 type totals struct {
 	active, monitors                               int
 	today, startedToday                            int64
 	started, completed, unfinished, sent, received int64
-	refused                                        []int64 // in the order of refusalReasons
+	refused                                        []int64 // in the order of reasons()
 }
 
 func (g *registry) totals(now time.Time) totals {
@@ -23,7 +24,7 @@ func (g *registry) totals(now time.Time) totals {
 	t.active, _ = g.active("", now)
 	t.startedToday = t.started - g.dayStarted
 	t.unfinished = max(0, t.started-t.completed-int64(t.active))
-	for _, reason := range refusalReasons {
+	for _, reason := range g.reasons() {
 		t.refused = append(t.refused, g.refused[reason])
 	}
 	return t
@@ -43,7 +44,7 @@ func (g *registry) metrics(w http.ResponseWriter, _ *http.Request) {
 	metric("speedtest_tests_completed_total", "counter", "Tests that ran to the end.")
 	fmt.Fprintf(w, "speedtest_tests_completed_total %d\n", t.completed)
 	metric("speedtest_tests_refused_total", "counter", "Tests refused by a limit.")
-	for i, reason := range refusalReasons {
+	for i, reason := range g.reasons() {
 		fmt.Fprintf(w, "speedtest_tests_refused_total{reason=%q} %d\n", reason, t.refused[i])
 	}
 	metric("speedtest_bytes_total", "counter", "Test data moved.")
@@ -53,6 +54,13 @@ func (g *registry) metrics(w http.ResponseWriter, _ *http.Request) {
 	fmt.Fprintf(w, "speedtest_bytes_today %d\n", t.today)
 	metric("speedtest_bytes_daily_limit", "gauge", "Daily data limit; 0 if there is none.")
 	fmt.Fprintf(w, "speedtest_bytes_daily_limit %d\n", g.limits.DailyBytes)
+	if g.log != nil {
+		s := g.log.state()
+		metric("speedtest_log_bytes", "gauge", "Size of the test log.")
+		fmt.Fprintf(w, "speedtest_log_bytes %d\n", s.Size)
+		metric("speedtest_log_dropped_total", "counter", "Records the test log couldn't keep.")
+		fmt.Fprintf(w, "speedtest_log_dropped_total %d\n", s.Dropped)
+	}
 }
 
 //go:embed status.html
@@ -60,7 +68,7 @@ var statusHTML string
 var statusPage = template.Must(template.New("status").Parse(statusHTML))
 
 var refusalNames = map[string]string{
-	"busy": "server full", "client_busy": "too many at once from one visitor", "hourly": "visitor's hourly limit", "daily": "daily data limit",
+	"busy": "server full", "client_busy": "too many at once from one visitor", "hourly": "visitor's hourly limit", "daily": "daily data limit", "blocked": "on the block list",
 }
 
 // privateHandler serves the owner's pages. They belong on a private address only.
@@ -83,8 +91,16 @@ func privateHandler(g *registry, name string) http.Handler {
 		if l := g.limits.DailyBytes; l > 0 {
 			v["Limit"], v["Percent"] = size(l), int64(float64(t.today)*100/float64(l))
 		}
+		v["Owner"] = g.ownerPage
+		if all := g.allTotals(now); !all.Since.IsZero() {
+			v["All"], v["Since"], v["AllSent"], v["AllReceived"] = all, all.Since.Format("January 2, 2006"), size(all.Sent), size(all.Received)
+		}
+		if g.log != nil {
+			s := g.log.state()
+			v["Log"], v["LogSize"] = s, size(s.Size)
+		}
 		var rs []refused
-		for i, reason := range refusalReasons {
+		for i, reason := range g.reasons() {
 			rs = append(rs, refused{refusalNames[reason], t.refused[i]})
 		}
 		v["Refused"] = rs

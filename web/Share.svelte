@@ -1,13 +1,21 @@
 <script lang="ts">
   import { download, drawCard } from "./card.ts";
-  import { fileStamp } from "./format.ts";
+  import { dateTime, fileStamp } from "./format.ts";
+  import { deleteLink, linkFor, makeLink } from "./links.ts";
   import { type Entry, toHash } from "./record.ts";
+  import { site } from "./site.ts";
 
   let { entry }: { entry: Entry } = $props();
 
   let message = $state("");
   let showLink = $state(false);
-  const link = $derived(location.origin + location.pathname + toHash(entry));
+  /** Storage may be off limits, as in some private windows. */
+  const store = { getItem: (k: string) => localStorage.getItem(k), setItem: (k: string, v: string) => localStorage.setItem(k, v) };
+  // This is made anew for each result.
+  // svelte-ignore state_referenced_locally
+  let short = $state.raw(site.linkDays ? linkFor(store, entry) : undefined);
+  let busy = $state(false);
+  const link = $derived(short ? `${location.origin}/r/${short.code}` : location.origin + location.pathname + toHash(entry));
   const canShare = typeof navigator.share === "function";
 
   async function copy() {
@@ -19,6 +27,29 @@
       showLink = true;
       message = "Copy the link below.";
     }
+  }
+  async function shorten() {
+    busy = true;
+    try {
+      short = await makeLink(store, entry);
+      showLink = true;
+      message = `This site keeps the result until ${dateTime(short.until)}. Anyone with the link can open it.`;
+    } catch (e) {
+      message = (e as Error).message;
+    }
+    busy = false;
+  }
+  async function drop() {
+    busy = true;
+    try {
+      await deleteLink(store, short!);
+      short = undefined;
+      showLink = false;
+      message = "Short link deleted.";
+    } catch (e) {
+      message = (e as Error).message;
+    }
+    busy = false;
   }
   async function saveImage() {
     try {
@@ -42,6 +73,8 @@
   {#if canShare}<button class="quiet" onclick={share}>Share…</button>{/if}
   <button class="quiet" onclick={copy}>Copy link</button>
   <button class="quiet" onclick={saveImage}>Save image</button>
+  {#if short}<button class="quiet" disabled={busy} onclick={drop}>Delete short link</button>
+  {:else if site.linkDays}<button class="quiet" disabled={busy} onclick={shorten}>Make a short link</button>{/if}
 </div>
 {#if showLink}
   <input readonly value={link} aria-label="Link to this result" onfocus={(e) => e.currentTarget.select()} />

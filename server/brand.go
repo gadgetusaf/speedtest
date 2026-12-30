@@ -31,6 +31,8 @@ const (
 	accentTag   = `name="accent" content=""`
 	busyPingTag = `name="busy-ping" content="show"`
 	limitsTag   = `name="limits" content=""`
+	testLogTag  = `name="test-log" content=""`
+	linksTag    = `name="short-links" content=""`
 )
 
 var hexColor = regexp.MustCompile(`^#?([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$`)
@@ -76,6 +78,14 @@ func brandPage(page []byte, c Config) []byte {
 	if c.MaxDownload > 0 || c.MaxUpload > 0 {
 		limits = strconv.FormatFloat(c.MaxDownload, 'f', -1, 64) + "," + strconv.FormatFloat(c.MaxUpload, 'f', -1, 64)
 	}
+	keeps := ""
+	if c.Log != nil {
+		keeps = c.Log.form
+	}
+	links := ""
+	if c.Links != nil {
+		links = strconv.Itoa(c.Links.days)
+	}
 	// One pass, so a name that looks like a tag isn't changed again.
 	return []byte(strings.NewReplacer(
 		titleTag, "<title>"+name+"</title>",
@@ -84,6 +94,8 @@ func brandPage(page []byte, c Config) []byte {
 		accentTag, `name="accent" content="`+c.Accent+`"`,
 		busyPingTag, `name="busy-ping" content="`+busy+`"`,
 		limitsTag, `name="limits" content="`+limits+`"`,
+		testLogTag, `name="test-log" content="`+keeps+`"`,
+		linksTag, `name="short-links" content="`+links+`"`,
 	).Replace(string(page)))
 }
 

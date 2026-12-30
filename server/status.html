@@ -35,6 +35,22 @@ p { color: light-dark(#5e5e5e, #a6a6a6); font-size: .875rem; }
 <tr><th scope="row">Data received</th><td>{{.Received}}</td></tr>
 {{range .Refused}}<tr><th scope="row">Refused: {{.Name}}</th><td>{{.Count}}</td></tr>
 {{end}}</table>
-<p>Days start at midnight UTC. This page refreshes every 15 seconds. It holds totals only, nothing about single visitors. <a href="/metrics">Prometheus format</a></p>
+{{with .All}}<h1>Since {{$.Since}}</h1>
+<table>
+<tr><th scope="row">Tests started</th><td>{{.Started}}</td></tr>
+<tr><th scope="row">Finished</th><td>{{.Completed}}</td></tr>
+<tr><th scope="row">Refused</th><td>{{.Refused}}</td></tr>
+<tr><th scope="row">Data sent to visitors</th><td>{{$.AllSent}}</td></tr>
+<tr><th scope="row">Data received</th><td>{{$.AllReceived}}</td></tr>
+</table>
+{{end}}{{with .Log}}<h1>Test log</h1>
+<table>
+<tr><th scope="row">Size</th><td>{{$.LogSize}}</td></tr>
+<tr><th scope="row">Oldest day</th><td>{{or .Oldest "none yet"}}</td></tr>
+<tr><th scope="row">Kept for</th><td>{{.Days}} day{{if ne .Days 1}}s{{end}}</td></tr>
+<tr><th scope="row">Records lost since the restart</th><td>{{.Dropped}}</td></tr>
+</table>
+{{end}}{{with .Owner}}<p><a href="{{.}}">Your other pages</a> (they need the password)</p>
+{{end}}<p>Days start at midnight UTC. This page refreshes every 15 seconds. It holds totals only, nothing about single visitors. <a href="/metrics">Prometheus format</a></p>
 </body>
 </html>

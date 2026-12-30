@@ -353,7 +353,9 @@ speedtest_bytes_daily_limit 130000000000
 		if len(names) < 5 {
 			t.Fatalf("found only %q in the README", names)
 		}
-		body := srvmonitorRulesGet(privateHandler(newRegistry(Limits{}), "x"), "GET", "/metrics", "").Body.String()
+		g := newRegistry(Limits{})
+		g.log = newLog(t, "full") // some are only there with a test log
+		body := srvmonitorRulesGet(privateHandler(g, "x"), "GET", "/metrics", "").Body.String()
 		for _, n := range names {
 			if !strings.Contains(body, "\n"+n[1]+" 0\n") {
 				t.Errorf("README names %s, which isn't there", n[1])

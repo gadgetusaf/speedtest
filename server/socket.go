@@ -66,6 +66,7 @@ func (a *api) socket(w http.ResponseWriter, r *http.Request) (*speedTest, net.Co
 		release()
 		return nil, nil, nil, nil
 	}
+	t.sockets.Store(true)
 	conn.SetDeadline(t.start.Add(testLife))
 	if t.over.Err() != nil {
 		conn.Close() // the test ended just before that deadline was set

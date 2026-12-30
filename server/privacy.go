@@ -21,11 +21,20 @@ func privacyPage(static fs.FS, c Config) http.Handler {
 	} else if strings.Contains(c.Contact, "@") {
 		link = "mailto:" + c.Contact
 	}
+	keeps, addresses := "", ""
+	if c.Log != nil {
+		keeps, addresses = c.Log.period(), c.Log.form
+	}
+	linkDays := ""
+	if c.Links != nil {
+		linkDays = daysText(c.Links.days)
+	}
 	var page bytes.Buffer
 	t := template.Must(template.New("privacy").Parse(string(text)))
 	if err := t.Execute(&page, map[string]any{
 		"Name": c.SiteName, "Named": c.SiteName != defaultName, "Operator": c.Operator, "Contact": c.Contact, "ContactLink": link, "Hosting": c.Hosting, "PerHour": c.PerHour,
 		"Proxied": c.TrustProxy, "ProxyLogs": c.ProxyLogs,
+		"LinkDays": linkDays, "Blocks": c.Blocks != nil, "LogDays": keeps, "LogAddresses": addresses,
 	}); err != nil {
 		panic(err)
 	}

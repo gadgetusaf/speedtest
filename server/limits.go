@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -37,21 +38,32 @@ type refusal struct {
 
 var refusalReasons = []string{"busy", "client_busy", "hourly", "daily"}
 
+// reasons are the ones this server can give.
+func (g *registry) reasons() []string {
+	if g.blocks == nil {
+		return refusalReasons
+	}
+	return append(slices.Clone(refusalReasons), "blocked")
+}
+
 // speedTest is one visitor's test, from start to finish.
 type speedTest struct {
 	client string
+	who    visitor // for the log
 	start  time.Time
 	over   context.Context // done once the visitor ends the test
 	end    context.CancelFunc
 	// Always counted before the server's totals, so that a test alone never
 	// seems to have company.
 	sent, received atomic.Int64
+	sockets        atomic.Bool
 	moved          atomic.Int64 // when data last moved: nanoseconds since start
 	// The server's totals when it began.
 	sentBefore, receivedBefore int64
 	// Guarded by registry.mu.
 	seen      time.Time
 	transfers int
+	logged    bool
 }
 
 // bucket holds the tests a client may still start. It refills steadily.
@@ -66,7 +78,11 @@ type registry struct {
 	sent, received     atomic.Int64
 	started, completed atomic.Int64
 
-	moves *movers
+	moves     *movers
+	log       *testLog   // nil if the owner didn't ask for one
+	blocks    *blocks    // nil if there is no block list
+	before    totalsFile // what was counted before this start
+	ownerPage string     // the first page behind the password, if there is one
 
 	stopping chan struct{} // closed when the server is about to stop
 
@@ -87,10 +103,16 @@ func newRegistry(l Limits) *registry {
 }
 
 func (g *registry) begin(client string, now time.Time) (string, *refusal) {
+	return g.beginFor(visitor{key: client}, now)
+}
+
+func (g *registry) beginFor(who visitor, now time.Time) (string, *refusal) {
+	client := who.key
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	refuse := func(reason string, wait time.Duration) (string, *refusal) {
 		g.refused[reason]++
+		g.log.addRefused(who, reason, now)
 		return "", &refusal{reason, max(1, int(math.Ceil(wait.Seconds())))}
 	}
 
@@ -113,7 +135,7 @@ func (g *registry) begin(client string, now time.Time) (string, *refusal) {
 	rand.Read(raw)
 	id := hex.EncodeToString(raw)
 	over, end := context.WithCancel(context.Background())
-	g.tests[id] = &speedTest{client: client, start: now, over: over, end: end, seen: now, sentBefore: g.sent.Load(), receivedBefore: g.received.Load()}
+	g.tests[id] = &speedTest{client: client, who: who, start: now, over: over, end: end, seen: now, sentBefore: g.sent.Load(), receivedBefore: g.received.Load()}
 	g.started.Add(1)
 	return id, nil
 }
@@ -157,6 +179,7 @@ func (g *registry) endQuiet(now time.Time) {
 		gone := t.transfers > 0 && t.quiet(now)
 		if gone {
 			t.end()
+			g.note(t, endLost, nil, now)
 		}
 		return gone
 	})
@@ -256,16 +279,46 @@ func (g *registry) transfer(t *speedTest) (release func(), ok bool) {
 }
 
 // finish ends a test and its transfers, which would otherwise run on without a place.
-func (g *registry) finish(id string) {
+func (g *registry) finish(id string) { g.finishAs(id, "", nil) }
+
+// finishAs also says how it ended, if the page did, and what it measured. It
+// returns false if there is no such test any more.
+func (g *registry) finishAs(id, how string, found *result) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if t := g.tests[id]; t != nil {
-		delete(g.tests, id)
-		t.end()
+	t := g.tests[id]
+	if t == nil {
+		return false
+	}
+	delete(g.tests, id)
+	t.end()
+	if how == "" {
+		how = endStopped
 		if t.received.Load() > 0 {
 			g.completed.Add(1)
+			how = endNoResult
+			if found != nil {
+				how = endFinished
+			}
 		}
 	}
+	g.note(t, how, found, time.Now())
+	return true
+}
+
+// note logs a test that is over, once. g.mu must be held.
+func (g *registry) note(t *speedTest, how string, found *result, now time.Time) {
+	if g.log == nil || t.logged {
+		return
+	}
+	t.logged = true
+	if how == endLost { // nobody knows when they left, only when they last did something
+		now = t.start.Add(max(t.seen.Sub(t.start), time.Duration(t.moved.Load())))
+	}
+	g.log.add(record{
+		Kind: kindTest, Start: t.start, Seconds: now.Sub(t.start).Seconds(), Address: t.who.address, Agent: t.who.agent,
+		End: how, Sent: t.sent.Load(), Received: t.received.Load(), Sockets: t.sockets.Load(), Crowded: g.crowded(t), Result: found,
+	})
 }
 
 // stop ends every test, and lets waiting pages go. Without it, a restart would
@@ -275,19 +328,27 @@ func (g *registry) stop() {
 	defer g.mu.Unlock()
 	for _, t := range g.tests {
 		t.end()
+		g.note(t, endRestart, nil, time.Now())
 	}
 	close(g.stopping)
 }
 
 // sweep forgets finished tests, and clients whose allowance is full again.
-// The privacy policy relies on this: it is how addresses get deleted.
+// The privacy policy relies on this: it is how addresses leave the memory. Those in
+// the test log, if there is one, are deleted by its expire.
 func (g *registry) sweep(now time.Time) {
 	g.moves.sweep(now)
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.today(now) // starts a new day on time
 	g.endQuiet(now)
-	maps.DeleteFunc(g.tests, func(_ string, t *speedTest) bool { return now.Sub(t.start) >= testLife })
+	maps.DeleteFunc(g.tests, func(_ string, t *speedTest) bool {
+		over := now.Sub(t.start) >= testLife
+		if over {
+			g.note(t, endLost, nil, now)
+		}
+		return over
+	})
 	maps.DeleteFunc(g.buckets, func(c string, _ bucket) bool {
 		return refill(g.buckets, c, g.limits.PerHour, now).tokens >= float64(g.limits.PerHour)
 	})
@@ -296,6 +357,29 @@ func (g *registry) sweep(now time.Time) {
 // clientKey identifies who is asking: an IPv4 address, or an IPv6 /64, since
 // one home normally has a whole /64 to itself.
 func clientKey(r *http.Request, trustProxy bool) string {
+	ip, text := clientAddress(r, trustProxy)
+	if !ip.IsValid() {
+		return text
+	}
+	if ip.Is6() {
+		p, _ := ip.Prefix(64)
+		return p.String()
+	}
+	return ip.String()
+}
+
+// visitor is who sent a request. Without a log, only the key is kept.
+func (a *api) visitor(r *http.Request) visitor {
+	v := visitor{key: clientKey(r, a.trustProxy)}
+	if a.log != nil {
+		ip, _ := clientAddress(r, a.trustProxy)
+		v.address, v.agent = addressForm(ip, a.log.form), tidyAgent(r.UserAgent())
+	}
+	return v
+}
+
+// clientAddress also returns the text it read, for when that is no address.
+func clientAddress(r *http.Request, trustProxy bool) (netip.Addr, string) {
 	host := r.RemoteAddr
 	// Only the last entry was written by our own proxy; the rest can be forged.
 	if v := r.Header.Values("X-Forwarded-For"); trustProxy && len(v) > 0 {
@@ -307,12 +391,7 @@ func clientKey(r *http.Request, trustProxy bool) string {
 	}
 	ip, err := netip.ParseAddr(strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")) // some proxies leave the brackets
 	if err != nil {
-		return host
+		return netip.Addr{}, host
 	}
-	ip = ip.Unmap().WithZone("")
-	if ip.Is6() {
-		p, _ := ip.Prefix(64)
-		return p.String()
-	}
-	return ip.String()
+	return ip.Unmap().WithZone(""), host
 }

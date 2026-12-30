@@ -6,7 +6,9 @@ shared as a link or image, exported, backed up and moved to another device. A gu
 from a slow provider, a walk through your home finds bad Wi-Fi spots, two devices can be
 compared, a drop monitor catches short outages, and a printable report shows when the
 connection is slow. A short guide names the likeliest cause from all of that. It counts the data tests use, and can ask before passing a monthly limit. It can be installed as an app and opens offline
-to saved tests. [docs/wave-10.md](docs/wave-10.md) has the latest plan.
+to saved tests. If you run the site, you can keep a [log of all tests](#test-log) with trends, and
+[block addresses](#block-list); visitors can get [short links](#short-links). All of that is off at first.
+[docs/wave-12.md](docs/wave-12.md) has the latest plan.
 
     npm install
     npm start            # http://127.0.0.1:8080
@@ -50,6 +52,11 @@ The other settings go in the same file, and are optional:
     CONTACT=hello@example.com
     HOSTING='Example Host, Germany'
     PROXY_LOGS='7 days'               # how long the proxy keeps visitors' addresses
+    LOG_DAYS=90                       # keep a record of each test this long; see Test log
+    LOG_ADDRESSES=full                # or short, or none
+    LOG_MAX_MB=500                    # then the oldest days go first
+    ADMIN_PASSWORD='...'              # for the list of tests and the block list, at least 12 characters
+    LINK_DAYS=30                      # let visitors make short links, kept this long
 
 Point the proxy at `http://speedtest:8080`, or at `BIND_IP` and `PORT` if it isn't
 on that network. Don't use a public address or `0.0.0.0` for `BIND_IP` unless a
@@ -63,13 +70,18 @@ The limits are explained below. With `docker run`, options go after the image na
 |---|---|---|
 | `-max-tests` | 10 | Tests at the same time. More than the server's connection can carry gives everyone low results. |
 | `-tests-per-hour` | 30 | Tests per visitor (IPv4 address or IPv6 /64) per hour. Also allows only 3 at once each. |
-| `-daily-gb` | no limit | Stops starting tests after this much data in a UTC day. Restarting resets the count. |
+| `-daily-gb` | no limit | Stops starting tests after this much data in a UTC day. Without `-data-dir`, restarting resets the count. |
 | `-trust-proxy` | on | Reads visitors' addresses from `X-Forwarded-For`. Use `-trust-proxy=false` if visitors connect without a proxy, or they can fake their address and dodge the limits. |
 | `-hide-busy-ping` | off | Leaves out ping under load, its grade and the advice based on it. |
 | `-max-download`, `-max-upload` | unknown | The most Mbps a visitor can get through this server, proxy included. Results of 90% of that or more then read "at least". To find it, take the best of a few tests from a line that is surely faster, at a quiet time. Rather too high than too low: too low excuses real faults. |
 | `-site-name`, `-accent` | "Speed test", none | The site's name, and the color of the Start button and icon. |
 | `-metrics-addr` | off | Serves the status page and `/metrics` on another port, such as `:9090`. Never make that port public. |
 | `-operator`, `-contact`, `-hosting`, `-proxy-logs` | empty | Fill in the privacy policy at `/privacy`. Without `-proxy-logs`, it says a proxy may keep visitors' addresses. |
+| `-log-days` | 0, off | Keeps a record of each test for up to this many days, at most 400. See [Test log](#test-log). |
+| `-log-addresses` | `full` | What the records keep of visitors' addresses: `full`, `short` (the first part, a /24 or /48) or `none`. |
+| `-log-max-mb` | 500 | The most room for the records. Then the oldest days are deleted first. |
+| `-link-days` | 0, off | Lets visitors make short links to their results, kept for this many days, at most 365. |
+| `-data-dir` | `/data` in Docker, else none | Folder for all that is kept over a restart: totals, block list, short links, test log. |
 
 `0` turns a limit off. Limits apply when a test starts, never halfway through.
 A test moves about 20 seconds' worth of the visitor's connection: roughly
@@ -78,7 +90,8 @@ A test moves about 20 seconds' worth of the visitor's connection: roughly
 Before putting it on the internet:
 
 - Set `-daily-gb` if your host charges for traffic, and the three policy options.
-  Have the policy checked if laws such as the GDPR apply to you.
+  Have the policy checked if laws such as the GDPR apply to you, above all before you
+  turn on the test log.
 - The site needs HTTPS for sharing and copying links. The proxy that provides it
   must use HTTP/1.1 towards browsers or let WebSockets through, because HTTP/2
   squeezes the test's five connections into one. It must also pass data on as it
@@ -109,8 +122,8 @@ button to turn it back on.
 
 ### Monitoring
 
-With `STATUS_ADDR` set, a status page shows tests, data used and refusals since the
-last restart. It has no password. The safest address is `127.0.0.1:9090`, opened
+With `STATUS_ADDR` set, a status page shows tests, data used and refusals, since the
+last restart and since counting began. It has no password. The safest address is `127.0.0.1:9090`, opened
 from your computer with
 
     ssh -L 9090:127.0.0.1:9090 you@your-server      # then open http://127.0.0.1:9090
@@ -128,7 +141,86 @@ format. Worth an alert:
 - `speedtest_tests_completed_total` falls well behind `speedtest_tests_started_total`:
   tests are failing, or visitors are stopping them
 
-The speed test's own logs never contain visitors' addresses. The privacy policy promises that.
+The messages the speed test prints never contain visitors' addresses. Only the test log
+below does, if you turn it on.
+
+### Test log
+
+With `LOG_DAYS` set, the server keeps a record of every test: when it ran and how it ended,
+the visitor's IP address and browser, the data moved, and the speeds and pings the browser measured. Refused
+tests and drop monitor connections are recorded too. Names, plan speeds, dropouts
+and problem finder results stay in the visitor's browser, and tests from before can't be added.
+
+    LOG_DAYS=90
+    ADMIN_PASSWORD='a long password'
+    STATUS_ADDR=127.0.0.1:9090
+    OPERATOR='Example Co'             # needed, so that visitors can ask about their records
+    CONTACT=hello@example.com
+
+The list is at `/tests` on the status page's address, opened as described above; enter
+any user name and the password. You can search by date, address or range, browser, ending and speed, save
+the matches as CSV or JSON lines, and delete a test or everything from an address. Times are in UTC.
+
+- **Visitors are told.** The page says under the Start button that tests are recorded, and
+  the privacy policy says what is kept, why and for how long. An IP address is personal data in many countries,
+  so have the policy checked first. If someone asks for their records, search for their address
+  and save the matches; if they want them deleted, use the link below the list.
+- **Results come from visitors' browsers**, so they can be made up. A result that needs more data
+  than the server moved is marked "doesn't add up".
+- The page and the port have no HTTPS. Use the SSH tunnel, or a VPN.
+- If the disk is full or too slow, tests go on without a record. The status page and
+  `speedtest_log_dropped_total` count those.
+- Refusals are counted per visitor and hour, and written when the hour is over.
+- The records are one file per day in the data folder; see [What is kept](#what-is-kept).
+- **Turning it off** stops new records but leaves the old ones, and the policy then says that none
+  are kept. Until you delete them, the server warns at each start. If your folder is called `speedtest`, this does it:
+
+      docker run --rm -v speedtest_data:/data alpine sh -c 'rm -f /data/tests-*.jsonl /data/names.json'
+
+**Trends**, at `/trends`, shows typical speeds by hour, weekday, browser and network, and names the
+slowest hour and day if they stand out. Enter how many hours you are ahead of UTC to see your own time. Different people test at
+different hours, so a slow hour can also mean slow visitors.
+
+**Names and notes.** On a test's own page you can name its address or a range, such as "Office", and write a
+note. Lists and exports show both, and you can search for a name. Notes go with their test; names stay
+until you delete them, at `/names`.
+
+### Block list
+
+With `ADMIN_PASSWORD` and `STATUS_ADDR` set, `/blocks` on the status page's address blocks an address or range for
+1 to 365 days. The test log isn't needed. Blocked visitors can read the page, but can't run tests, watch for drops,
+move their history or make short links. The privacy policy then says that you may save blocked addresses.
+
+- Many homes can share one address, and one block then stops them all.
+- If the proxy doesn't pass on visitors' addresses, everybody looks the same, and one block stops everybody.
+- Blocks go on to their end even if you take the password away.
+
+### Short links
+
+With `LINK_DAYS` set, "Make a short link" under a result gives an address such as
+`https://speedtest.example.com/r/k7f3qw2m`. The server keeps that result, without a name or address, for
+that many days or until the visitor deletes it, and the policy says so. Nothing but results can be stored.
+Each visitor can make 20 an hour, and there can be 10,000 at a time. To delete one for someone, use `/links` on
+the status page's address. The long link still works for ever and stores nothing.
+
+### What is kept
+
+Everything is in the Docker volume `data`, which `docker compose down` keeps and `docker compose down -v` deletes:
+
+| File | Holds | Until |
+|---|---|---|
+| `totals.json` | counts for the status page and the daily limit, saved every 10 seconds | you delete it |
+| `blocks.json` | blocked addresses | each block ends |
+| `links.json` | results behind short links | `LINK_DAYS`, or deleted |
+| `tests-*.jsonl` | the test log | `LOG_DAYS` |
+| `names.json` | names and notes | you delete them; notes with their test |
+
+With `docker run`, add `-v speedtest:/data` and, for the owner's pages, `-e ADMIN_PASSWORD=...`. To copy the files out:
+
+    docker compose cp speedtest:/data ./speedtest-backup
+
+The time limits don't reach copies, so delete those yourself. A file that can't be read is renamed to
+`.damaged`, and the server starts without it.
 
 ## Problem finder
 
@@ -254,7 +346,9 @@ the page itself.
 
 History is kept in the browser's local storage. A share link holds the whole
 result after the `#`, which browsers don't send to the server, so nothing is
-stored there. Anyone can edit such a link, and the page says so.
+stored there, unless they choose a short link (`server/links.go`). Anyone can edit such a link, and the page says so. With the test log on, the page also
+sends the result of each new test to the server: `server/testlog.go` keeps them, and `server/admin.go`
+shows them.
 
 `web/diagnose.ts` turns a result into the grade, ratings and advice. Its limits
 and where they come from are at the top of the file.

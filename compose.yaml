@@ -25,10 +25,22 @@ services:
       - "-contact=${CONTACT:-}"
       - "-hosting=${HOSTING:-}"
       - "-proxy-logs=${PROXY_LOGS:-}"
+      - "-log-days=${LOG_DAYS:-0}"
+      - "-log-addresses=${LOG_ADDRESSES:-full}"
+      - "-log-max-mb=${LOG_MAX_MB:-500}"
+      - "-link-days=${LINK_DAYS:-0}"
+    environment:
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+    volumes:
+      # Totals, blocked addresses, short links and the test log.
+      - data:/data
     networks: [proxy]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     mem_limit: 512m
+
+volumes:
+  data:
 
 networks:
   # The Docker network the reverse proxy is on.

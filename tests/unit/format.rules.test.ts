@@ -158,17 +158,17 @@ test("site: the page as shipped has every tag, set to the usual look", async () 
   const html = readFileSync(new URL("../../web/index.html", import.meta.url), "utf8");
   const tags = Object.fromEntries([...html.matchAll(/<meta name="([^"]+)" content="([^"]*)"/g)].map((m) => [m[1]!, m[2]!]));
   assert.deepEqual([tags["application-name"], tags["accent"], tags["busy-ping"]], ["Speed test", "", "show"]);
-  assert.deepEqual((await siteWith(tags)).site, { name: "Speed test", accent: "", busyPing: true, limits: { download: 0, upload: 0 } });
+  assert.deepEqual((await siteWith(tags)).site, { name: "Speed test", accent: "", busyPing: true, limits: { download: 0, upload: 0 }, log: "", linkDays: 0 });
 });
 
 test("site: the owner's name, color and hidden busy ping are used as written", async () => {
   const name = `Joe's "Fast" <b>&co 🚀`;
   const { site } = await siteWith({ "application-name": name, accent: "#0a7d4f", "busy-ping": "hide" });
-  assert.deepEqual(site, { name, accent: "#0a7d4f", busyPing: false, limits: { download: 0, upload: 0 } });
+  assert.deepEqual(site, { name, accent: "#0a7d4f", busyPing: false, limits: { download: 0, upload: 0 }, log: "", linkDays: 0 });
 });
 
 test("site: a page without the tags, or with an empty name, falls back to the usual", async () => {
-  const usual = { name: "Speed test", accent: "", busyPing: true, limits: { download: 0, upload: 0 } };
+  const usual = { name: "Speed test", accent: "", busyPing: true, limits: { download: 0, upload: 0 }, log: "", linkDays: 0 };
   assert.deepEqual((await siteWith({})).site, usual, "no tags");
   assert.deepEqual((await siteWith({ "application-name": "" })).site, usual, "empty name");
 });

@@ -1,0 +1,214 @@
+{{define "top"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Name}}: owner</title>
+<style>
+:root { color-scheme: light dark; --ink: light-dark(#191919, #efefef); --ink-2: light-dark(#5e5e5e, #a6a6a6); --grid: light-dark(#e7e7e7, #303030); --axis: light-dark(#c2c2c2, #474747); --download: light-dark(#257de0, #338ced); --upload: light-dark(#f47230, #e76624); font: 1rem/1.5 system-ui, sans-serif; color: var(--ink); background: light-dark(#f9f9f9, #0b0b0b); }
+* { box-sizing: border-box; }
+body { max-width: 72rem; margin: 0 auto; padding: 1.25rem; }
+h1 { font-size: 1.25rem; } h2 { font-size: 1rem; }
+a { color: inherit; }
+p, .fine { color: var(--ink-2); font-size: .875rem; }
+nav { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; }
+form.line { display: inline; } textarea { font: inherit; width: 100%; max-width: 36rem; padding: .4rem .6rem; color: var(--ink); background: transparent; border: 1px solid var(--axis); border-radius: .5rem; }
+.share { width: 30%; min-width: 6rem; } .share i { display: block; height: .75rem; border-radius: 0 4px 4px 0; background: var(--download); }
+@media (forced-colors: active) { .share i { forced-color-adjust: none; background: CanvasText; } }
+.wide { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: .875rem; }
+th, td { padding: .4rem .5rem; border-bottom: 1px solid var(--grid); text-align: left; font-weight: 400; white-space: nowrap; }
+thead th { color: var(--ink-2); }
+.n { text-align: right; }
+.long td { white-space: normal; overflow-wrap: anywhere; }
+form.search { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; margin: 1rem 0; }
+label { display: grid; font-size: .875rem; color: var(--ink-2); }
+input, select, button { font: inherit; min-height: 2.5rem; padding: .3rem .6rem; color: var(--ink); background: transparent; border: 1px solid var(--axis); border-radius: .5rem; }
+option { color: CanvasText; background: Canvas; }
+button { cursor: pointer; }
+:focus-visible { outline: 3px solid var(--download); outline-offset: 2px; }
+dl { display: flex; flex-wrap: wrap; gap: 1rem 2rem; margin: 1rem 0; }
+dt { font-size: .875rem; color: var(--ink-2); } dd { margin: 0; font-size: 1.25rem; }
+figure { margin: 1rem 0; max-width: 45rem; } figcaption { font-size: .875rem; color: var(--ink-2); }
+svg { display: block; width: 100%; height: auto; overflow: visible; }
+.bar rect.hit { fill: transparent; } .bar rect.mark { fill: var(--download); } .bar:hover rect.mark { fill: var(--ink); }
+.axis { stroke: var(--axis); } polyline { fill: none; stroke-width: 2; stroke-linejoin: round; }
+.d { stroke: var(--download); } .u { stroke: var(--upload); stroke-dasharray: 6 4; }
+.ends { display: flex; justify-content: space-between; font-size: .875rem; color: var(--ink-2); }
+.key { display: inline-block; width: 1.75rem; height: .5rem; vertical-align: middle; }
+</style>
+</head>
+<body>
+<nav><a href="/">Status</a>{{if .Site.HasLog}} <a href="/tests">Tests</a> <a href="/trends">Trends</a> <a href="/names">Names</a>{{end}}{{if .Site.HasBlocks}} <a href="/blocks">Blocked</a>{{end}}{{if .Site.HasLinks}} <a href="/links">Short links</a>{{end}}</nav>{{end}}
+{{define "end"}}</body>
+</html>{{end}}
+
+{{define "list"}}{{template "top" .}}
+<h1>{{.Name}}: tests</h1>
+<form class="search" action="/tests">
+<label>Show <select name="kind"><option value="test">Tests</option><option value="refused"{{if eq .F.Kind "refused"}} selected{{end}}>Refused tests</option><option value="monitor"{{if eq .F.Kind "monitor"}} selected{{end}}>Drop monitors and walks</option></select></label>
+<label>From <input type="date" name="from" value="{{.F.From}}"></label>
+<label>To <input type="date" name="to" value="{{.F.To}}"></label>
+{{if ne .Addresses "none"}}<label>Address, range or name <input name="address" value="{{.F.Address}}" size="18" autocomplete="off"></label>{{end}}
+<label>Browser <input name="browser" value="{{.F.Browser}}" size="10" autocomplete="off"></label>
+{{if eq .F.Kind "test"}}<label>Ended <select name="end"><option value="">any way</option>{{range .Ends}}<option{{if eq . $.F.End}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+<label>Slower than, Mbps <input name="slower" value="{{.F.Slower}}" size="6" inputmode="decimal" autocomplete="off"></label>{{end}}
+<button>Search</button>
+</form>
+<dl>
+<div><dt>Records</dt><dd>{{.Total}}</dd></div>
+{{if ne .Addresses "none"}}<div><dt>Different addresses</dt><dd>{{.Visitors}}</dd></div>{{end}}
+{{if .Finished}}<div><dt>With a result</dt><dd>{{.Finished}}</dd></div>
+<div><dt>Typical download</dt><dd>{{num .Down}} Mbps</dd></div>
+<div><dt>Typical upload</dt><dd>{{num .Up}} Mbps</dd></div>
+<div><dt>Typical ping</dt><dd>{{num .Ping}} ms</dd></div>{{end}}
+</dl>
+{{if .Bars}}<figure>
+<figcaption>Records per day, at most {{.Most}}</figcaption>
+<svg viewBox="0 0 720 121" role="img" aria-label="Records per day, from {{.F.From}} to {{.F.To}}, at most {{.Most}}">
+{{range .Bars}}<g class="bar"><title>{{.Day}}: {{.Count}}</title><rect class="hit" x="{{.X}}" y="0" width="{{.M}}" height="120"/>{{if .Count}}<rect class="mark" x="{{.X}}" y="{{.Y}}" width="{{.W}}" height="{{.H}}" rx="2"/>{{end}}</g>
+{{end}}<line class="axis" x1="0" x2="720" y1="120.5" y2="120.5"/>
+</svg>
+<div class="ends"><span>{{.F.From}}</span><span>{{.Middle}}</span><span>{{.F.To}}</span></div>
+</figure>{{end}}
+{{if .Rows}}<div class="wide"><table>
+<thead><tr><th scope="col">Start (UTC)</th>{{if ne .Addresses "none"}}<th scope="col">Address</th>{{end}}<th scope="col">Browser</th>
+{{if eq .F.Kind "test"}}<th scope="col">Ended</th><th scope="col" class="n">Download</th><th scope="col" class="n">Upload</th><th scope="col" class="n">Ping</th><th scope="col" class="n">Data</th><th scope="col">Notes</th>
+{{else if eq .F.Kind "refused"}}<th scope="col">Because</th><th scope="col" class="n">Times</th>{{else}}<th scope="col" class="n">Seconds</th>{{end}}</tr></thead>
+<tbody>
+{{range .Rows}}<tr><td><a href="/tests/{{.ID}}">{{when .Start}}</a></td>{{if ne $.Addresses "none"}}<td>{{if .Address}}<a href="/tests?kind={{.Kind}}&amp;from={{$.F.From}}&amp;to={{$.F.To}}&amp;address={{.Address}}">{{or .Named .Address}}</a>{{end}}</td>{{end}}<td>{{browser .Agent}}</td>
+{{if eq .Kind "test"}}<td>{{.End}}</td>{{with .Result}}<td class="n">{{num .Download}}</td><td class="n">{{num .Upload}}</td><td class="n">{{num .Ping.Median}}</td>{{else}}<td class="n">–</td><td class="n">–</td><td class="n">–</td>{{end}}<td class="n">{{size .Sent}} / {{size .Received}}</td><td>{{if .Doubtful}}doesn't add up{{else if .Crowded}}others were testing{{end}}{{with .Note}} “{{.}}”{{end}}</td>
+{{else if eq .Kind "refused"}}<td>{{reason .Reason}}</td><td class="n">{{.Count}}</td>{{else}}<td class="n">{{num .Seconds}}</td>{{end}}</tr>
+{{end}}</tbody></table></div>
+<p>{{with .Newer}}<a href="{{.}}">Newer</a> {{end}}Page {{.Page}}{{with .Older}} <a href="{{.}}">Older</a>{{end}}</p>
+{{else}}<p>Nothing {{if .Newer}}more {{end}}found for these days.{{with .Newer}} <a href="{{.}}">Newer</a>{{end}}</p>{{end}}
+<p>Save all of these as <a href="{{.Csv}}">CSV</a> or <a href="{{.Jsonl}}">JSON lines</a>.{{if .F.Address}} <a href="/tests/delete?address={{.F.Address}}">Delete everything from {{.F.Address}}</a>{{end}}</p>
+<p>Speeds are in Mbps and pings in ms, as visitors' browsers reported them. Data is what the server sent and received. “Doesn't add up” means the reported speed needs more data than that.</p>
+{{template "end"}}{{end}}
+
+{{define "ping"}}{{if .}}{{num .Median}} ms (from {{num .Min}} to {{num .Max}}, jitter {{num .Jitter}}, {{num .Spikes}} of {{num .Count}} spiked){{else}}not measured{{end}}{{end}}
+
+{{define "one"}}{{template "top" .}}
+<h1>{{if eq .R.Kind "test"}}Test{{else if eq .R.Kind "refused"}}Refused test{{else}}Drop monitor or walk{{end}} on {{when .R.Start}} UTC</h1>
+<table class="long">
+{{if .R.Address}}<tr><th scope="row">Address</th><td>{{.R.Address}}{{with .Named}} ({{.}}){{end}}</td></tr>{{end}}
+<tr><th scope="row">Browser</th><td>{{browser .R.Agent}}<br><span class="fine">{{.R.Agent}}</span></td></tr>
+<tr><th scope="row">Length</th><td>{{num .R.Seconds}} s</td></tr>
+{{if eq .R.Kind "test"}}<tr><th scope="row">Ended</th><td>{{.R.End}}</td></tr>
+<tr><th scope="row">Data sent, received</th><td>{{size .R.Sent}}, {{size .R.Received}}, over {{if .R.Sockets}}WebSockets{{else}}plain requests{{end}}</td></tr>
+<tr><th scope="row">Other tests at the time</th><td>{{if .R.Crowded}}may have slowed this one{{else}}didn't get in the way{{end}}</td></tr>
+{{with .R.Result}}<tr><th scope="row">Download</th><td>{{num .Download}} Mbps</td></tr>
+<tr><th scope="row">Upload</th><td>{{num .Upload}} Mbps</td></tr>
+<tr><th scope="row">Ping</th><td>{{template "ping" .Ping}}</td></tr>
+<tr><th scope="row">Ping while downloading</th><td>{{template "ping" .DownloadPing}}</td></tr>
+<tr><th scope="row">Ping while uploading</th><td>{{template "ping" .UploadPing}}</td></tr>
+{{if .Shared}}<tr><th scope="row">Connection</th><td>everything shared one, so fast speeds may read low</td></tr>{{end}}{{end}}
+{{else if eq .R.Kind "refused"}}<tr><th scope="row">Because</th><td>{{reason .R.Reason}}</td></tr>
+<tr><th scope="row">Times in that hour</th><td>{{.R.Count}}</td></tr>{{end}}
+<tr><th scope="row">Record</th><td>{{.R.ID}}</td></tr>
+</table>
+{{if .Doubtful}}<p>This doesn't add up: the reported speed needs more data than the server moved. The visitor may have made it up.</p>{{end}}
+{{if .Top}}<figure>
+<figcaption>Speed over 10 seconds, up to {{num .Top}} Mbps. <svg class="key" viewBox="0 0 28 8" aria-hidden="true"><polyline class="d" points="0,4 28,4"/></svg> Download <svg class="key" viewBox="0 0 28 8" aria-hidden="true"><polyline class="u" points="0,4 28,4"/></svg> Upload</figcaption>
+<svg viewBox="0 0 720 121" role="img" aria-label="Download and upload speed during the test">
+<line class="axis" x1="0" x2="720" y1="120.5" y2="120.5"/>
+<polyline class="d" points="{{curve .R.Result.DownloadCurve .Top}}"/><polyline class="u" points="{{curve .R.Result.UploadCurve .Top}}"/>
+</svg>
+<div class="ends"><span>0 s</span><span>5 s</span><span>10 s</span></div>
+</figure>
+<details><summary>Speeds as a table</summary><table><thead><tr><th scope="col">Every half second</th><th scope="col">Mbps</th></tr></thead><tbody><tr><th scope="row">Download</th><td>{{range .R.Result.DownloadCurve}}{{num .}} {{end}}</td></tr><tr><th scope="row">Upload</th><td>{{range .R.Result.UploadCurve}}{{num .}} {{end}}</td></tr></tbody></table></details>{{end}}
+<form method="post" action="/tests/{{.R.ID}}/note">
+<label>Your note, deleted with the record<textarea name="note" rows="2" maxlength="500">{{.Note}}</textarea></label>
+<button>Save note</button>
+</form>
+{{if and .R.Address (ne .R.Address "unknown")}}<form class="search" method="post" action="/names">
+<input type="hidden" name="back" value="{{.R.ID}}">
+<label>Name for this address or range <input name="address" value="{{.R.Address}}" size="24" autocomplete="off"></label>
+<label>Name <input name="name" maxlength="40" value="{{.Named}}" autocomplete="off"></label>
+<button>Save name</button>
+</form>{{end}}
+<p><a href="/tests/delete?id={{.R.ID}}">Delete this record</a>{{if and .Site.HasBlocks .R.Address (ne .R.Address "unknown")}} · <a href="/blocks?address={{.R.Address}}">Block this address</a>{{end}}</p>
+{{template "end"}}{{end}}
+
+{{define "delete"}}{{template "top" .}}
+<h1>Delete {{.Count}} record{{if ne .Count 1}}s{{end}}{{with .Address}} from {{.}}{{end}}?</h1>
+<p>{{if .Address}}This covers all days, and refused tests and drop monitors too, and the address's name. {{end}}It can't be undone. Backups you made keep their copies.</p>
+<form method="post" action="/tests/delete">
+{{if .ID}}<input type="hidden" name="id" value="{{.ID}}">{{else}}<input type="hidden" name="address" value="{{.Address}}">{{end}}
+<button>Delete</button> <a href="/tests">Keep</a>
+</form>
+{{template "end"}}{{end}}
+
+{{define "deleted"}}{{template "top" .}}
+<h1>Deleted {{.Count}} record{{if ne .Count 1}}s{{end}}</h1>
+<p><a href="/tests">All tests</a></p>
+{{template "end"}}{{end}}
+
+{{define "problem"}}{{template "top" .}}
+<h1>{{.Text}}</h1>
+{{template "end"}}{{end}}
+
+{{define "trends"}}{{template "top" .}}
+<h1>{{.Name}}: trends</h1>
+<form class="search" action="/trends">
+<label>From <input type="date" name="from" value="{{.F.From}}"></label>
+<label>To <input type="date" name="to" value="{{.F.To}}"></label>
+{{if .F.Address}}<label>Address, range or name <input name="address" value="{{.F.Address}}" size="18"></label>{{end}}
+<label>Your time, hours ahead of UTC <input name="zone" value="{{.Zone}}" size="5" placeholder="0" autocomplete="off"></label>
+<button>Show</button>
+</form>
+{{if .Tables}}<dl>
+<div><dt>Results</dt><dd>{{.Count}}</dd></div>
+<div><dt>Typical download</dt><dd>{{num .Down}} Mbps</dd></div>
+<div><dt>Typical upload</dt><dd>{{num .Up}} Mbps</dd></div>
+<div><dt>Typical ping</dt><dd>{{num .Ping}} ms</dd></div>
+</dl>
+{{range .Tables}}<h2>{{.Title}}</h2>
+{{with .Says}}<p>{{.}}</p>{{end}}
+<div class="wide"><table>
+<thead><tr><th scope="col">{{.First}}</th><th scope="col" class="n">Results</th><th scope="col" class="n">Download</th><th scope="col"><span aria-hidden="true">compared</span></th><th scope="col" class="n">Upload</th><th scope="col" class="n">Ping</th><th scope="col" class="n">Others testing</th></tr></thead>
+<tbody>
+{{range .Groups}}<tr><th scope="row">{{if .Link}}<a href="/tests?from={{$.F.From}}&amp;to={{$.F.To}}&amp;address={{.Link}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}</th><td class="n">{{.Count}}</td>{{if .Count}}<td class="n">{{num .Down}}</td><td class="share">{{if .Few}}<span class="fine">few tests</span>{{else}}<i style="width: {{.Width}}%"></i>{{end}}</td><td class="n">{{num .Up}}</td><td class="n">{{num .Ping}}</td><td class="n">{{.Crowded}}%</td>{{else}}<td class="n">–</td><td></td><td class="n">–</td><td class="n">–</td><td class="n">–</td>{{end}}</tr>
+{{end}}</tbody></table></div>
+{{if .Left}}<p>{{.Left}} more with fewer tests aren't shown.</p>{{end}}
+{{end}}{{else}}<p>There are no results for these days.</p>{{end}}
+<p>All are typical (median) values, in Mbps and ms. “Others testing” is how often other tests may have slowed these.{{if .Doubtful}} {{.Doubtful}} result{{if ne .Doubtful 1}}s{{end}} that didn't add up {{if ne .Doubtful 1}}are{{else}}is{{end}} left out.{{end}} Different people test at different hours, so a slow hour can also mean slow visitors.</p>
+{{template "end"}}{{end}}
+
+{{define "names"}}{{template "top" .}}
+<h1>Names for addresses</h1>
+<form class="search" method="post" action="/names">
+<label>Address or range <input name="address" size="24" required autocomplete="off"></label>
+<label>Name <input name="name" maxlength="40" required autocomplete="off"></label>
+<button>Save</button>
+</form>
+{{if .Names}}<div class="wide"><table>
+<thead><tr><th scope="col">Name</th><th scope="col">Address or range</th><th scope="col"></th></tr></thead>
+<tbody>{{range .Names}}<tr><td><a href="/tests?address={{.Name}}">{{.Name}}</a></td><td>{{.Range}}</td><td><form class="line" method="post" action="/names"><input type="hidden" name="address" value="{{.Range}}"><button aria-label="Delete the name {{.Name}}">Delete</button></form></td></tr>
+{{end}}</tbody></table></div>{{else}}<p>No names yet. You can also give one on a test's own page.</p>{{end}}
+<p>Names stay until you delete them. Only these pages show them.</p>
+{{template "end"}}{{end}}
+
+{{define "blocks"}}{{template "top" .}}
+<h1>Blocked addresses</h1>
+<form class="search" method="post" action="/blocks">
+<label>Address or range <input name="address" value="{{.Address}}" size="24" required autocomplete="off"></label>
+<label>Reason, for yourself <input name="reason" maxlength="200" autocomplete="off"></label>
+<label>For <select name="days">{{range .Days}}<option value="{{.}}"{{if eq . 30}} selected{{end}}>{{.}} day{{if ne . 1}}s{{end}}</option>{{end}}</select></label>
+<button>Block</button>
+</form>
+{{if .Blocks}}<div class="wide"><table>
+<thead><tr><th scope="col">Address or range</th><th scope="col">Reason</th><th scope="col">Since</th><th scope="col">Until</th><th scope="col"></th></tr></thead>
+<tbody>{{range .Blocks}}<tr><td>{{.Range}}{{with .Named}} ({{.}}){{end}}</td><td>{{.Reason}}</td><td>{{.From}}</td><td>{{.Until}}</td><td><form class="line" method="post" action="/blocks/delete"><input type="hidden" name="range" value="{{.Range}}"><button aria-label="Unblock {{.Range}}">Unblock</button></form></td></tr>
+{{end}}</tbody></table></div>{{else}}<p>Nobody is blocked.</p>{{end}}
+<p>Blocked visitors can read the page, but can't run tests, watch for drops, move their history or make short links. Many homes can share one address. If your proxy doesn't pass on visitors' addresses, all look the same, and one block stops everybody. An IPv6 home usually has a whole /64.</p>
+{{template "end"}}{{end}}
+
+{{define "links"}}{{template "top" .}}
+<h1>Short links</h1>
+<p>{{.Count}} of at most {{.Most}} are in use. Each is deleted after {{.Days}} day{{if ne .Days 1}}s{{end}}.</p>
+<form class="search" method="post" action="/links/delete">
+<label>Delete this short link <input name="link" size="32" required autocomplete="off" placeholder="https://…/r/k7f3qw2m"></label>
+<button>Delete</button>
+</form>
+{{template "end"}}{{end}}

@@ -9,6 +9,8 @@ export interface Options {
   streams: number;
   /** Number of latency probes. */
   pings: number;
+  /** The site keeps a log of tests, so tell it what was measured. */
+  log?: boolean;
 }
 
 /** `Options`, plus the URL of the test the server has agreed to. */
@@ -62,6 +64,8 @@ export interface Sample {
 
 export type WorkerMessage =
   | { type: "progress"; progress: Progress }
+  /** Sent only if the site keeps a log. */
+  | { type: "opened"; test: string }
   | { type: "done"; result: Result }
   | { type: "error"; message: string; refusal?: Refusal };
 

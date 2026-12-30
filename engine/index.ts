@@ -1,4 +1,4 @@
-import { RefusedError } from "./session.ts";
+import { leaveTest, RefusedError } from "./session.ts";
 import type { Options, Progress, Result, WorkerMessage } from "./types.ts";
 
 export { RefusedError };
@@ -17,18 +17,27 @@ export function runSpeedTest({ onProgress, signal, ...options }: RunOptions = {}
   return new Promise<Result>((resolve, reject) => {
     signal?.throwIfAborted();
     const worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
+    let test: string | undefined; // known only if the site keeps a log
     const finish = (settle: () => void) => {
       worker.terminate();
       signal?.removeEventListener("abort", onAbort);
       settle();
     };
-    const onAbort = () => finish(() => reject(signal!.reason));
+    const leave = (why: "stopped" | "failed") => test && leaveTest(test, why);
+    const onAbort = () => finish(() => {
+      leave("stopped");
+      reject(signal!.reason);
+    });
     signal?.addEventListener("abort", onAbort);
     worker.onerror = (e) => finish(() => reject(e.message ? new Error(e.message) : new LoadError("The test worker failed to load")));
     worker.onmessage = ({ data }: MessageEvent<WorkerMessage>) => {
       if (data.type === "progress") onProgress?.(data.progress);
+      else if (data.type === "opened") test = data.test;
       else if (data.type === "done") finish(() => resolve(data.result));
-      else finish(() => reject(data.refusal ? new RefusedError(data.refusal) : new Error(data.message)));
+      else finish(() => {
+        leave("failed");
+        reject(data.refusal ? new RefusedError(data.refusal) : new Error(data.message));
+      });
     };
     worker.postMessage(config);
   });

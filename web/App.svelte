@@ -29,7 +29,7 @@
   import { compare, encode, type Entry, fromHash, load, rebase, save, settle, tidyName } from "./record.ts";
   import { testGB } from "./repeat.ts";
   import Repeat from "./Repeat.svelte";
-  import { site } from "./site.ts";
+  import { logNotice, site } from "./site.ts";
   import Share from "./Share.svelte";
   import ToolRow from "./Tool.svelte";
   import { finderNews, historyNews, loadOpen, saveOpen, type State, timesNews, type Tool, TOOLS } from "./tools.ts";
@@ -119,6 +119,7 @@
     : phase === "download" ? "Testing download…"
     : phase === "upload" ? "Testing upload…"
     : diagnosis ? diagnosis.headline
+    : linked === null && location.hash === "#r=gone" ? "That short link has expired or was deleted."
     : linked === null ? "That link doesn't contain a readable result. It may have been cut off."
     : message || (online ? "Takes about 25 seconds." : "You're offline, so tests can't run. Your saved tests are below."),
   );
@@ -369,6 +370,7 @@
         warmup: WARMUP,
         duration: DURATION,
         signal: controller.signal,
+        log: site.log !== "",
         onProgress: (p) => {
           phase = p.phase;
           live[p.phase] = p.value;
@@ -445,6 +447,7 @@
         Fast connections can use several GB of data per test.
       {/if}
     </p>
+    {#if site.log}<p class="fine">{logNotice(site.log)} <a href="/privacy">Privacy policy</a></p>{/if}
     {#if !running && (each !== null || data.used || data.limit)}<DataForm {data} {each} onchange={setData} />{/if}
     {#if shown}{#key shown}<Share entry={shown} />{#if saved}<NameTest name={saved.name ?? ""} known={names} onchange={(name) => rename(saved.at, name)} />{/if}{/key}{/if}
   </section>
