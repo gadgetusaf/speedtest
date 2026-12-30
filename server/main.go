@@ -6,11 +6,13 @@ import (
 	"embed"
 	"errors"
 	"flag"
+	"fmt"
 	"io/fs"
 	"log"
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 )
@@ -35,6 +37,11 @@ func main() {
 	flag.StringVar(&c.Contact, "contact", "", "email or https:// address, for the privacy policy")
 	flag.StringVar(&c.Hosting, "hosting", "", "hosting company and country, for the privacy policy")
 	flag.StringVar(&c.ProxyLogs, "proxy-logs", "", "how long the proxy keeps visitors' addresses, such as \"7 days\", for the privacy policy")
+	logDays := flag.Int("log-days", 0, "keep a record of each test for this many days; 0 to keep none")
+	logAddresses := flag.String("log-addresses", "full", "what those records keep of visitors' addresses: full, short or none")
+	logMaxMB := flag.Int64("log-max-mb", 500, "the most room for them, in MB; then the oldest days are deleted first")
+	linkDays := flag.Int("link-days", 0, "let visitors make short links to results, kept for this many days; 0 for none")
+	dataDir := flag.String("data-dir", "", "folder for all that is kept over a restart (default nothing is)")
 	bench := flag.Bool("bench", false, "serve /bench, which logs results here (dev only)")
 	health := flag.String("health", "", "check that the server at this URL answers, then exit")
 	flag.Parse()
@@ -64,13 +71,27 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	password := os.Getenv("ADMIN_PASSWORD") // not an option, as those show in the list of running programs
+	if err := c.openData(*dataDir, *logDays, *logMaxMB, *logAddresses, *linkDays, *metricsAddr, password); err != nil {
+		log.Fatal(err)
+	}
 	handler, tests := newHandler(static, c)
+	keeping, kept := make(chan struct{}), make(chan struct{})
+	if *dataDir == "" {
+		close(kept)
+	} else if err := tests.restore(*dataDir, time.Now()); err != nil {
+		log.Printf("totals start at zero, as the saved ones can't be read: %v", err)
+		close(kept)
+	} else {
+		go func() { tests.keepTotals(*dataDir, 10*time.Second, keeping); close(kept) }()
+	}
 	if *bench {
 		handler = withBench(handler)
 	}
 	go func() {
 		for now := range time.Tick(time.Minute) {
 			tests.sweep(now)
+			c.sweepData(now)
 		}
 	}()
 
@@ -88,7 +109,7 @@ func main() {
 	}
 
 	if *metricsAddr != "" {
-		private := &http.Server{Addr: *metricsAddr, Handler: privateHandler(tests, c.SiteName), ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second}
+		private := &http.Server{Addr: *metricsAddr, Handler: ownersPages(tests, c, password), ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second}
 		go func() { log.Fatal(private.ListenAndServe()) }()
 		log.Printf("metrics on http://%s/metrics", *metricsAddr)
 	}
@@ -97,7 +118,8 @@ func main() {
 		log.Print("the privacy policy doesn't say who runs this site: set -operator and -contact before going public")
 	}
 
-	srv.RegisterOnShutdown(tests.stop)
+	ended := make(chan struct{})
+	srv.RegisterOnShutdown(func() { tests.stop(); close(ended) })
 	stop, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	failed := make(chan error, 1)
@@ -116,4 +138,109 @@ func main() {
 	if err := srv.Shutdown(wait); errors.Is(err, context.DeadlineExceeded) {
 		log.Print("stopped with requests still running")
 	}
+	<-ended // Shutdown doesn't wait for it, and the log needs the tests it cut off
+	c.Log.close(time.Second)
+	close(keeping)
+	select {
+	case <-kept:
+	case <-time.After(500 * time.Millisecond): // Docker is about to lose patience
+	}
+}
+
+// openData opens what the server keeps, and refuses settings that can't work.
+func (c *Config) openData(dir string, logDays int, logMaxMB int64, logAddresses string, linkDays int, metricsAddr, password string) (err error) {
+	owner := metricsAddr != "" && password != "" // the pages behind the password
+	if owner && len(password) < minPassword {
+		return fmt.Errorf("ADMIN_PASSWORD needs at least %d characters", minPassword)
+	}
+	if dir == "" {
+		if logDays != 0 || linkDays != 0 {
+			return errors.New("-log-days and -link-days need a folder: set -data-dir")
+		}
+		if owner {
+			log.Print("the block list needs a folder: set -data-dir")
+		}
+		return nil
+	}
+	if err := openFolder(dir); err != nil {
+		if logDays != 0 || linkDays != 0 {
+			return fmt.Errorf("-data-dir can't be written: %w", err)
+		}
+		log.Printf("nothing will be kept over a restart, as -data-dir can't be written: %v", err)
+		return nil
+	}
+	if logDays != 0 {
+		if err := logAllowed(*c, metricsAddr, password); err != nil {
+			return err
+		}
+		if c.Names, err = openNames(dir); err != nil {
+			return err
+		}
+		if c.Log, err = openLog(dir, logDays, min(logMaxMB, 1e9)*1e6, logAddresses); err != nil {
+			return err
+		}
+		log.Printf("each test is logged in %s for up to %s (addresses: %s)", dir, c.Log.period(), logAddresses)
+		if metricsAddr == "" {
+			log.Print("there is no page to read the test log on: set -metrics-addr for that")
+		}
+	} else if leftOver(dir) {
+		log.Printf("warning: tests are no longer logged, but old records are still in %s (tests-*.jsonl, names.json), and nothing deletes them. Delete them yourself, as the privacy policy says that no tests are kept", dir)
+	}
+	// Blocks that were made go on to their end, even if the password is taken away.
+	if blocked := filepath.Join(dir, "blocks.json"); owner || holdsData(blocked) {
+		if c.Blocks, err = openBlocks(dir); err != nil {
+			return err
+		}
+	}
+	if linkDays != 0 {
+		if c.Links, err = openLinks(dir, linkDays); err != nil {
+			return err
+		}
+	} else if holdsData(filepath.Join(dir, linksFile)) {
+		log.Printf("warning: short links are off, but old ones are still in %s, and nothing deletes them. Delete that file yourself", filepath.Join(dir, linksFile))
+	}
+	c.sweepData(time.Now())
+	return nil
+}
+
+// sweepData deletes what is over: blocks, links and notes. The log does its own.
+func (c *Config) sweepData(now time.Time) {
+	c.Blocks.sweep(now)
+	c.Links.sweep(now)
+	if c.Log != nil && c.Names != nil {
+		c.Names.sweep(c.Log.oldest(now))
+	}
+}
+
+// logAllowed checks what a log of visitors needs before there may be one.
+func logAllowed(c Config, metricsAddr, password string) error {
+	if c.Operator == "" || c.Contact == "" {
+		return errors.New("-log-days needs -operator and -contact, as visitors must be able to ask about their records")
+	}
+	if metricsAddr != "" && len(password) < minPassword {
+		return fmt.Errorf("-log-days needs a password of at least %d characters in ADMIN_PASSWORD, for the list of tests", minPassword)
+	}
+	return nil
+}
+
+// ownersPages are the status page and, behind a password, all the others.
+func ownersPages(tests *registry, c Config, password string) http.Handler {
+	status := privateHandler(tests, c.SiteName)
+	if password == "" || c.Log == nil && c.Blocks == nil && c.Links == nil {
+		return status
+	}
+	pages := newAdmin(c, password).handler()
+	tests.ownerPage = "/links"
+	if c.Blocks != nil {
+		tests.ownerPage = "/blocks"
+	}
+	if c.Log != nil {
+		tests.ownerPage = "/tests"
+	}
+	mux := http.NewServeMux()
+	for _, path := range []string{"/tests", "/tests/", "/tests.csv", "/tests.jsonl", "/trends", "/names", "/blocks", "/blocks/", "/links", "/links/"} {
+		mux.Handle(path, pages)
+	}
+	mux.Handle("/", status)
+	return mux
 }

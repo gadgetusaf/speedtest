@@ -63,8 +63,8 @@ export function answer(w: Walk, asked: number, now: number): Walk {
 }
 
 const time = (waits: Wait[]) => waits.reduce((t, x) => t + Math.max(EVERY, x.ms), 0);
-/** How long a room was checked so far; time out of sight has no checks. */
-export const checked = (w: Walk, room: string) => time(w.visits.filter((v) => v.room === room).flatMap((v) => v.waits));
+/** How long the latest visit to a room was checked, as each visit is judged by itself. Time out of sight has no checks. */
+export const checked = (w: Walk, room: string) => time(w.visits.findLast((v) => v.room === room)?.waits ?? []);
 
 export interface Room {
   room: string;

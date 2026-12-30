@@ -210,9 +210,7 @@ test("a walk with one bad room is ranked, and leads to the Wi-Fi check", () => o
   await p.fill(`${WALK} form input`, "Bedroom");
   await stay("I'm there", 600);
   await stay("By the router", 10);
-  await p.eval(() => ((window as any).__takes = 600));
-  await p.click("Bedroom", WALK);
-  await sleep(2600);
+  await stay("Bedroom", 600); // a second visit needs its own time
   await p.click("Finish", WALK);
   assert.match(await p.text(`${WALK} .verdict`), /The Wi-Fi is bad in “Bedroom”/);
   assert.match(await p.text(`${WALK} tbody tr:first-child`), /Bedroom\s+Most were slow/);

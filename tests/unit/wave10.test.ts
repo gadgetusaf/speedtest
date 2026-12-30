@@ -14,7 +14,7 @@ import { qr } from "../../web/qr.ts";
 import { testGB } from "../../web/repeat.ts";
 import { summarize } from "../../web/report.ts";
 import { site } from "../../web/site.ts";
-import { answer, checked, enter, EVERY, gapText, NEW_WALK, repliesText, rooms, type Walk, walkVerdict } from "../../web/walk.ts";
+import { answer, checked, ENOUGH, enter, EVERY, gapText, NEW_WALK, repliesText, rooms, type Walk, walkVerdict } from "../../web/walk.ts";
 import { NEW_CHECK, wifiVerdict } from "../../web/wifi.ts";
 
 const ping = (median: number) => ({ median, min: median, max: median, jitter: 0, spikes: 0, count: 20 });
@@ -244,6 +244,13 @@ describe("Wi-Fi walk", () => {
     let w = walked([[R, 25], ["Attic", 14]], () => 10);
     w = answer(w, 200_000, 200_010);
     assert.equal(walkVerdict(w).headline, "Not enough yet.");
+  });
+  test("a second visit needs its own time, as the verdict judges each by itself", () => {
+    const again = (stay: number) => walked([[R, 25], ["Attic", 25], [R, 25], ["Attic", stay]], (room) => (room === "Attic" ? 900 : 10));
+    assert.ok(checked(again(10), "Attic") < ENOUGH);
+    assert.equal(walkVerdict(again(10)).headline, "“Attic” may have bad Wi-Fi.");
+    assert.ok(checked(again(25), "Attic") >= ENOUGH);
+    assert.equal(walkVerdict(again(25)).headline, "The Wi-Fi is bad in “Attic”.");
   });
   test("a room without any Wi-Fi is bad, not a gap on the way", () => {
     // Nothing answers from just before the bedroom until the kitchen, 40 seconds later.

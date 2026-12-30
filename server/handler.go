@@ -40,11 +40,16 @@ type Config struct {
 	MaxDownload, MaxUpload float64
 	// Shown in the privacy policy.
 	Operator, Contact, Hosting string
-	ProxyLogs                  string // how long the proxy keeps visitors' addresses
+	ProxyLogs                  string   // how long the proxy keeps visitors' addresses
+	Log                        *testLog // nil if tests aren't logged
+	Names                      *names   // with the log
+	Blocks                     *blocks  // nil without a block list
+	Links                      *links   // nil without short links
 }
 
 type api struct {
 	*registry
+	links      *links
 	trustProxy bool
 	warnProxy  sync.Once
 }
@@ -54,19 +59,28 @@ func newHandler(static fs.FS, c Config) (http.Handler, *registry) {
 		c.SiteName = defaultName
 	}
 	a := &api{registry: newRegistry(c.Limits), trustProxy: c.TrustProxy}
+	a.log, a.blocks, a.links = c.Log, c.Blocks, c.Links
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /api/test", a.create)
+	mux.HandleFunc("POST /api/test", a.unlessBlocked(a.create))
 	mux.HandleFunc("GET /api/test/{id}", a.sample)
 	mux.HandleFunc("DELETE /api/test/{id}", a.done)
+	if c.Log != nil {
+		mux.HandleFunc("POST /api/test/{id}/result", a.result)
+	}
 	mux.HandleFunc("GET /api/test/{id}/download", a.download)
 	mux.HandleFunc("POST /api/test/{id}/upload", a.upload)
 	mux.HandleFunc("GET /api/test/{id}/socket/download", a.socketDownload)
 	mux.HandleFunc("GET /api/test/{id}/socket/upload", a.socketUpload)
-	mux.HandleFunc("GET /api/monitor", a.monitor)
+	mux.HandleFunc("GET /api/monitor", a.unlessBlocked(a.monitor))
 	// All POST, so that other websites can't make a visitor's browser do it.
-	mux.HandleFunc("POST /api/move/{room}/wait", a.moveWait)
-	mux.HandleFunc("POST /api/move/{room}/send", a.moveSend)
-	mux.HandleFunc("POST /api/move/{room}/receive", a.moveReceive)
+	mux.HandleFunc("POST /api/move/{room}/wait", a.unlessBlocked(a.moveWait))
+	mux.HandleFunc("POST /api/move/{room}/send", a.unlessBlocked(a.moveSend))
+	mux.HandleFunc("POST /api/move/{room}/receive", a.unlessBlocked(a.moveReceive))
+	if c.Links != nil {
+		mux.HandleFunc("POST /api/links", a.unlessBlocked(a.makeLink))
+		mux.HandleFunc("DELETE /api/links/{code}", a.deleteLink)
+		mux.HandleFunc("GET /r/{code}", a.openLink)
+	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "ok\n") })
 	mux.Handle("GET /privacy", privacyPage(static, c))
 	mux.Handle("GET /privacy.html", http.RedirectHandler("/privacy", http.StatusMovedPermanently)) // the raw template
@@ -113,7 +127,7 @@ func (a *api) create(w http.ResponseWriter, r *http.Request) {
 			log.Print("warning: requests come through a proxy but -trust-proxy is off, so all visitors may share one hourly limit")
 		})
 	}
-	id, no := a.begin(clientKey(r, a.trustProxy), time.Now())
+	id, no := a.beginFor(a.visitor(r), time.Now())
 	if no != nil {
 		status := http.StatusTooManyRequests
 		if no.Reason == "busy" || no.Reason == "daily" {
@@ -155,7 +169,30 @@ func (a *api) sample(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *api) done(w http.ResponseWriter, r *http.Request) {
-	a.finish(r.PathValue("id"))
+	how := ""
+	if q := r.URL.Query(); q.Has("stopped") {
+		how = endStopped
+	} else if q.Has("failed") {
+		how = endFailed
+	}
+	a.finishAs(r.PathValue("id"), how, nil)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// result takes what the page measured, for the log, and ends the test.
+func (a *api) result(w http.ResponseWriter, r *http.Request) {
+	if a.running(w, r) == nil {
+		return
+	}
+	found, err := readResult(http.MaxBytesReader(w, r.Body, maxResult))
+	if err != nil {
+		http.Error(w, "that isn't a result", http.StatusBadRequest)
+		return
+	}
+	if !a.finishAs(r.PathValue("id"), "", found) {
+		http.Error(w, "unknown or expired test", http.StatusNotFound)
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

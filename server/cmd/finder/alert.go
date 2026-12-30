@@ -298,8 +298,11 @@ Healthchecks.io does that when calls stop coming, also in a power cut.
 }
 
 func removeAlerts(dir string, out io.Writer) error {
-	err := os.Remove(filepath.Join(dir, alertName))
-	os.Remove(filepath.Join(dir, queueName)) // a running finder does that too
+	remove := func(name string) error { // a running finder may be reading it
+		return patient(func() error { return os.Remove(filepath.Join(dir, name)) })
+	}
+	err := remove(alertName)
+	remove(queueName) // a running finder does that too
 	if errors.Is(err, fs.ErrNotExist) {
 		fmt.Fprintln(out, "Alerts were already off.")
 		return nil

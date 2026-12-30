@@ -32,7 +32,7 @@ func (g *registry) openMonitor(client string) (release func(), ok bool) {
 		defer g.mu.Unlock()
 		g.monitors--
 		if g.monitorsBy[client]--; g.monitorsBy[client] == 0 {
-			delete(g.monitorsBy, client) // forget the address at once
+			delete(g.monitorsBy, client) // forget the address at once; only the test log may keep it
 		}
 	}, true
 }
@@ -61,7 +61,8 @@ func (a *api) monitor(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "only for this site's own page", http.StatusForbidden)
 		return
 	}
-	release, ok := a.openMonitor(clientKey(r, a.trustProxy))
+	who := a.visitor(r)
+	release, ok := a.openMonitor(who.key)
 	if !ok {
 		http.Error(w, "too many monitors", http.StatusTooManyRequests)
 		return
@@ -73,6 +74,8 @@ func (a *api) monitor(w http.ResponseWriter, r *http.Request) {
 	}
 	defer conn.Close()
 	start := time.Now()
+	entry := a.log.monitorOpened(who, start)
+	defer func() { a.log.monitorClosed(entry, time.Now()) }()
 	conn.SetDeadline(start.Add(monitorIdle))
 	answered := 0.0
 	goodbye := readFrames(in, conn, func(n int) {

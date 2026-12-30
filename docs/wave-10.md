@@ -194,6 +194,7 @@ Cloudflare. A faster one can make pages start sooner; you can change it in the r
 ## Rules for all eight
 
 - No accounts, no visitor data stored on the server, no new open ports, no change to NetBird.
+  (Wave 11 added an exception for stored data, off unless the owner turns it on.)
 - Old history, backups, links and finder files still open.
 - Each feature ends with a full run of all earlier checks, light and dark, and at phone size.
 - README and privacy policy are updated with the feature that needs it.

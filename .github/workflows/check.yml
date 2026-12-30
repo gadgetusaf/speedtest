@@ -137,6 +137,23 @@ jobs:
           unset STATUS_ADDR
           docker compose up -d --no-build --pull never --wait --wait-timeout 60 || { docker compose logs; exit 1; }
           docker compose down
+          # With the test log: a record must survive a new container, behind the password.
+          export STATUS_ADDR=127.0.0.1:9090 LOG_DAYS=7 ADMIN_PASSWORD="only for this check" OPERATOR=Check CONTACT=check@example.com LINK_DAYS=7
+          docker compose up -d --no-build --pull never --wait --wait-timeout 60 || { docker compose logs; exit 1; }
+          id=$(curl -fsS -X POST http://127.0.0.1:8080/api/test | sed 's/.*"id":"\([^"]*\)".*/\1/')
+          curl -fsS -X DELETE "http://127.0.0.1:8080/api/test/$id?stopped"
+          code=$(curl -fsS -X POST -d 1_mjq2k1c0_94.2_18.1_22,21,30,1,0,20_n_n http://127.0.0.1:8080/api/links | sed 's/.*"code":"\([^"]*\)".*/\1/')
+          curl -fsS -u "me:$ADMIN_PASSWORD" -d "address=203.0.113.9&days=7" http://127.0.0.1:9090/blocks
+          docker compose down
+          docker compose up -d --no-build --pull never --wait --wait-timeout 60 || { docker compose logs; exit 1; }
+          curl -fsS -u "me:$ADMIN_PASSWORD" http://127.0.0.1:9090/tests.jsonl | grep '"end":"stopped"'
+          curl -fsS -u "me:$ADMIN_PASSWORD" http://127.0.0.1:9090/trends -o /dev/null
+          curl -fsS http://127.0.0.1:9090/ | grep -A9 'Since .* 20' | grep '<td>[1-9]'
+          test "$(curl -s -o /dev/null -w '%{redirect_url}' "http://127.0.0.1:8080/r/$code")" = "http://127.0.0.1:8080/#r=1_mjq2k1c0_94.2_18.1_22,21,30,1,0,20_n_n"
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'X-Forwarded-For: 203.0.113.9' http://127.0.0.1:8080/api/test)" = 403
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:9090/tests)" = 401
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/tests)" = 404
+          docker compose down -v
       - name: Sign in to GitHub's image registry
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0

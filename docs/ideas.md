@@ -1,7 +1,8 @@
 # Ideas
 
 From a round of 20 idea workers on December 28, 2026. The owner decided on each one.
-The chosen ones are all built; see `wave-10.md`.
+The chosen ones are all built; see `wave-10.md`. Wave 11, a test log for the owner, was not
+on this list; see `wave-11.md`. `wave-12.md` has five more that need saved data, and those not chosen.
 
 ## Chosen, in the suggested build order
 
