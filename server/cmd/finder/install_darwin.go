@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -96,7 +95,7 @@ func plist(program, account, dir, site string) []byte {
 
 // handOver gives the results to the user the service runs as. If the finder was first run
 // with sudo, they are root's.
-func handOver(dir string, uid int, give func(root *os.Root, name string) error) error {
+func handOver(dir string, give func(root *os.Root, name string) error) error {
 	root, err := os.OpenRoot(dir) // never leads outside the folder
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -106,17 +105,7 @@ func handOver(dir string, uid int, give func(root *os.Root, name string) error) 
 	}
 	defer root.Close()
 	for _, name := range []string{".", "lock", logName, nowName} {
-		info, err := root.Lstat(name)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		if own, ok := info.Sys().(*syscall.Stat_t); ok && int(own.Uid) == uid {
-			continue
-		}
-		if err := give(root, name); err != nil {
+		if err := give(root, name); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 	}
@@ -134,7 +123,7 @@ func begin(program, site string) error {
 	}
 	uid, _ := strconv.Atoi(u.Uid)
 	gid, _ := strconv.Atoi(u.Gid)
-	if err := handOver(dir, uid, func(root *os.Root, name string) error { return root.Lchown(name, uid, gid) }); err != nil {
+	if err := handOver(dir, func(root *os.Root, name string) error { return root.Lchown(name, uid, gid) }); err != nil {
 		return err
 	}
 	// The service can't create this itself, as it runs as an ordinary user.

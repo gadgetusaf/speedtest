@@ -201,11 +201,13 @@ func openStore(dir string, shown func(string)) (*store, func(), error) {
 	}
 	unlock, err := lock(filepath.Join(dir, "lock"))
 	// The installer takes the lock for a moment, to see if anyone has it.
-	for try := 1; try < 5 && err != nil && !errors.Is(err, fs.ErrPermission); try++ {
+	// Windows also says "access denied" for files that are only busy.
+	theirs := func() bool { return errors.Is(err, fs.ErrPermission) && runtime.GOOS != "windows" }
+	for try := 1; try < 5 && err != nil && !theirs(); try++ {
 		time.Sleep(50 * time.Millisecond)
 		unlock, err = lock(filepath.Join(dir, "lock"))
 	}
-	if errors.Is(err, fs.ErrPermission) {
+	if theirs() {
 		return nil, nil, fmt.Errorf("%s belongs to someone else, perhaps after running with sudo: %w", dir, err)
 	}
 	if err != nil {

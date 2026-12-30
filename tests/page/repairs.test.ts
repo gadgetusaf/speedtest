@@ -33,11 +33,18 @@ test("a browser that can't run the page says so instead of staying blank", async
   const p = await b.page();
   await p.send("Emulation.setScriptExecutionDisabled", { value: true });
   await p.send("Page.reload");
-  await sleep(4500);
-  const { root } = await p.send("DOM.getDocument", { depth: -1 });
-  const { nodeId } = await p.send("DOM.querySelector", { nodeId: root.nodeId, selector: "#old" });
-  const { computedStyle } = await p.send("DOM.enable").then(() => p.send("CSS.enable")).then(() => p.send("CSS.getComputedStyleForNode", { nodeId }));
-  assert.equal(computedStyle.find((s: { name: string }) => s.name === "visibility").value, "visible");
+  await p.send("DOM.enable");
+  await p.send("CSS.enable");
+  let seen = "";
+  for (let i = 0; i < 40 && seen !== "visible"; i++) { // it takes 4 s, or longer on a slow machine
+    await sleep(500);
+    const { root } = await p.send("DOM.getDocument", { depth: -1 });
+    const { nodeId } = await p.send("DOM.querySelector", { nodeId: root.nodeId, selector: "#old" });
+    if (!nodeId) continue; // still loading
+    const { computedStyle } = await p.send("CSS.getComputedStyleForNode", { nodeId });
+    seen = computedStyle.find((s: { name: string }) => s.name === "visibility").value;
+  }
+  assert.equal(seen, "visible");
   await p.send("Page.close");
 });
 

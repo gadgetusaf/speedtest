@@ -37,24 +37,29 @@ func TestResultsAreHandedOver(t *testing.T) {
 	}
 	var given []string
 	give := func(root *os.Root, name string) error {
-		given = append(given, name)
-		return root.Lchown(name, os.Getuid(), -1) // to its owner, so nothing changes
+		err := root.Lchown(name, os.Getuid(), -1) // to its owner, so nothing changes
+		if err == nil {
+			given = append(given, name)
+		}
+		return err
 	}
-	if err := handOver(dir, os.Getuid()+1, give); err != nil || !slices.Equal(given, []string{".", "lock", logName, nowName}) {
+	if err := handOver(dir, give); err != nil || !slices.Equal(given, []string{".", "lock", logName, nowName}) {
 		t.Errorf("gave %q, %v", given, err)
 	}
 	given = nil
-	if err := handOver(dir, os.Getuid(), give); err != nil || given != nil {
-		t.Errorf("gave %q, which are already theirs, %v", given, err)
+	os.Remove(filepath.Join(dir, "lock"))
+	if err := handOver(dir, give); err != nil || !slices.Equal(given, []string{".", logName, nowName}) {
+		t.Errorf("without a lock: gave %q, %v", given, err)
 	}
-	if err := handOver(filepath.Join(dir, "none"), 1, give); err != nil || given != nil {
+	given = nil
+	if err := handOver(filepath.Join(dir, "none"), give); err != nil || given != nil {
 		t.Errorf("no folder yet: gave %q, %v", given, err)
 	}
 	b, err := os.ReadFile("install_darwin.go")
 	if err != nil {
 		t.Skip("needs the source")
 	}
-	if _, begin, _ := strings.Cut(string(b), "\nfunc begin("); !strings.Contains(begin, "handOver(dir, uid,") {
+	if _, begin, _ := strings.Cut(string(b), "\nfunc begin("); !strings.Contains(begin, "handOver(dir, func") {
 		t.Error("installing doesn't hand them over")
 	}
 }
