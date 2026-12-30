@@ -59,6 +59,7 @@ jobs:
   finder:
     needs: test
     strategy:
+      fail-fast: false # what fails on one system says little about the others
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}

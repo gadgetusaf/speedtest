@@ -333,10 +333,12 @@ func (t *siteTest) end(how string) {
 // moved counts data, and ends the test when it is too much.
 func (t *siteTest) moved(way *atomic.Int64, n int) {
 	way.Add(int64(n))
-	if t.most > 0 && t.down.Load()+t.up.Load() > t.most {
+	if t.tooMuch() {
 		t.full(errTooMuch)
 	}
 }
+
+func (t *siteTest) tooMuch() bool { return t.most > 0 && t.down.Load()+t.up.Load() > t.most }
 
 func (t *siteTest) run(ctx context.Context) (r speedTest, err error) {
 	var rtts []float64
@@ -540,6 +542,9 @@ func (t *siteTest) fetch(ctx context.Context, buf []byte) error {
 		n, err := res.Body.Read(buf)
 		got += n
 		t.moved(&t.down, n)
+		if t.tooMuch() {
+			return errTooMuch
+		}
 		if err == io.EOF && got > 0 {
 			return nil
 		}
@@ -558,6 +563,9 @@ type repeated struct {
 func (r *repeated) Read(p []byte) (int, error) {
 	if r.left == 0 {
 		return 0, io.EOF
+	}
+	if r.t.tooMuch() { // it takes a moment until all transfers hear that they should stop
+		return 0, errTooMuch
 	}
 	at := (len(r.t.block) - r.left%len(r.t.block)) % len(r.t.block)
 	n := copy(p[:min(len(p), r.left)], r.t.block[at:])
