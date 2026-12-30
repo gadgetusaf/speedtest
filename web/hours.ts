@@ -1,3 +1,4 @@
+import { groupBy } from "../engine/compat.ts";
 import { median } from "../engine/stats.ts";
 import { speed } from "./format.ts";
 import { alone, type Crowded } from "./crowded.ts";
@@ -10,7 +11,7 @@ const typical = (es: Entry[], key: Key) => median(es.map((e) => e.result[key]));
 
 /** Typical speeds for each hour of the day, by this device's clock. */
 export function byHour(entries: Entry[]): Hour[] {
-  const groups = Map.groupBy(entries, (e) => new Date(e.at).getHours());
+  const groups = groupBy(entries, (e) => new Date(e.at).getHours());
   return Array.from({ length: 24 }, (_, hour) => {
     const es = groups.get(hour) ?? [];
     return { hour, count: es.length, download: es.length ? typical(es, "download") : 0, upload: es.length ? typical(es, "upload") : 0 };
@@ -51,7 +52,7 @@ function verdict(parts: { name: string; es: Entry[] }[], key: Key): { slow: bool
 
 /** Says when the connection is slow, or what is missing to tell. */
 export function slowTimes(entries: Entry[], crowded: Crowded): { enough: boolean; text: string; /** In a few words. */ brief: string } {
-  const groups = Map.groupBy(alone(entries, crowded), (e) => partOf(e.at));
+  const groups = groupBy(alone(entries, crowded), (e) => partOf(e.at));
   const parts = [...groups].map(([name, es]) => ({ name, es })).filter((p) => p.es.length >= MIN_TESTS && days(p.es) >= MIN_DAYS);
   if (parts.length < 2)
     return { enough: false, brief: "", text: `Not enough tests to compare times of day yet. It takes ${MIN_TESTS} tests on at least ${MIN_DAYS} days in two parts of the day, such as mornings and evenings.` };

@@ -206,7 +206,7 @@ func TestRulesTroubles_fndplace(t *testing.T) {
 			for _, h := range c.hours {
 				hours = append(hours, hour{Steps: h})
 			}
-			if got := troubles(hours); !slices.Equal(got, c.want) {
+			if got := troubles(hours, hours); !slices.Equal(got, c.want) {
 				t.Errorf("%v:\n%s\nwant\n%s", c.hours, strings.Join(got, "\n"), strings.Join(c.want, "\n"))
 			}
 		})

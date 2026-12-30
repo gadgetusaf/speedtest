@@ -343,15 +343,15 @@ func TestSequence_srvlimitsPlaces(t *testing.T) {
 		srvlimitsSequenceBegin(t, g, "b", noon.Add(90*time.Second))
 	})
 
-	t.Run("a stuck transfer holds its place for 90 s at most", func(t *testing.T) {
+	t.Run("a stuck transfer holds its place for 25 s at most", func(t *testing.T) {
 		g := newRegistry(Limits{MaxTests: 1})
 		id := srvlimitsSequenceBegin(t, g, "a", noon)
 		g.transfer(g.tests[id])
-		srvlimitsSequenceRefused(t, g, "b", noon.Add(90*time.Second-1), refusal{"busy", 30})
-		if g.find(id, noon.Add(90*time.Second)) != nil {
-			t.Error("an open transfer kept an expired test alive")
+		srvlimitsSequenceRefused(t, g, "b", noon.Add(25*time.Second-1), refusal{"busy", 30})
+		srvlimitsSequenceBegin(t, g, "b", noon.Add(25*time.Second))
+		if g.find(id, noon.Add(25*time.Second)) != nil {
+			t.Error("a lost test came back")
 		}
-		srvlimitsSequenceBegin(t, g, "b", noon.Add(90*time.Second))
 	})
 
 	t.Run("a quiet test whose place was taken stays out until there is room", func(t *testing.T) {

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -16,6 +17,7 @@ import (
 // install_darwin.go, install_linux.go and install_windows.go:
 //
 //	allowed()              says why this user can't install, if so
+//	turnPath()             a file to lock, so that only one installs at a time
 //	installedDir()         where the installed one keeps its results
 //	programPath()          where the installed copy goes
 //	begin(program, site)   starts it, now and with the computer
@@ -28,6 +30,40 @@ func install(site string) error {
 	if err := allowed(); err != nil {
 		return err
 	}
+	return alone(turnPath(), func() error { return installNow(site) })
+}
+
+func uninstall() error {
+	if err := allowed(); err != nil {
+		return err
+	}
+	return alone(turnPath(), uninstallNow)
+}
+
+// alone keeps a second install or uninstall from undoing half of the first.
+func alone(path string, do func() error) error {
+	unlock, err := lock(path)
+	if err != nil {
+		return fmt.Errorf("is another install or uninstall under way? Couldn't lock %s: %w", path, err)
+	}
+	defer unlock()
+	return do()
+}
+
+// apart refuses to replace or remove the program that is running, which Windows can't.
+func apart(self, program string) error {
+	same := strings.EqualFold(self, program)
+	if a, err := os.Stat(self); err == nil && !same {
+		b, err := os.Stat(program)
+		same = err == nil && os.SameFile(a, b)
+	}
+	if same {
+		return errors.New("this is the installed finder, which can't replace or remove itself; use the one you downloaded")
+	}
+	return nil
+}
+
+func installNow(site string) error {
 	dir, err := installedDir()
 	if err != nil {
 		return err
@@ -65,10 +101,7 @@ func install(site string) error {
 	return nil
 }
 
-func uninstall() error {
-	if err := allowed(); err != nil {
-		return err
-	}
+func uninstallNow() error {
 	dir, err := installedDir()
 	if err != nil {
 		return err

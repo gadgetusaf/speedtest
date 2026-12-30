@@ -16,6 +16,9 @@ const (
 	waking     = time.Minute // time to get online after starting or sleep
 	slowChecks = 20 * time.Second
 	rediscover = 10 * time.Minute
+	dozing     = 5 * time.Second // the network may go this long before the computer sleeps
+	restart    = 5 * time.Minute // for a router to get the line back up after it answers again
+	restarted  = 5               // checks without a router that make it a restart
 )
 
 // fault is where an outage happened.
@@ -30,6 +33,14 @@ const (
 	lookups  fault = "dns"     // the internet worked, name lookups didn't
 	siteDown fault = "site"    // the internet worked, the owner's site didn't
 )
+
+// check is what notices a fault: the pings, the lookups or the visits to the site.
+func (f fault) check() fault {
+	if f == lookups || f == siteDown {
+		return f
+	}
+	return ""
+}
 
 type outage struct {
 	Start ms    `json:"start"`
@@ -84,6 +95,12 @@ func (h *habit) reliable() bool {
 	return h.n >= 10 && bits.OnesCount64(h.past)*10 >= h.n*9
 }
 
+// soFar also takes a step's word while it is new. That is enough to say it could be
+// checked, but not to blame it.
+func (h *habit) soFar() bool {
+	return h.reliable() || h.n > 0 && h.n < 10 && bits.OnesCount64(h.past) == h.n
+}
+
 // silent means none of the last ten tries was answered. Even a bad connection gets
 // one through, so this is a step that ignores pings, or was never tried.
 func (h *habit) silent() bool { return h.past&(1<<10-1) == 0 }
@@ -93,15 +110,40 @@ type open struct {
 	start   time.Time
 	last    time.Time // last failure
 	votes   map[fault]int
-	offline bool
+	offline int // checks in which this computer had no network
 	vpn     bool
+	// How many checks in a row blamed the home first, and when one no longer did.
+	homeFirst int
+	past      time.Time
+}
+
+func (o *open) vote(f fault, now time.Time) {
+	o.votes[f]++
+	o.last = now
+	if !o.past.IsZero() {
+		return
+	}
+	if f == atHome {
+		o.homeFirst++
+	} else {
+		o.past = now
+	}
+}
+
+// restarting means the router was gone, came back, and then needed a while to get
+// online. That isn't the provider's doing.
+func (o *open) restarting() bool {
+	return o.homeFirst >= restarted && !o.past.IsZero() && o.last.Sub(o.past) < restart
 }
 
 func (o *open) close(end time.Time) outage {
 	// Single checks can catch a step halfway through failing, so most of them decide.
 	order := []fault{atHome, onLine, beyond, pastHome, unclear, lookups, siteDown}
 	worst := slices.MaxFunc(order, func(a, b fault) int { return o.votes[a] - o.votes[b] })
-	return outage{Start: at(o.start), End: max(at(o.start), at(end)), Fault: worst, Offline: o.offline && worst == atHome, VPN: o.vpn}
+	if o.restarting() {
+		worst = atHome
+	}
+	return outage{Start: at(o.start), End: max(at(o.start), at(end)), Fault: worst, Offline: o.offline > 0 && worst == atHome, VPN: o.vpn}
 }
 
 // journal is told what the watcher finds.
@@ -136,6 +178,7 @@ type watcher struct {
 	cur         hour
 	times       timings
 	saved       time.Time
+	toldNoIPv4  bool
 }
 
 // slowCheck is a lookup or a visit to the owner's site. These may take seconds,
@@ -245,6 +288,9 @@ func (w *watcher) look(second bool) seen {
 func (w *watcher) round(ctx context.Context, start time.Time) {
 	gap := start.Sub(w.lastRun)
 	if gap > asleep || gap < -asleep { // asleep, or the clock was changed
+		if gap > 0 {
+			w.forgetDozing()
+		}
 		w.stop(w.lastRun)
 		w.woke = start
 		w.discovered, w.saved = time.Time{}, time.Time{}
@@ -282,6 +328,15 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 		if !s.public && start.Sub(w.woke) < waking {
 			return // still getting online
 		}
+		if s.net.noIPv4 && !s.public {
+			// Such a connection can't be checked, and may be fine.
+			if !w.toldNoIPv4 {
+				w.toldNoIPv4 = true
+				w.j.say("%s", noIPv4)
+			}
+			w.woke = start.Add(-waking) // an outage can't have begun before now
+			return
+		}
 		if w.lastOK = start; !s.public {
 			w.lastOK = w.woke.Add(waking)
 		}
@@ -301,12 +356,13 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 			w.endSlow(w.down.start)
 			w.saved = time.Time{}
 		}
-		w.down.last = start
 		f := w.blame(s)
-		if w.down.votes[f]++; len(w.down.votes) == 1 && w.down.votes[f] == 1 {
+		if w.down.vote(f, start); len(w.down.votes) == 1 && w.down.votes[f] == 1 {
 			w.j.say("The internet stopped answering. %s", explain(f, s.net.vpn))
 		}
-		w.down.offline = w.down.offline || s.net.offline
+		if s.net.offline {
+			w.down.offline++
+		}
 		w.down.vpn = w.down.vpn || s.net.vpn
 	} else {
 		if w.down != nil {
@@ -359,6 +415,16 @@ func (w *watcher) blame(s seen) fault {
 	default:
 		return unclear
 	}
+}
+
+// forgetDozing drops an outage that is only the computer leaving the network, a moment
+// before it went to sleep.
+func (w *watcher) forgetDozing() {
+	if w.down == nil || len(w.down.votes) != 1 || w.down.offline == 0 || w.down.offline != w.down.votes[atHome] || w.lastRun.Sub(w.down.start) >= dozing {
+		return
+	}
+	w.down = nil
+	w.j.now(w.summary()) // it may have been saved already
 }
 
 func (w *watcher) endOutage(t time.Time) {
@@ -467,10 +533,10 @@ func (w *watcher) count(now time.Time, gap time.Duration, s seen, lost bool) {
 	if s.net.vpn {
 		c.VPN++
 	}
-	if w.router.reliable() {
+	if w.router.soFar() {
 		c.Router++
 	}
-	if w.providerAt > 0 && !s.net.vpn && w.provider.reliable() {
+	if w.providerAt > 0 && !s.net.vpn && w.provider.soFar() {
 		c.Provider++
 	}
 }
@@ -483,7 +549,11 @@ func (w *watcher) time(s seen) {
 	if w.providerAt > 0 && !s.net.vpn {
 		w.times.add(1, millis(s.providerRTT), s.provider)
 	}
-	w.times.add(2+s.asked, millis(s.rtt), s.public)
+	way := direct
+	if s.net.vpn {
+		way = throughVPN
+	}
+	w.times.add(way+s.asked, millis(s.rtt), s.public)
 }
 
 func millis(d time.Duration) float64 {

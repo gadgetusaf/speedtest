@@ -1,7 +1,7 @@
 import type { Result } from "../engine/index.ts";
 import { median } from "../engine/stats.ts";
 import { speed } from "./format.ts";
-import { DIRECTIONS, LOW_SHARE, type Plan } from "./plan.ts";
+import { CLOSE_SHARE, DIRECTIONS, LOW_SHARE, type Plan } from "./plan.ts";
 import { tidyName } from "./record.ts";
 
 /** Tests at each spot: one alone could be a fluke. */
@@ -40,8 +40,9 @@ export interface WifiVerdict {
 }
 
 /** Null until both spots have enough tests. */
-export function wifiVerdict(near: Result[], far: Result[], check: Check, plan: Plan): WifiVerdict | null {
+export function wifiVerdict(near: Result[], far: Result[], check: Check, plan: Plan, crowded = false): WifiVerdict | null {
   if (near.length < EACH || far.length < EACH) return null;
+  if (crowded) return { headline: "This site's server was busy, so there's no clear answer yet.", notes: ["Other people's tests ran during some of yours, which can slow them. Test both spots again in a few minutes."] };
   const room = roomName(check);
   const first = check.cable ? "on the cable" : "by the router";
   const usual = (rs: Result[], key: "download" | "upload") => median(rs.map((r) => r[key]));
@@ -68,10 +69,15 @@ export function wifiVerdict(near: Result[], far: Result[], check: Check, plan: P
     headline = `“${room}” is about as fast as ${check.cable ? "the cable" : "beside the router"}.`;
     notes.push(check.cable ? "Wi-Fi isn't what's slowing you down there." : "Distance from the router isn't what's slowing you down there.");
   }
-  const low = DIRECTIONS.filter((key) => plan[key] > 0 && usual(near, key) / plan[key] < LOW_SHARE);
+  const under = (share: number) => DIRECTIONS.filter((key) => plan[key] > 0 && usual(near, key) / plan[key] < share);
+  const parts = (keys: readonly ("download" | "upload")[]) => keys.map((key) => `${Math.round((usual(near, key) / plan[key]) * 100)}% of your plan's ${key} speed`).join(" and ");
+  const low = under(LOW_SHARE);
+  const short = under(CLOSE_SHARE);
   if (low.length) {
-    const got = low.map((key) => `${Math.round((usual(near, key) / plan[key]) * 100)}% of your plan's ${key} speed`).join(" and ");
+    const got = parts(low);
     notes.push(`Even ${first} you got ${got}. ${check.cable ? "That points to your provider or the router itself, though this site's server can also be the limit." : "To see whether that's your provider, repeat the first step on a cable."}`);
+  } else if (short.length) {
+    notes.push(`You got ${parts(short)} ${first}. ${check.cable ? "That's a little under what you pay for, which is common." : "Wi-Fi often takes that much; a test on a cable would show what your provider delivers."}`);
   } else if (DIRECTIONS.some((key) => plan[key] > 0)) notes.push(`You got close to your plan's speed ${first}, so your provider looks fine.`);
   else notes.push("Enter your plan's speeds under Results to see whether your provider delivers them.");
   return { headline, notes };

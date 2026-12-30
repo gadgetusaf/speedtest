@@ -235,7 +235,7 @@ test("pauses: the latest month is compared even if two earlier ones are closer t
 });
 
 test("pauses: after more than a year away, the last two months before it are compared", () => {
-  assert.equal(say(tests(2024, 11, 100), tests(2024, 12, 50), tests(2026, 12, 900)), HALVED);
+  assert.equal(say(tests(2024, 11, 100), tests(2024, 12, 50), tests(2026, 12, 900)), HALVED.replace("November", "November 2024").replace("December", "December 2024"));
 });
 
 test("pauses: the chart has the latest twelve months with tests, and none for a pause", () => {
@@ -247,7 +247,7 @@ test("pauses: the chart has the latest twelve months with tests, and none for a 
 test("pauses: months too old for the chart can still be the latest that compare", () => {
   const few = Array.from({ length: 12 }, (_, i) => tests(2026, 1 + i, 100, { n: 1 }));
   const t = see(tests(2025, 11, 100), tests(2025, 12, 50), ...few);
-  assert.equal(t.text, HALVED);
+  assert.equal(t.text, HALVED.replace("November", "November 2025").replace("December", "December 2025"));
   assert.equal(t.months[0]!.month, id(2026, 1));
 });
 
@@ -260,7 +260,7 @@ test("clocks: a test made while the clock said 1970 does not disturb the verdict
 });
 
 test("clocks: a full month dated years ahead does not hide the real comparison", () => {
-  assert.equal(say(tests(2031, 5, 900), tests(2026, 11, 100), tests(2026, 12, 50)), HALVED);
+  assert.equal(say(tests(2031, 5, 900), tests(2026, 11, 100), tests(2026, 12, 50)), HALVED.replace("November", "November 2026").replace("December", "December 2026"));
 });
 
 for (const zone of ["Pacific/Auckland", "America/Los_Angeles", "Asia/Kolkata"]) {

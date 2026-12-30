@@ -18,6 +18,7 @@ import (
 const (
 	testLife     = 90 * time.Second // a test takes about 25 s, longer on slow links
 	idleAfter    = 5 * time.Second  // with no requests for this long, a test frees its place
+	quietAfter   = 25 * time.Second // with open transfers but nothing moving, it was probably cut off; one that runs asks something every 20 s or so
 	maxTransfers = 6                // per test; a browser opens 5
 	maxPerClient = 3                // tests at once; more would only slow each other down
 )
@@ -45,6 +46,7 @@ type speedTest struct {
 	// Always counted before the server's totals, so that a test alone never
 	// seems to have company.
 	sent, received atomic.Int64
+	moved          atomic.Int64 // when data last moved: nanoseconds since start
 	// The server's totals when it began.
 	sentBefore, receivedBefore int64
 	// Guarded by registry.mu.
@@ -66,6 +68,8 @@ type registry struct {
 
 	moves *movers
 
+	stopping chan struct{} // closed when the server is about to stop
+
 	mu       sync.Mutex
 	tests    map[string]*speedTest
 	buckets  map[string]bucket
@@ -79,7 +83,7 @@ type registry struct {
 }
 
 func newRegistry(l Limits) *registry {
-	return &registry{limits: l, moves: newMovers(), tests: map[string]*speedTest{}, buckets: map[string]bucket{}, refused: map[string]int64{}, monitorsBy: map[string]int{}}
+	return &registry{limits: l, moves: newMovers(), stopping: make(chan struct{}), tests: map[string]*speedTest{}, buckets: map[string]bucket{}, refused: map[string]int64{}, monitorsBy: map[string]int{}}
 }
 
 func (g *registry) begin(client string, now time.Time) (string, *refusal) {
@@ -141,8 +145,45 @@ func (t *speedTest) holdsPlace(now time.Time) bool {
 	return now.Sub(t.start) < testLife && (t.transfers > 0 || now.Sub(t.seen) < idleAfter)
 }
 
+// quiet says if the visitor seems to be gone. A lost connection isn't closed, so
+// its transfers would otherwise hold a place until testLife is over.
+func (t *speedTest) quiet(now time.Time) bool {
+	return now.Sub(t.seen) >= quietAfter && now.Sub(t.start)-time.Duration(t.moved.Load()) >= quietAfter
+}
+
+// endQuiet ends those tests, or one that came back would run on without a place.
+func (g *registry) endQuiet(now time.Time) {
+	maps.DeleteFunc(g.tests, func(_ string, t *speedTest) bool {
+		gone := t.transfers > 0 && t.quiet(now)
+		if gone {
+			t.end()
+		}
+		return gone
+	})
+}
+
+// countSent and countReceived note data that moved.
+func (g *registry) countSent(t *speedTest, n int64) {
+	t.sent.Add(n)
+	g.sent.Add(n)
+	t.moving(n)
+}
+
+func (g *registry) countReceived(t *speedTest, n int64) {
+	t.received.Add(n)
+	g.received.Add(n)
+	t.moving(n)
+}
+
+func (t *speedTest) moving(n int64) {
+	if n > 0 {
+		t.moved.Store(int64(time.Since(t.start)))
+	}
+}
+
 // full says why there is no place for another of this client's tests, if so.
 func (g *registry) full(client string, now time.Time) (reason string) {
+	g.endQuiet(now)
 	all, mine := g.active(client, now)
 	switch {
 	case g.limits.MaxTests > 0 && all >= g.limits.MaxTests:
@@ -227,6 +268,17 @@ func (g *registry) finish(id string) {
 	}
 }
 
+// stop ends every test, and lets waiting pages go. Without it, a restart would
+// wait for transfers that can't lead to a result any more.
+func (g *registry) stop() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, t := range g.tests {
+		t.end()
+	}
+	close(g.stopping)
+}
+
 // sweep forgets finished tests, and clients whose allowance is full again.
 // The privacy policy relies on this: it is how addresses get deleted.
 func (g *registry) sweep(now time.Time) {
@@ -234,6 +286,7 @@ func (g *registry) sweep(now time.Time) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.today(now) // starts a new day on time
+	g.endQuiet(now)
 	maps.DeleteFunc(g.tests, func(_ string, t *speedTest) bool { return now.Sub(t.start) >= testLife })
 	maps.DeleteFunc(g.buckets, func(c string, _ bucket) bool {
 		return refill(g.buckets, c, g.limits.PerHour, now).tokens >= float64(g.limits.PerHour)

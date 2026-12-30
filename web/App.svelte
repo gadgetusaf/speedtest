@@ -1,6 +1,6 @@
 <script lang="ts">
   import { type Snippet, untrack } from "svelte";
-  import { RefusedError, runSpeedTest, type Latency, type Phase } from "../engine/index.ts";
+  import { LoadError, RefusedError, runSpeedTest, type Latency, type Phase } from "../engine/index.ts";
   import { combine, restore, restoredText, type Saved, takeBack, toBackup } from "./backup.ts";
   import Finder from "./Finder.svelte";
   import { type Found, loadFound, merge, packFound, saveFound } from "./finder.ts";
@@ -85,7 +85,7 @@
   /** The one on screen as saved, with its name; undefined if it isn't ours. */
   const saved = $derived(shown ? history.find((e) => same(e, shown)) : undefined);
   const mine = $derived(saved !== undefined);
-  const comparison = $derived(saved ? compare(saved, history) : null);
+  const comparison = $derived(saved ? compare(saved, history, crowded) : null);
   // Someone else's result says nothing about this person's plan.
   const planFor = $derived(opened && !mine ? NO_PLAN : plan);
   const diagnosis = $derived(result && diagnose(result, planFor));
@@ -293,6 +293,7 @@
       message = controller.signal.aborted
         ? "Test stopped."
         : e instanceof RefusedError ? refusalText(e.refusal)
+        : e instanceof LoadError ? "The test couldn't start. The site may have been updated since you opened it, so reload the page and try again."
         : `The test couldn't finish (${(e as Error).message}). Check your connection and try again.`;
       return false;
     } finally {
@@ -390,11 +391,11 @@
       <History entries={history} {crowded} current={saved?.at ?? null} onchange={setHistory} backup={() => toBackup(everything())} onrestore={(text) => addBackup(text)?.text ?? restoredText(null, [])} />
     {/snippet}
     {#snippet times()}<Insights entries={history} {crowded} {plan} {watches} {found} />{/snippet}
-    {#snippet wifi()}<WifiCheck entries={history} {plan} busy={running || repeating} {message} run={runCheck} stop={() => abort?.abort()} report={reports.wifi} />{/snippet}
+    {#snippet wifi()}<WifiCheck entries={history} {crowded} {plan} busy={running || repeating} {message} run={runCheck} stop={() => abort?.abort()} report={reports.wifi} />{/snippet}
     {#snippet monitor()}<Monitor {watches} onchange={setWatches} testing={running} report={reports.monitor} />{/snippet}
     {#snippet finder()}<Finder {found} onchange={setFound} />{/snippet}
-    {#snippet repeated()}<Repeat recent={history.slice(0, 10).map((e) => e.result)} {plan} {running} blocked={running} run={repeat} bind:active={repeating} report={reports.repeat} />{/snippet}
-    {#snippet move()}<Move bind:incoming any={history.length > 0 || watches.length > 0 || found !== null} backup={() => toBackup(everything())} look={lookAt} add={addBackup} report={reports.move} show={() => (open.move = true)} />{/snippet}
+    {#snippet repeated()}<Repeat recent={history} {crowded} {plan} {running} blocked={running} run={repeat} bind:active={repeating} report={reports.repeat} />{/snippet}
+    {#snippet move()}<Move bind:incoming any={history.length > 0 || watches.length > 0 || found !== null} testing={running} backup={() => toBackup(everything())} look={lookAt} add={addBackup} report={reports.move} show={() => (open.move = true)} />{/snippet}
     {@render tool("history", { news: historyNews(history) }, tests)}
     {#if history.length > 0 || found}{@render tool("times", { news: timesNews(history, crowded) }, times)}{/if}
     {@render tool("wifi", states.wifi, wifi)}

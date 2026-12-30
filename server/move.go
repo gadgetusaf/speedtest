@@ -166,6 +166,8 @@ func (a *api) moveWait(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	case <-hold.C:
 		w.WriteHeader(http.StatusNoContent)
+	case <-a.stopping: // the page asks again, by when we should be back
+		w.WriteHeader(http.StatusNoContent)
 	case <-r.Context().Done():
 	}
 }

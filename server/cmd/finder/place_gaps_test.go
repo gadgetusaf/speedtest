@@ -29,7 +29,7 @@ func TestGapsFndreportAllServicesIgnorePings(t *testing.T) {
 	if len(n.hours) != 2 || len(n.outages) != 0 {
 		t.Fatalf("%d hours, %d outages; want 2 and 0", len(n.hours), len(n.outages))
 	}
-	if got := troubles(n.hours); len(got) != 0 {
+	if got := troubles(n.hours, n.hours); len(got) != 0 {
 		t.Errorf("loss that nobody can know of: %q", got)
 	}
 }

@@ -2,6 +2,8 @@ import { RefusedError } from "./session.ts";
 import type { Options, Progress, Result, WorkerMessage } from "./types.ts";
 
 export { RefusedError };
+/** The test's own code didn't load, as after an update of the site. */
+export class LoadError extends Error {}
 export type { Latency, Options, Phase, Progress, Refusal, Result } from "./types.ts";
 
 export interface RunOptions extends Partial<Options> {
@@ -22,7 +24,7 @@ export function runSpeedTest({ onProgress, signal, ...options }: RunOptions = {}
     };
     const onAbort = () => finish(() => reject(signal!.reason));
     signal?.addEventListener("abort", onAbort);
-    worker.onerror = (e) => finish(() => reject(new Error(e.message || "The test worker failed to load")));
+    worker.onerror = (e) => finish(() => reject(e.message ? new Error(e.message) : new LoadError("The test worker failed to load")));
     worker.onmessage = ({ data }: MessageEvent<WorkerMessage>) => {
       if (data.type === "progress") onProgress?.(data.progress);
       else if (data.type === "done") finish(() => resolve(data.result));

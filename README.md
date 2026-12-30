@@ -5,7 +5,7 @@ Results can be named, compared with your internet plan, repeated on a timer,
 shared as a link or image, exported, backed up and moved to another device. A guided check tells slow Wi-Fi
 from a slow provider, a drop monitor catches short outages, and a printable report
 shows when the connection is slow. It can be installed as an app and opens offline
-to saved tests. [docs/wave-8.md](docs/wave-8.md) has the latest plan.
+to saved tests. [docs/wave-10.md](docs/wave-10.md) has the latest plan.
 
     npm install
     npm start            # http://127.0.0.1:8080
@@ -173,7 +173,8 @@ start a speed test when it says so. It takes a minute, and works without install
 - The programs aren't signed. Downloaded with a browser instead of the commands above,
   macOS and Windows warn about them. `SHA256SUMS` beside the downloads has their checksums.
 - `./finder run` watches without installing. On Linux that may need
-  `sudo sysctl -w net.ipv4.ping_group_range="0 2147483647"` first. It only looks at IPv4.
+  `sudo sysctl -w net.ipv4.ping_group_range="0 2147483647"` first. It only looks at
+  IPv4, and says so if the connection only has IPv6.
 
 ## Development
 

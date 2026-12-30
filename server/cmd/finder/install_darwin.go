@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -42,6 +43,8 @@ func installer() (*user.User, error) {
 	}
 	return u, nil
 }
+
+func turnPath() string { return "/var/run/" + service + ".install" }
 
 func installedDir() (string, error) {
 	u, err := installer()
@@ -91,6 +94,35 @@ func plist(program, account, dir, site string) []byte {
 `, label, safe(account), list.String(), logPath)
 }
 
+// handOver gives the results to the user the service runs as. If the finder was first run
+// with sudo, they are root's.
+func handOver(dir string, uid int, give func(root *os.Root, name string) error) error {
+	root, err := os.OpenRoot(dir) // never leads outside the folder
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	for _, name := range []string{".", "lock", logName, nowName} {
+		info, err := root.Lstat(name)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if own, ok := info.Sys().(*syscall.Stat_t); ok && int(own.Uid) == uid {
+			continue
+		}
+		if err := give(root, name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func begin(program, site string) error {
 	u, err := installer()
 	if err != nil {
@@ -100,13 +132,16 @@ func begin(program, site string) error {
 	if err != nil {
 		return err
 	}
+	uid, _ := strconv.Atoi(u.Uid)
+	gid, _ := strconv.Atoi(u.Gid)
+	if err := handOver(dir, uid, func(root *os.Root, name string) error { return root.Lchown(name, uid, gid) }); err != nil {
+		return err
+	}
 	// The service can't create this itself, as it runs as an ordinary user.
 	log, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err
 	}
-	uid, _ := strconv.Atoi(u.Uid)
-	gid, _ := strconv.Atoi(u.Gid)
 	err = log.Chown(uid, gid)
 	log.Close()
 	if err != nil {

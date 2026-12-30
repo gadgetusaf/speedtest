@@ -300,7 +300,9 @@ func TestSequenceNetwork_fndprobe(t *testing.T) {
 				// Traffic stays inside, so it doesn't leave by the router's connection.
 				want = network{router: router, vpn: router.IsValid()}
 			}
-			if got := (realProber{}).network(); got != want {
+			got := realProber{}.network()
+			got.noIPv4 = false // this computer may have IPv6
+			if got != want {
 				t.Errorf("look %d: %+v, want %+v", i, got, want)
 			}
 		}

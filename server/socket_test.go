@@ -58,9 +58,9 @@ func TestSocketUploadCountsOnlyData(t *testing.T) {
 		conn.Write(masked(opBinary, make([]byte, size)))
 		want += size
 	}
-	conn.Write(masked(0x9, []byte("ping"))) // not test data
+	conn.Write(ping("ping")) // not test data
 	conn.Write(masked(opClose, nil))
-	if rest, _ := io.ReadAll(conn); !bytes.Equal(rest, frameHeader(opClose, 0)) {
+	if rest, _ := io.ReadAll(conn); !bytes.Equal(rest, append(append(frameHeader(opPong, 4), "ping"...), frameHeader(opClose, 0)...)) {
 		t.Errorf("answered the close with %x", rest)
 	}
 	if got := c.reg.received.Load(); got != int64(want) {

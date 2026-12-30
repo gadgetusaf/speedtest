@@ -12,6 +12,9 @@ export const DIRECTIONS = ["download", "upload"] as const;
  * plans are sold as "up to", and Wi-Fi takes its part. */
 export const LOW_SHARE = 0.7;
 
+/** From here on, a plan is about delivered. Also our own judgment. */
+export const CLOSE_SHARE = 0.9;
+
 const KEY = "speedtest.plan";
 type Store = Pick<Storage, "getItem" | "setItem">;
 /** From 0.01, the least that is shown. */

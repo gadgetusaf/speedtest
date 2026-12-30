@@ -33,15 +33,26 @@ async function save(): Promise<void> {
     files.set(path, r.clone());
     return r.text();
   };
+  const named = (code: string) => [...code.matchAll(/\bassets\/[\w.-]+\.(?:js|css)/g)].map((m) => `/${m[0]}`);
   const page = (await text("/")) + (await text("/index.js"));
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(page));
   const name = `page-${[...new Uint8Array(digest).slice(0, 8)].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
-  const assets = [...page.matchAll(/\bassets\/[\w.-]+\.(?:js|css)/g)].map((m) => `/${m[0]}`);
-  const wanted = ["/", "/index.js", "/privacy", "/icon.svg", "/icon-192.png", "/site.webmanifest", ...new Set(assets)];
-  // An earlier save may have been cut short, so look at each file.
-  const saved = await Promise.all(wanted.map((p) => caches.match(p, { cacheName: name })));
-  const missing = wanted.filter((_, i) => !saved[i]);
-  await Promise.all(missing.map(async (p) => files.has(p) || files.set(p, await get(p))));
+  const missing: string[] = [];
+  const seen = new Set<string>();
+  // Scripts name more files: the test itself runs in one that only another names.
+  for (let wanted = ["/", "/index.js", "/privacy", "/icon.svg", "/icon-192.png", "/site.webmanifest", ...named(page)]; wanted.length; ) {
+    const fresh = [...new Set(wanted)].filter((p) => !seen.has(p));
+    for (const p of fresh) seen.add(p);
+    wanted = (await Promise.all(fresh.map(async (p) => {
+      // An earlier save may have been cut short, so look at each file.
+      const saved = await caches.match(p, { cacheName: name });
+      if (!saved) {
+        missing.push(p);
+        if (!files.has(p)) files.set(p, await get(p));
+      }
+      return p.startsWith("/assets/") && p.endsWith(".js") ? named(await (saved ?? files.get(p)!.clone()).text()) : [];
+    }))).flat();
+  }
   const cache = await caches.open(name);
   await Promise.all(missing.map((p) => cache.put(p, files.get(p)!)));
   for (const old of await caches.keys()) if (old !== name) await caches.delete(old);

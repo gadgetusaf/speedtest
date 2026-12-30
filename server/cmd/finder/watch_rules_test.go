@@ -196,7 +196,7 @@ func TestRulesCloseOutage_fndwatch(t *testing.T) {
 	}{
 		{"most checks decide, not the first or last step", open{votes: map[fault]int{atHome: 2, onLine: 3, beyond: 1}}, 1_005_000,
 			outage{Start: 1_000_000, End: 1_005_000, Fault: onLine}},
-		{"no network is only noted when home is blamed", open{offline: true, vpn: true, votes: map[fault]int{atHome: 1, pastHome: 2}}, 1_005_000,
+		{"no network is only noted when home is blamed", open{offline: 1, vpn: true, votes: map[fault]int{atHome: 1, pastHome: 2}}, 1_005_000,
 			outage{Start: 1_000_000, End: 1_005_000, Fault: pastHome, VPN: true}},
 		{"never ends before it began", open{votes: map[fault]int{siteDown: 1}}, 999_000,
 			outage{Start: 1_000_000, End: 1_000_000, Fault: siteDown}},
@@ -387,8 +387,8 @@ func TestRulesRounds_fndwatch(t *testing.T) {
 		}
 		h := r.hours[0]
 		rounds := 23 + 355
-		// Ten answers must come first; the provider's step is known from the second round's end.
-		want := hour{At: at(r.t0), Watched: 3_594_000, Rounds: rounds, Router: rounds - 10, Provider: rounds - 12 - 3, VPN: 3,
+		// One answer must come first; the provider's step is known from the second round's end.
+		want := hour{At: at(r.t0), Watched: 3_594_000, Rounds: rounds, Router: rounds - 1, Provider: rounds - 3 - 3, VPN: 3,
 			RouterPing: 3, ProviderPing: 8, InternetPing: 15,
 			Steps: tally{{rounds, 0, 0}, {rounds - 2 - 3, 0, 0}, {rounds, 0, 0}}}
 		fndwatchRulesEq(t, "hour", h, want)

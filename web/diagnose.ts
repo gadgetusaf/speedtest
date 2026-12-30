@@ -1,6 +1,6 @@
 import type { Result } from "../engine/index.ts";
 import { ms, speed } from "./format.ts";
-import { DIRECTIONS, LOW_SHARE, NO_PLAN, type Plan, share } from "./plan.ts";
+import { CLOSE_SHARE, DIRECTIONS, LOW_SHARE, NO_PLAN, type Plan, share } from "./plan.ts";
 import { site } from "./site.ts";
 
 export type Grade = "A+" | "A" | "B" | "C" | "D" | "F";
@@ -157,6 +157,7 @@ function advise(r: Result, busy: Diagnosis["busy"], plan: Plan): Advice[] {
   const low = DIRECTIONS.filter((key) => (share(r, plan, key) ?? 1) < LOW_SHARE);
   const slow = DIRECTIONS.filter((key) => r[key] < (key === "download" ? UHD : CALL.good));
   const unknown = slow.filter((key) => !plan[key]);
+  const short = slow.filter((key) => (share(r, plan, key) ?? 1) < CLOSE_SHARE);
   const about: Advice | null =
     low.length > 0 ? {
       title: `You got ${low.map((key) => `${Math.round(share(r, plan, key)! * 100)}% of the ${key}`).join(" and ")} you pay for`,
@@ -165,6 +166,10 @@ function advise(r: Result, busy: Diagnosis["busy"], plan: Plan): Advice[] {
     : unknown.length > 0 ? {
       title: `Compare your ${unknown.join(" and ")} with the plan you pay for`,
       detail: "Test once with a cable into the router. If it's still well below your plan, call your provider. If it matches, only a faster plan will help.",
+    }
+    : short.length > 0 ? {
+      title: `You got ${short.map((key) => `${Math.round(share(r, plan, key)! * 100)}% of the ${key}`).join(" and ")} you pay for`,
+      detail: "Wi-Fi often takes that much. Test once with a cable into the router: if that gets close to your plan, better Wi-Fi will help.",
     }
     : slow.length > 0 ? {
       title: `Only a faster plan will raise your ${slow.join(" and ")}`,
@@ -179,18 +184,20 @@ function advise(r: Result, busy: Diagnosis["busy"], plan: Plan): Advice[] {
 
 function headline(r: Result, busy: Diagnosis["busy"]): string {
   const d = r.download;
-  const use =
+  const speeds =
     d >= UHD * 4 ? "Fast enough for several 4K streams at once"
     : d >= UHD ? "Fast enough for 4K video"
     : d >= HD ? "Fast enough for HD video, but big downloads will take a while"
     : "Fine for browsing and messages, but video may buffer";
+  const weak = r.upload < CALL.fair;
+  const use = weak ? `${speeds}. Upload is too slow for video calls` : speeds;
   const jumps = unsteady(r);
   if (busy && busy.added >= 60)
     return `${use}. When the connection is busy, ping climbs from ${ms(r.ping.median)} to ${ms(busy.ping)} ms, so calls and games may stutter.`;
   if (distant(r, busy))
     return `${use}. But ping is ${ms(r.ping.median)} ms even when idle, so calls and games will feel delayed.`;
   if (jumps) return `${use}. But it's unsteady: ping jumps as high as ${ms(jumps.max)} ms.`;
-  return busy && d >= UHD ? `${use}, and it stays responsive when busy.` : `${use}.`;
+  return busy && d >= UHD && !weak ? `${use}, and it stays responsive when busy.` : `${use}.`;
 }
 
 /** Drops ping under load where this site can't measure it fairly. */

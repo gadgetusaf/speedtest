@@ -86,6 +86,21 @@ test("places loss and lag as the finder does", () => {
       assert.deepEqual(places(c.hours, kind), c[kind].map((p) => (p || null) as Place | null), `${c.name}, ${kind}`);
 });
 
+test("a fault of the lookups isn't replaced by one of the site that began with it", () => {
+  const both = [out(0, 60, "dns"), out(0, 65, "site")];
+  const f = readFinderFile(file({ outages: both.toReversed() }))!;
+  assert.deepEqual(f.outages, both);
+  assert.deepEqual(merge(f, readFinderFile(file({ made: T + 4 * H, outages: [out(0, 70, "site")] }))!).outages, [out(0, 60, "dns"), out(0, 70, "site")]);
+  // The pings may blame another step later on, but it is the same outage.
+  assert.deepEqual(merge(readFinderFile(file({ outages: [out(0, 5, "unclear")] }))!, readFinderFile(file({ made: T + 4 * H, outages: [out(0, 60, "line")] }))!).outages, [out(0, 60, "line")]);
+});
+
+test("a short period trusts the same steps as the finder's report", () => {
+  const c = (JSON.parse(readFileSync(new URL("../server/cmd/finder/testdata/placing.json", import.meta.url), "utf8")) as { name: string; hours: Steps[]; loss: string[] }[]).find((c) => c.name === "what an earlier day shows, today")!;
+  const f = readFinderFile(file({ made: T + 26 * H, hours: c.hours.map((steps, i) => hour(i * 25, { steps })) }))!;
+  assert.deepEqual(troubles(since(f, 1, f.made), "loss", f).map((t) => t.place), c.loss.slice(-1));
+});
+
 test("says when and where pings get lost or slow", () => {
   const calm = { steps: [[1800, 0, 0], [1800, 0, 0], [1800, 1, 0]], providerPing: 8 };
   const line = { steps: [[1800, 0, 0], [1800, 50, 400], [1800, 52, 400]], providerPing: 8 };

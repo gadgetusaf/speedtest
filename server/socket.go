@@ -15,15 +15,18 @@ import (
 // Transfers over WebSockets, for browsers that reach us through an HTTP/2
 // proxy. HTTP/2 puts all of a test's transfers on one connection; every
 // WebSocket still gets its own. This is only the part of RFC 6455 that needs:
-// data one way, and closing.
+// data one way, answering pings, and closing.
 
 const (
 	opBinary = 0x2
 	opClose  = 0x8
+	opPing   = 0x9
+	opPong   = 0xa
 
 	minFrame = 4 << 10
 	maxFrame = 256 << 10
 	maxSent  = 16 << 20 // largest frame accepted from a browser
+	maxPings = 1000     // per connection: they aren't counted as data
 )
 
 // wantsSocket answers the request itself if it isn't asking for a WebSocket.
@@ -77,9 +80,9 @@ func (a *api) socketDownload(w http.ResponseWriter, r *http.Request) {
 	}
 	defer done()
 	go func() {
-		// The browser only ever says goodbye. Hanging up at once stops the data,
+		// The browser sends no data, only goodbye. Hanging up at once stops the data,
 		// which would otherwise run on into the next part of the test.
-		readFrames(in, func(int) { conn.Close() })
+		readFrames(in, conn, func(int) { conn.Close() })
 		conn.Close()
 	}()
 	var total int
@@ -88,8 +91,7 @@ func (a *api) socketDownload(w http.ResponseWriter, r *http.Request) {
 		size := min(max(total/32, minFrame), maxFrame)
 		frame := net.Buffers{frameHeader(opBinary, size), payload[:size]}
 		n, err := frame.WriteTo(conn)
-		t.sent.Add(n)
-		a.sent.Add(n)
+		a.countSent(t, n)
 		if err != nil {
 			return
 		}
@@ -103,10 +105,7 @@ func (a *api) socketUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer done()
-	readFrames(in, func(n int) {
-		t.received.Add(int64(n))
-		a.received.Add(int64(n))
-	})
+	readFrames(in, conn, func(n int) { a.countReceived(t, int64(n)) })
 	conn.Write(frameHeader(opClose, 0))
 }
 
@@ -125,10 +124,11 @@ func frameHeader(op byte, size int) []byte {
 
 // readFrames reports data as it arrives, until the browser closes or breaks
 // the rules. The data is random, so there is no need to unmask it. Empty frames
-// are reported too, and browsers send no control frames but close, so nothing
-// can arrive without being counted.
-func readFrames(r *bufio.Reader, received func(int)) {
+// are reported too, so that nothing can arrive without being counted. Firefox
+// pings when the network changes, and takes silence for a lost connection.
+func readFrames(r *bufio.Reader, w io.Writer, received func(int)) {
 	buf := make([]byte, 64<<10)
+	pings := 0
 	for {
 		var h [14]byte
 		if _, err := io.ReadFull(r, h[:2]); err != nil {
@@ -152,6 +152,24 @@ func readFrames(r *bufio.Reader, received func(int)) {
 			size = uint64(binary.BigEndian.Uint16(h[2:]))
 		case 127:
 			size = binary.BigEndian.Uint64(h[2:])
+		}
+		if op == opPing || op == opPong {
+			if pings++; pings > maxPings || size > 125 || h[0]&0x80 == 0 {
+				return
+			}
+			data, mask := buf[:size], h[extra-2:extra+2]
+			if _, err := io.ReadFull(r, data); err != nil {
+				return
+			}
+			for i := range data {
+				data[i] ^= mask[i%4]
+			}
+			if op == opPing {
+				if _, err := w.Write(append(frameHeader(opPong, len(data)), data...)); err != nil {
+					return
+				}
+			}
+			continue
 		}
 		if op >= opClose || size > maxSent {
 			return

@@ -1,4 +1,5 @@
 import type { Latency, Result } from "../engine/index.ts";
+import { groupBy } from "../engine/compat.ts";
 import { median } from "../engine/stats.ts";
 import { diagnose, fair } from "./diagnose.ts";
 import { speed } from "./format.ts";
@@ -60,10 +61,11 @@ function readName(text = ""): string {
 /** Cut so that an emoji is never split. Half an emoji, which a damaged file may
  * hold, can't be saved, so it is replaced. */
 export function tidyName(s: string): string {
-  const name = s.toWellFormed().replace(/\s+/g, " ").trim();
+  const name = s.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]|[\uD800-\uDFFF]/g, (c) => (c.length === 2 ? c : "\uFFFD")).replace(/\s+/g, " ").trim();
   if ([...name].length <= MAX_NAME) return name;
   let cut = "";
-  for (const { segment } of new Intl.Segmenter().segment(name)) {
+  const parts = Intl.Segmenter ? Array.from(new Intl.Segmenter().segment(name), (s) => s.segment) : name;
+  for (const segment of parts) {
     if ([...cut + segment].length > MAX_NAME) break;
     cut += segment;
   }
@@ -118,10 +120,11 @@ export function rebase<T>(saved: T[], before: T[], after: T[], at: (x: T) => num
   return [...mine, ...saved.filter((x) => !changed.has(at(x)) && (here.has(at(x)) || !old.has(at(x))))];
 }
 
-/** How a test compares with the tests before it, or null if they can't tell. */
-export function compare(entry: Entry, history: Entry[]): string | null {
+/** How a test compares with the tests before it, or null if they can't tell.
+ * Those that ran alongside others don't show what is usual. */
+export function compare(entry: Entry, history: Entry[], crowded: ReadonlySet<number> = new Set()): string | null {
   // A named test is compared with others of that name, if there are enough.
-  const earlier = history.filter((e) => e.at < entry.at);
+  const earlier = history.filter((e) => e.at < entry.at && !crowded.has(e.at));
   const alike = entry.name ? earlier.filter((e) => e.name === entry.name) : [];
   const named = alike.length >= 2;
   const before = (named ? alike : earlier).slice(0, 10);
@@ -148,7 +151,7 @@ export interface Group {
 
 /** Typical results for each name, fastest first. Empty until there are two names. */
 export function byName(entries: Entry[]): Group[] {
-  const groups = Map.groupBy(entries.filter((e) => e.name), (e) => e.name!);
+  const groups = groupBy(entries.filter((e) => e.name), (e) => e.name!);
   if (groups.size < 2) return [];
   return [...groups]
     .map(([name, es]) => {

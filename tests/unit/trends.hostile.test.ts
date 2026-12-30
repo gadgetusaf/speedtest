@@ -207,7 +207,7 @@ test("a month with other times of day in between is passed over", () => {
 
 test("tests from a clock set far ahead or back to 1970 don't hide the real months", () => {
   const t = trend([entry(36 ** 9 - 1, 7), entry(0, 9), ...halved()], none);
-  assert.equal(t.text, HALVED);
+  assert.equal(t.text, HALVED.replace("November", "November 2026").replace("December", "December 2026"));
   assert.deepEqual(t.months.map((m) => [m.month, m.count, m.download]),
     [[1970 * 12, 1, 9], [2026 * 12 + 10, 10, 100], [2026 * 12 + 11, 10, 50], [new Date(36 ** 9 - 1).getUTCFullYear() * 12 + new Date(36 ** 9 - 1).getUTCMonth(), 1, 7]]);
 });

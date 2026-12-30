@@ -76,8 +76,8 @@ func TestRulesTidyOutages_fndstoreRules(t *testing.T) {
 	}{
 		{"ended exactly 90 days ago stays", []outage{{Start: oldest - 5, End: oldest, Fault: onLine}}, []outage{{Start: oldest - 5, End: oldest, Fault: onLine}}},
 		{"ended a moment earlier goes", []outage{{Start: oldest - 5, End: oldest - 1, Fault: onLine}}, []outage{}},
-		{"longer one second wins", []outage{{Start: now - 100, End: now - 50, Fault: lookups}, {Start: now - 100, End: now - 40, Fault: beyond}}, []outage{{Start: now - 100, End: now - 40, Fault: beyond}}},
-		{"longer one first wins", []outage{{Start: now - 100, End: now - 40, Fault: beyond}, {Start: now - 100, End: now - 50, Fault: lookups}}, []outage{{Start: now - 100, End: now - 40, Fault: beyond}}},
+		{"longer one second wins", []outage{{Start: now - 100, End: now - 50, Fault: onLine}, {Start: now - 100, End: now - 40, Fault: beyond}}, []outage{{Start: now - 100, End: now - 40, Fault: beyond}}},
+		{"longer one first wins", []outage{{Start: now - 100, End: now - 40, Fault: beyond}, {Start: now - 100, End: now - 50, Fault: onLine}}, []outage{{Start: now - 100, End: now - 40, Fault: beyond}}},
 		{"overlapping ones stay apart, oldest first", []outage{{Start: now - 90, End: now - 40, Fault: siteDown}, {Start: now - 100, End: now - 40, Fault: lookups}}, []outage{{Start: now - 100, End: now - 40, Fault: lookups}, {Start: now - 90, End: now - 40, Fault: siteDown}}},
 	} {
 		t.Run(c.name, func(t *testing.T) {

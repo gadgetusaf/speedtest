@@ -540,7 +540,7 @@ test("upload: where the server's clock and byte count start makes no difference"
 test("upload: a server clock leaping past the whole test is an error, not a made-up speed", async () => {
   serve({ ping: reports((n) => (n < 3 ? good(n) : { t: 1e6, bytes: n * 12_500 })), upload: hold });
   const shown: number[] = [];
-  sameError(await upload({}, (v) => shown.push(v)), "The test ended before warm-up finished");
+  sameError(await upload({}, (v) => shown.push(v)), "it was interrupted, as when a device sleeps");
   assert.ok(shown.every((v) => Number.isFinite(v) && v >= 0), `${shown}`);
 });
 

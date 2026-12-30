@@ -281,7 +281,7 @@ function open(storage: PropertyDescriptor, props: object = {}): string {
   const old = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
   Object.defineProperty(globalThis, "sessionStorage", { configurable: true, ...storage });
   try {
-    return html(WifiCheck, { entries: HISTORY, plan: NO_PLAN, busy: false, message: "", run: async () => null, stop() {}, report() {}, ...props });
+    return html(WifiCheck, { entries: HISTORY, crowded: new Set(), plan: NO_PLAN, busy: false, message: "", run: async () => null, stop() {}, report() {}, ...props });
   } finally {
     if (old) Object.defineProperty(globalThis, "sessionStorage", old);
     else Reflect.deleteProperty(globalThis, "sessionStorage");
@@ -360,7 +360,7 @@ test("page: the data estimate covers all four tests, and waits for a first one",
   assert.doesNotMatch(plain(reload({}, { entries: [] })), /last speeds/);
 });
 
-const repeat = (props: object) => html(Repeat, { recent: [result(400, 100)], plan: NO_PLAN, running: false, blocked: false, run: async () => null, active: false, report() {}, ...props });
+const repeat = (props: object) => html(Repeat, { recent: [entry(1000, 400, 100)], crowded: new Set(), plan: NO_PLAN, running: false, blocked: false, run: async () => null, active: false, report() {}, ...props });
 
 test("page: repeating can always be stopped, but not started during a test", () => {
   const state = (active: boolean, blocked: boolean) => buttons(repeat({ active, blocked, running: blocked }));

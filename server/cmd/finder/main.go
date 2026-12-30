@@ -178,6 +178,10 @@ func check(p prober, hasSite bool) error {
 		fmt.Printf("%-14s %s\n", name, yes)
 	}
 	n := p.network()
+	if n.noIPv4 {
+		fmt.Println(noIPv4)
+		return nil
+	}
 	if n.offline {
 		fmt.Println("This computer has no network at all.")
 		return nil

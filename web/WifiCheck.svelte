@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick } from "svelte";
+  import type { Crowded } from "./crowded.ts";
   import type { Plan } from "./plan.ts";
   import { type Entry, MAX_NAME, tidyName } from "./record.ts";
   import { gb, testGB } from "./repeat.ts";
@@ -8,6 +9,7 @@
 
   interface Props {
     entries: Entry[];
+    crowded: Crowded;
     plan: Plan;
     /** Another test is running or being repeated. */
     busy: boolean;
@@ -18,7 +20,7 @@
     stop: () => void;
     report: (s: State) => void;
   }
-  let { entries, plan, busy, message, run, stop, report }: Props = $props();
+  let { entries, crowded, plan, busy, message, run, stop, report }: Props = $props();
 
   let check = $state.raw(read());
   let spot = $state<"near" | "far" | null>(null);
@@ -48,7 +50,7 @@
   const results = (ats: number[]) => ats.flatMap((at) => entries.find((e) => e.at === at)?.result ?? []);
   const near = $derived(results(check.near));
   const far = $derived(results(check.far));
-  const verdict = $derived(spot ? null : wifiVerdict(near, far, check, plan));
+  const verdict = $derived(spot ? null : wifiVerdict(near, far, check, plan, [...check.near, ...check.far].some((at) => crowded.has(at))));
   const last = $derived(entries[0]?.result);
   $effect(() => report({
     on: spot ? "Testing" : "",

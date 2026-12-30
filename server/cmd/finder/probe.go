@@ -8,6 +8,8 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -34,6 +36,7 @@ type network struct {
 	offline bool       // there is no way out at all
 	router  netip.Addr // invalid if it can't be found
 	vpn     bool       // internet traffic leaves some other way than the router's connection
+	noIPv4  bool       // the way out, if offline, is only for IPv6
 }
 
 // prober asks the questions; tests replace it.
@@ -56,23 +59,72 @@ type realProber struct{ siteURL string }
 func (realProber) network() network {
 	router, iface := defaultRoute()
 	n := network{router: router}
-	// Nothing is sent: this only asks the system which way it would go.
-	c, err := net.Dial("udp4", net.JoinHostPort(publicServices[0].String(), "443"))
-	if err != nil {
-		return network{offline: true}
+	from, ok := wayOut(net.Dial)
+	if !ok {
+		return cutOff(net.Dial)
 	}
-	defer c.Close()
-	from := c.LocalAddr().(*net.UDPAddr).IP
 	if i, err := net.InterfaceByIndex(iface); err == nil {
 		n.vpn = true
 		addrs, _ := i.Addrs()
 		for _, a := range addrs {
-			if own, ok := a.(*net.IPNet); ok && own.IP.Equal(from) {
+			if own, ok := a.(*net.IPNet); ok && own.IP.Equal(from.AsSlice()) {
 				n.vpn = false
 			}
 		}
 	}
 	return n
+}
+
+const noIPv4 = "This connection only has IPv6. The finder needs IPv4, so it can't check anything here."
+
+// wayOut asks the system from which address it would reach the internet. Nothing is sent.
+func wayOut(dial func(network, address string) (net.Conn, error)) (from netip.Addr, ok bool) {
+	c, err := dial("udp4", net.JoinHostPort(publicServices[0].String(), "443"))
+	if err != nil {
+		return from, false
+	}
+	defer c.Close()
+	return c.LocalAddr().(*net.UDPAddr).AddrPort().Addr().Unmap(), true
+}
+
+// cutOff tells apart no network at all from one that only has IPv6.
+func cutOff(dial func(network, address string) (net.Conn, error)) network {
+	c, err := dial("udp6", "[2606:4700:4700::1111]:443")
+	if err == nil {
+		c.Close()
+	}
+	return network{offline: true, noIPv4: err == nil}
+}
+
+// adapter is one of Windows' network connections.
+type adapter struct {
+	kind   uint32
+	about  string
+	index  int
+	router netip.Addr
+	own    []netip.Addr
+}
+
+// homeAdapter picks the connection to the home router. With both cable and Wi-Fi, it is
+// the one that traffic leaves by; if that is a VPN, the first of the others.
+func homeAdapter(list []adapter, from netip.Addr) (router netip.Addr, iface int) {
+	for _, a := range list {
+		const ppp, tunnel, other = 23, 131, 53 // what VPNs show up as
+		if a.kind == ppp || a.kind == tunnel || a.kind == other || !a.router.Is4() || a.router.IsUnspecified() {
+			continue
+		}
+		about := strings.ToLower(a.about) // some VPNs look like cable
+		if slices.ContainsFunc([]string{"vpn", "tap-", "anyconnect", "pangp", "juniper"}, func(s string) bool { return strings.Contains(about, s) }) {
+			continue
+		}
+		if slices.Contains(a.own, from) {
+			return a.router, a.index
+		}
+		if iface == 0 {
+			router, iface = a.router, a.index
+		}
+	}
+	return
 }
 
 func (realProber) router(a netip.Addr, second bool) (time.Duration, bool) {

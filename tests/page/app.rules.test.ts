@@ -155,11 +155,11 @@ test("notes say why a result may be off, and only for the test they are about", 
 }));
 
 test("an earlier test opens as a saved result with its comparison and mark; the newest one doesn't", () => visit({
-  storage: { "speedtest.history": history([entry(T + 3 * HOUR, { download: 240 }), entry(T + 2 * HOUR), entry(T + HOUR)]), "speedtest.crowded": [T + HOUR] },
+  storage: { "speedtest.history": history([entry(T + 3 * HOUR, { download: 240 }), entry(T + 2 * HOUR), entry(T + HOUR, { download: 9 }), entry(T)]), "speedtest.crowded": [T + HOUR] },
 }, async (p) => {
   const date = (at: number) => p.eval((at) => new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }).replace(/\s+/g, " "), at);
   await openResult(p, T + HOUR);
-  assert.equal(await section(p, "Saved result"), `Saved result ${await date(T + HOUR)} This is one of your earlier tests. ${CROWDED} Close this result`);
+  assert.equal(await section(p, "Saved result"), `Saved result ${await date(T + HOUR)} This is one of your earlier tests. ${CROWDED} Close this result`, "and it doesn't count as usual below");
   assert.equal(await button(p), "Test my connection");
   assert.equal(await note(p), "", "the note is with the saved result");
   const half = "Download is 50% below your usual 480 Mbps, and upload is about the same as your usual 41.0 Mbps.";

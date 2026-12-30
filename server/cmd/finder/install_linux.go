@@ -24,6 +24,8 @@ func allowed() error {
 	return nil
 }
 
+func turnPath() string { return "/var/run/" + service + ".install" }
+
 func installedDir() (string, error) { return "/var/lib/" + service, nil }
 
 func programPath() (string, error) { return "/usr/local/bin/" + service, nil }

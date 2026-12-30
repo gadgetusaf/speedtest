@@ -384,3 +384,12 @@ test("a save cut short by a full disk is finished on the next try", async (t) =>
   await w.install();
   assert.deepEqual(await w.contents(), siteOf("a"));
 });
+
+test("files that only another script names are saved too, such as the test's own worker", async (t) => {
+  const w = await start(t, siteOf("a", { "/assets/engine-a.js": "new Worker(new URL(`/assets/worker-a.js`))", "/assets/worker-a.js": 'import "./assets/deep-a.js"', "/assets/deep-a.js": 'import "./assets/engine-a.js"' }));
+  await w.install();
+  const all = [...w.saved.values()].flatMap((c) => [...c.keys()]);
+  assert.deepEqual(all.sort(), [...FIXED, "/assets/deep-a.js", "/assets/engine-a.js", "/assets/index-a.css", "/assets/worker-a.js"].sort());
+  w.network = () => Promise.reject(new TypeError("offline"));
+  assert.equal(await (await w.get("/assets/worker-a.js").answer!).text(), 'import "./assets/deep-a.js"');
+});

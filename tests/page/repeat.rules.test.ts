@@ -316,7 +316,9 @@ test("blames Wi-Fi only if every test in the room was slower than every one at t
 test("suspects the provider only below 70% of the plan, and firmly only on a cable", async () => {
   const plan = { download: 100, upload: 50 };
   const wifi = await checked(false, plan);
-  assert.equal((await wifi.says(both(70, 35), both(70, 35))).at(-1), "You got close to your plan's speed by the router, so your provider looks fine.", "exactly 70%");
+  assert.equal((await wifi.says(both(90, 45), both(90, 45))).at(-1), "You got close to your plan's speed by the router, so your provider looks fine.", "exactly 90%");
+  assert.equal((await wifi.says(both(70, 45), both(70, 45))).at(-1),
+    "You got 70% of your plan's download speed by the router. Wi-Fi often takes that much; a test on a cable would show what your provider delivers.", "exactly 70%");
   assert.equal((await wifi.says(both(69, 35), both(69, 35))).at(-1),
     "Even by the router you got 69% of your plan's download speed. To see whether that's your provider, repeat the first step on a cable.", "69%, on Wi-Fi");
   await wifi.p.close();

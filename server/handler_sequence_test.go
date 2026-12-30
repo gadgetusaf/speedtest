@@ -360,9 +360,9 @@ func TestSequenceTestLife_srvhandler(t *testing.T) {
 	})
 	run("a long transfer holds the place, and for a moment after", 1, func(t *testing.T, s srvhandlerSequenceSite) {
 		test := s.begin()
-		w := &srvhandlerSequenceWriter{onWrite: func(p []byte) (int, error) { time.Sleep(40 * time.Second); return len(p), nil }}
+		w := &srvhandlerSequenceWriter{onWrite: func(p []byte) (int, error) { time.Sleep(20 * time.Second); return len(p), nil }}
 		go s.serve(w, "GET", test+"/download?bytes=10", nil)
-		time.Sleep(39 * time.Second)
+		time.Sleep(19 * time.Second)
 		s.wantRefused("during the transfer", 503, "busy", 30)
 		time.Sleep(time.Second + idleAfter - time.Millisecond)
 		s.wantRefused("just after it", 503, "busy", 30)
@@ -785,7 +785,7 @@ func TestSequenceMain_srvhandler(t *testing.T) {
 	}
 	free := srvhandlerSequencePorts(t, 2)
 	for i, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGINT} {
-		t.Run(sig.String()+" lets an upload finish", func(t *testing.T) {
+		t.Run(sig.String()+" ends an upload at once", func(t *testing.T) {
 			t.Parallel()
 			addr := free[i]
 			cmd, out := srvhandlerSequenceMain(t, "-addr", addr)
@@ -818,9 +818,8 @@ func TestSequenceMain_srvhandler(t *testing.T) {
 				}
 				return err != nil
 			})
-			io.WriteString(conn, "def")
-			if res, err := http.ReadResponse(r, nil); err != nil || res.StatusCode != 204 {
-				t.Errorf("the upload was cut off: %v, %v", res, err)
+			if res, err := http.ReadResponse(r, nil); err == nil {
+				t.Errorf("half an upload was answered: %v", res)
 			}
 			if code, rest := srvhandlerSequenceExit(cmd, out); code != 0 || rest != "" {
 				t.Errorf("exit code %d after logging %q; want 0 and nothing", code, rest)

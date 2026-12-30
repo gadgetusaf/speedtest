@@ -136,7 +136,7 @@ func TestRules_srvsocketReadFrames(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var got []int
-			readFrames(bufio.NewReader(strings.NewReader(c.in)), func(n int) { got = append(got, n) })
+			readFrames(bufio.NewReader(strings.NewReader(c.in)), io.Discard, func(n int) { got = append(got, n) })
 			if !slices.Contains(c.want, 0) { // hearing of nothing does no harm there
 				got = slices.DeleteFunc(got, func(n int) bool { return n == 0 })
 			}
@@ -158,7 +158,7 @@ func TestRules_srvsocketLargestFrame(t *testing.T) {
 			h := binary.BigEndian.AppendUint64([]byte{0x82, 0xff}, size)
 			h = append(h, 1, 2, 3, 4)
 			got := 0
-			readFrames(bufio.NewReader(io.MultiReader(bytes.NewReader(h), io.LimitReader(srvsocketRulesZeros{}, int64(size)))), func(n int) { got += n })
+			readFrames(bufio.NewReader(io.MultiReader(bytes.NewReader(h), io.LimitReader(srvsocketRulesZeros{}, int64(size)))), io.Discard, func(n int) { got += n })
 			if got != want {
 				t.Errorf("a frame of %d bytes: %d counted; want %d", size, got, want)
 			}

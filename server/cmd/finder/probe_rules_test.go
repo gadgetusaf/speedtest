@@ -238,7 +238,9 @@ func TestRulesfndprobeNetwork(t *testing.T) {
 	router, iface := defaultRoute()
 	t.Run("no way out", func(t *testing.T) {
 		fndprobeRulesServices(t, netip.MustParseAddr("::1"), none, none) // never reached over IPv4
-		if got := (realProber{}).network(); got != (network{offline: true}) {
+		got := realProber{}.network()
+		got.noIPv4 = false // this computer may have IPv6
+		if got != (network{offline: true}) {
 			t.Errorf("%+v, want only offline", got)
 		}
 	})

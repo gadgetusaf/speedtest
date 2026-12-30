@@ -172,8 +172,7 @@ func (a *api) download(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Length", strconv.FormatInt(n, 10))
 	for n > 0 && r.Method != http.MethodHead { // GET routes get HEAD too
 		sent, err := w.Write(payload[:min(n, int64(len(payload)))])
-		t.sent.Add(int64(sent))
-		a.sent.Add(int64(sent))
+		a.countSent(t, int64(sent))
 		if err != nil {
 			return // client hung up, which is how a timed test ends
 		}
@@ -190,8 +189,7 @@ func (a *api) upload(w http.ResponseWriter, r *http.Request) {
 	buf := make([]byte, 256<<10)
 	for {
 		n, err := r.Body.Read(buf)
-		t.received.Add(int64(n))
-		a.received.Add(int64(n))
+		a.countReceived(t, int64(n))
 		if err == io.EOF {
 			w.WriteHeader(http.StatusNoContent)
 			return

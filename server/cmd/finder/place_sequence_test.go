@@ -295,7 +295,7 @@ func TestSequenceTroublesfndplaceSequence(t *testing.T) {
 			"In 1 of 2 hours 5% or more of pings took 60 ms longer than usual: 1 at home or on the line.", own}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if got := troubles(c.hours); !slices.Equal(got, c.want) {
+			if got := troubles(c.hours, c.hours); !slices.Equal(got, c.want) {
 				t.Errorf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(c.want, "\n"))
 			}
 		})
@@ -309,7 +309,7 @@ func TestSequenceTroublesfndplaceSequence(t *testing.T) {
 		var wg sync.WaitGroup
 		for n := range 4 {
 			wg.Go(func() {
-				if got := troubles(hours); !slices.Equal(got, want) {
+				if got := troubles(hours, hours); !slices.Equal(got, want) {
 					t.Errorf("reader %d: %q, want %q", n, got, want)
 				}
 			})
@@ -332,7 +332,7 @@ func TestSequenceTroublesfndplaceSequence(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := troubles(one.Hours); got != nil {
+		if got := troubles(one.Hours, one.Hours); got != nil {
 			t.Errorf("200 pings: %q, want nothing", got)
 		}
 		if err := s.prune(now); err != nil { // starting again
@@ -344,7 +344,7 @@ func TestSequenceTroublesfndplaceSequence(t *testing.T) {
 			t.Fatal(err)
 		}
 		want := []string{"In 1 of 1 hour 1% or more of pings got lost: 1 on the line to your provider.", none(noLag, "1")}
-		if got := troubles(both.Hours); !slices.Equal(got, want) {
+		if got := troubles(both.Hours, both.Hours); !slices.Equal(got, want) {
 			t.Errorf("both parts: %q, want %q", got, want)
 		}
 	})
@@ -508,7 +508,7 @@ func TestSequenceWatchingfndplaceSequence(t *testing.T) {
 				lost += h.Lost
 			}
 			fndplaceSequenceSame(r.t, "lost, as the report counts it", lost, 0)
-			if got := troubles(r.n.hours); len(got) != 2 || !strings.HasPrefix(got[0], "In none of ") || !strings.HasSuffix(got[0], " hours 1% or more of pings got lost.") {
+			if got := troubles(r.n.hours, r.n.hours); len(got) != 2 || !strings.HasPrefix(got[0], "In none of ") || !strings.HasSuffix(got[0], " hours 1% or more of pings got lost.") {
 				r.t.Errorf("%q, want no hours with loss", got)
 			}
 		}},

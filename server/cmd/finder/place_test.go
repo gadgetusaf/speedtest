@@ -170,19 +170,19 @@ func TestShowsLagLive(t *testing.T) {
 }
 
 func TestReportsTroubles(t *testing.T) {
-	if got := troubles([]hour{{Rounds: 1800}}); got != nil {
+	if got := allTroubles([]hour{{Rounds: 1800}}); got != nil {
 		t.Errorf("an older finder's hours: %q", got)
 	}
 	calm := hour{Steps: tally{{1800, 0, 0}, {1800, 0, 0}, {1800, 1, 0}}}
 	line := hour{Steps: tally{{1800, 0, 0}, {1800, 50, 400}, {1800, 52, 400}}}
-	got := strings.Join(troubles([]hour{calm, line, calm, line}), "\n")
+	got := strings.Join(allTroubles([]hour{calm, line, calm, line}), "\n")
 	want := `In 2 of 4 hours 1% or more of pings got lost: 2 on the line to your provider.
 In 2 of 4 hours 5% or more of pings took 60 ms longer than usual: 2 on the line to your provider.
 Slow pings on the line often come from big downloads or uploads at home, not from the provider.`
 	if got != want {
 		t.Error(got)
 	}
-	if got := troubles([]hour{calm}); len(got) != 2 || !strings.HasPrefix(got[0], "In none of 1 hour") {
+	if got := allTroubles([]hour{calm}); len(got) != 2 || !strings.HasPrefix(got[0], "In none of 1 hour") {
 		t.Errorf("%q", got)
 	}
 }
@@ -226,3 +226,6 @@ func TestOnNetwork(t *testing.T) {
 		t.Errorf("loss is %q, want %q: %v", got, want, c)
 	}
 }
+
+// allTroubles is what a report on everything known says.
+func allTroubles(hours []hour) []string { return troubles(hours, hours) }

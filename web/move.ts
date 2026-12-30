@@ -1,3 +1,4 @@
+import { anySignal } from "../engine/compat.ts";
 import { MAX_FILE } from "./backup.ts";
 
 /** Sends a backup straight to another device. Both have the code; the server only
@@ -71,20 +72,46 @@ export async function unseal(data: Uint8Array<ArrayBuffer>, key: CryptoKey): Pro
 }
 
 const post = (room: string, what: string, signal: AbortSignal, ms: number, body?: Uint8Array<ArrayBuffer>) =>
-  fetch(`/api/move/${room}/${what}`, { method: "POST", cache: "no-store", body: body ?? null, signal: AbortSignal.any([signal, AbortSignal.timeout(ms)]) });
+  fetch(`/api/move/${room}/${what}`, { method: "POST", cache: "no-store", body: body ?? null, signal: anySignal(signal, AbortSignal.timeout(ms)) });
 const busy = (r: Response) => r.status === 429 || (r.status === 503 && r.headers.has("Retry-After"));
 
+/** Stops the waiting while a speed test runs. Browsers open only six connections
+ * to a site, and the test needs them all. */
+export class Gate {
+  private cut = new AbortController();
+  private opened: Promise<void> | null = null;
+  private open = () => {};
+  set(shut: boolean): void {
+    if (shut === (this.opened !== null)) return;
+    if (shut) {
+      this.opened = new Promise((r) => (this.open = r));
+      this.cut.abort();
+    } else {
+      this.cut = new AbortController();
+      this.opened = null;
+      this.open();
+    }
+  }
+  /** Until it is open; then a signal for when it no longer is. */
+  async pass(signal: AbortSignal): Promise<AbortSignal> {
+    while (this.opened) await Promise.race([this.opened, new Promise((_, no) => signal.addEventListener("abort", () => no(signal.reason), { once: true }))]);
+    return this.cut.signal;
+  }
+}
+
 /** Waits for the other device, then sends. `onway` is called in between. */
-export async function send(code: string, text: string, signal: AbortSignal, onway: () => void): Promise<void> {
+export async function send(code: string, text: string, signal: AbortSignal, onway: () => void, gate = new Gate()): Promise<void> {
   const until = Date.now() + LIFE;
   const { room, key } = await secrets(code);
   const data = await seal(text, key);
   for (;;) {
     signal.throwIfAborted();
+    const shut = await gate.pass(signal);
     if (Date.now() >= until) throw new MoveError("expired");
     // Phones drop connections when their screen locks, so just try again.
-    const r = await post(room, "wait", signal, 30_000).catch(() => null);
+    const r = await post(room, "wait", anySignal(signal, shut), 30_000).catch(() => null);
     signal.throwIfAborted();
+    if (!r && shut.aborted) continue;
     if (r?.status === 200) break;
     if (r?.status === 410) throw new MoveError("expired");
     if (r && busy(r)) throw new MoveError("busy");

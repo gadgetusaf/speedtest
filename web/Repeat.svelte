@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Result } from "../engine/index.ts";
+  import { alone, type Crowded } from "./crowded.ts";
   import { askPermission, isSlow, notifySlow, type Permission, suggestLimit } from "./alerts.ts";
   import type { Entry } from "./record.ts";
   import { speed } from "./format.ts";
@@ -9,7 +9,8 @@
 
   interface Props {
     /** Newest first: to estimate data use and suggest a limit. */
-    recent: Result[];
+    recent: Entry[];
+    crowded: Crowded;
     plan: Plan;
     running: boolean;
     /** Something else is using the connection. */
@@ -19,13 +20,13 @@
     active: boolean;
     report: (s: State) => void;
   }
-  let { recent, plan, running, blocked, run, active = $bindable(), report }: Props = $props();
+  let { recent, crowded, plan, running, blocked, run, active = $bindable(), report }: Props = $props();
 
-  const last = $derived(recent[0]);
+  const last = $derived(recent[0]?.result);
   let alerting = $state(false);
   /** What the person typed; until then, a suggestion. */
   let chosen = $state<number | null>(null);
-  const limit = $derived(chosen ?? suggestLimit(recent, plan));
+  const limit = $derived(chosen ?? suggestLimit(alone(recent, crowded).slice(0, 10).map((e) => e.result), plan));
   let permission = $state<Permission | null>(null);
   let slow = $state.raw<Entry[]>([]);
 
@@ -80,7 +81,8 @@
       return;
     }
     done++;
-    if (alerting && isSlow(e.result, limit)) {
+    // Others testing at the same time can slow one down, which isn't news about this connection.
+    if (alerting && !crowded.has(e.at) && isSlow(e.result, limit)) {
       slow = [...slow, e];
       await notifySlow(e.result, limit).catch(() => {}); // it is marked below anyway
     }

@@ -5,6 +5,8 @@ import type { Latency, Sample, Session } from "./types.ts";
 
 const SAMPLE_MS = 100;
 const STALL_MS = 10_000;
+/** A longer gap means the device slept or the browser froze the page. */
+const FROZEN_MS = 2_000;
 const DOWNLOAD_BYTES = 1 << 30;
 // Safari reads each upload into memory first: bigger pieces cost gigabytes
 // across the streams and add pauses that understate fast links.
@@ -28,6 +30,18 @@ function runStreams(count: number, signal: AbortSignal, task: () => Promise<void
     }
   });
 }
+
+/** Notices time in which nothing here ran. Data didn't flow either, so it would
+ * count as a slow connection. */
+class Pulse {
+  private last = performance.now();
+  beat(): void {
+    const now = performance.now();
+    if (now - this.last > FROZEN_MS) throw new Error(INTERRUPTED);
+    this.last = now;
+  }
+}
+const INTERRUPTED = "it was interrupted, as when a device sleeps";
 
 /** Measured in the browser: counts bytes as they arrive. */
 export async function measureDownload(o: Session, onValue: OnValue): Promise<Transfer> {
@@ -53,7 +67,13 @@ export async function measureDownload(o: Session, onValue: OnValue): Promise<Tra
   let timer: ReturnType<typeof setInterval> | undefined;
   const sampling = new Promise<void>((resolve, reject) => {
     const begun = performance.now();
+    const pulse = new Pulse();
     timer = setInterval(() => {
+      try {
+        pulse.beat();
+      } catch (e) {
+        return reject(e);
+      }
       samples.push({ t: performance.now(), bytes });
       onValue(recent(samples), elapsed(samples));
       if (elapsed(samples) >= (o.warmup + o.duration) * 1000) resolve();
@@ -86,14 +106,31 @@ export async function measureUpload(o: Session, onValue: OnValue): Promise<Trans
     const r = await fetch(`${o.test}/upload`, { method: "POST", body, signal: stop.signal });
     if (!r.ok) throw new Error(`Upload failed: HTTP ${r.status}`);
   });
+  const pulse = new Pulse();
+  let timer: ReturnType<typeof setInterval> | undefined;
+  const frozen = new Promise<never>((_, reject) => {
+    timer = setInterval(() => {
+      try {
+        pulse.beat();
+      } catch (e) {
+        reject(e);
+      }
+    }, SAMPLE_MS);
+  });
   const sampling = (async () => {
     let moved = performance.now();
+    let asked = moved;
     while (elapsed(samples) < (o.warmup + o.duration) * 1000) {
       const warm = elapsed(samples) >= o.warmup * 1000;
       const { rtt, body } = await probe(o.test, stop.signal);
+      pulse.beat(); // the timer may be later than this
       const sample = JSON.parse(body) as Report;
       if (!Number.isFinite(sample.t) || !Number.isFinite(sample.bytes) || sample.bytes < samples.at(-1)!.bytes)
         throw new Error("The server sent a damaged report");
+      // Some clocks stop while a computer sleeps, but not the server's.
+      const now = performance.now();
+      if (sample.t - samples.at(-1)!.t - (now - asked) > FROZEN_MS) throw new Error(INTERRUPTED);
+      asked = now;
       crowded = sample.crowded === true;
       if (warm) rtts.push(rtt);
       if (sample.bytes > samples.at(-1)!.bytes) moved = performance.now();
@@ -104,8 +141,9 @@ export async function measureUpload(o: Session, onValue: OnValue): Promise<Trans
     }
   })();
   try {
-    await Promise.race([sampling, ...streams]);
+    await Promise.race([sampling, frozen, ...streams]);
   } finally {
+    clearInterval(timer);
     stop.abort();
     await Promise.allSettled([sampling, ...streams]);
   }

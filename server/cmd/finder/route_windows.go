@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"net"
 	"net/netip"
 	"syscall"
 	"unsafe"
@@ -19,21 +21,25 @@ func defaultRoute() (router netip.Addr, iface int) {
 		if err != nil {
 			return
 		}
+		var list []adapter
 		for a := first; a != nil; a = a.Next {
-			const ppp, tunnel, other = 23, 131, 53 // what VPNs show up as
-			if a.Type == ppp || a.Type == tunnel || a.Type == other {
-				continue
+			one := adapter{kind: a.Type, about: text(a.Description[:]), index: int(a.Index)}
+			one.router, _ = netip.ParseAddr(text(a.GatewayList.IpAddress.String[:]))
+			for ip := &a.IpAddressList; ip != nil; ip = ip.Next {
+				if own, err := netip.ParseAddr(text(ip.IpAddress.String[:])); err == nil {
+					one.own = append(one.own, own)
+				}
 			}
-			text := a.GatewayList.IpAddress.String[:]
-			n := 0
-			for n < len(text) && text[n] != 0 {
-				n++
-			}
-			if ip, err := netip.ParseAddr(string(text[:n])); err == nil && ip.Is4() && !ip.IsUnspecified() {
-				return ip, int(a.Index)
-			}
+			list = append(list, one)
 		}
-		return
+		from, _ := wayOut(net.Dial)
+		return homeAdapter(list, from)
 	}
 	return
+}
+
+// text reads a string that ends with a zero.
+func text(b []byte) string {
+	b, _, _ = bytes.Cut(b, []byte{0})
+	return string(b)
 }

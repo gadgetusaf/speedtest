@@ -8,7 +8,7 @@
   import { slowTimes } from "./hours.ts";
   import { LOW_SHARE, type Plan } from "./plan.ts";
   import type { Entry } from "./record.ts";
-  import { PERIODS, slowest, summarize, watchedWithin, within } from "./report.ts";
+  import { PERIODS, slowest, summarize, watchedWithin, within, withoutOwn } from "./report.ts";
   import { site } from "./site.ts";
   import MonthsChart from "./MonthsChart.svelte";
   import { trend } from "./trends.ts";
@@ -38,7 +38,9 @@
   }
   const slowed = $derived(inReport.filter((e) => crowded.has(e.at)).length);
   const mixed = $derived(mixedNames(inReport));
-  const watched = $derived(made ? watchedWithin(watches, days, made).filter((w) => w.pings > 0) : []);
+  const all = $derived(withoutOwn(made ? watchedWithin(watches, days, made).filter((w) => w.pings > 0) : []));
+  const watched = $derived(all.watches);
+  const own = $derived(all.own);
   const longest = $derived(dropouts(watched).sort((a, b) => b.end - b.start - (a.end - a.start)).slice(0, 5));
   const outages = $derived(made && found ? providerOutages(since(found, days, made, made)) : null);
   const afterRouter = $derived(made && found ? providerTroubles(since(found, days, made, made), found) : "");
@@ -125,7 +127,7 @@
       <HoursChart entries={alone(inReport, crowded)} table={false} />
       {#if watched.length}
         <h4>Dropouts</h4>
-        <p>{watchText(watched)}</p>
+        <p>{watchText(watched)}{#if own.length}{" "}{own.length} more {own.length === 1 ? "is" : "are"} left out ({lasted(own.reduce((t, d) => t + d.end - d.start, 0))} in total), as this device itself had no network then.{/if}</p>
         {#if longest.length}
           <table>
             <thead><tr><th scope="col">Longest dropouts</th><th scope="col">Lasted</th></tr></thead>

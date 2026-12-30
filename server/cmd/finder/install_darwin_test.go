@@ -1,8 +1,10 @@
 package main
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -18,5 +20,41 @@ func TestPlist(t *testing.T) {
 		if err != nil || strings.TrimSpace(string(out)) != want {
 			t.Errorf("%s: %s, %v", key, out, err)
 		}
+	}
+}
+
+// After "sudo finder run", the results are root's, and the service couldn't open them.
+func TestResultsAreHandedOver(t *testing.T) {
+	dir := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "secret")
+	for _, p := range []string{filepath.Join(dir, "lock"), filepath.Join(dir, logName), filepath.Join(dir, "other"), outside} {
+		if err := os.WriteFile(p, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, nowName)); err != nil {
+		t.Fatal(err)
+	}
+	var given []string
+	give := func(root *os.Root, name string) error {
+		given = append(given, name)
+		return root.Lchown(name, os.Getuid(), -1) // to its owner, so nothing changes
+	}
+	if err := handOver(dir, os.Getuid()+1, give); err != nil || !slices.Equal(given, []string{".", "lock", logName, nowName}) {
+		t.Errorf("gave %q, %v", given, err)
+	}
+	given = nil
+	if err := handOver(dir, os.Getuid(), give); err != nil || given != nil {
+		t.Errorf("gave %q, which are already theirs, %v", given, err)
+	}
+	if err := handOver(filepath.Join(dir, "none"), 1, give); err != nil || given != nil {
+		t.Errorf("no folder yet: gave %q, %v", given, err)
+	}
+	b, err := os.ReadFile("install_darwin.go")
+	if err != nil {
+		t.Skip("needs the source")
+	}
+	if _, begin, _ := strings.Cut(string(b), "\nfunc begin("); !strings.Contains(begin, "handOver(dir, uid,") {
+		t.Error("installing doesn't hand them over")
 	}
 }

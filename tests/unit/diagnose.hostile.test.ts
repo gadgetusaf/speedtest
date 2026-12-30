@@ -84,7 +84,7 @@ test("the emptiest link that can be opened is called slow, in whole sentences", 
   const entry = decode("1_0_0_0_0,0,0,0,0,1_n_n");
   assert.ok(entry);
   assert.deepEqual(diagnose(entry.result), {
-    headline: "Fine for browsing and messages, but video may buffer.",
+    headline: "Fine for browsing and messages, but video may buffer. Upload is too slow for video calls.",
     busy: null,
     ratings: [
       { name: "Streaming", level: "Poor", why: "Video may buffer or drop in quality. HD needs about 5 Mbps." },

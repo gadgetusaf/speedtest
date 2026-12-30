@@ -92,12 +92,15 @@ function clean(from: unknown): Found | null {
   return trim({ id: f.id, made: f.made, outages, hours });
 }
 
-/** Of two with the same time, the later one stays. */
-const join = <T>(key: (x: T) => number, ...lists: T[][]) => [...new Map(lists.flat().map((x) => [key(x), x])).values()];
+/** The pings, the lookups and the visits to the site can find a fault at the same moment. */
+const checkOf = (o: Outage) => (o.fault === "dns" || o.fault === "site" ? o.fault : "");
+const outageKey = (o: Outage) => `${o.start}${checkOf(o)}`;
+/** Of two with the same key, the later one stays. */
+const join = <T>(key: (x: T) => number | string, ...lists: T[][]) => [...new Map(lists.flat().map((x) => [key(x), x])).values()];
 function trim(f: Found): Found {
   return {
     ...f,
-    outages: join((o) => o.start, f.outages).toSorted((a, b) => a.start - b.start).slice(-MAX_OUTAGES),
+    outages: join(outageKey, f.outages).toSorted((a, b) => a.start - b.start || checkOf(a).localeCompare(checkOf(b))).slice(-MAX_OUTAGES),
     hours: join((h) => h.at, f.hours).toSorted((a, b) => a.at - b.at).slice(-MAX_HOURS),
   };
 }
@@ -117,7 +120,7 @@ export function readFinderFile(text: string): Found | null {
 export function merge(have: Found | null, file: Found): Found {
   if (have?.id !== file.id) return file;
   const [older, newer] = have.made <= file.made ? [have, file] : [file, have];
-  return trim({ id: file.id, made: newer.made, outages: join((o) => o.start, older.outages, newer.outages), hours: join((h) => h.at, older.hours, newer.hours) });
+  return trim({ id: file.id, made: newer.made, outages: join(outageKey, older.outages, newer.outages), hours: join((h) => h.at, older.hours, newer.hours) });
 }
 
 /** What happened in the last `days`, or ever if 0. Dates after `now` stay, as the

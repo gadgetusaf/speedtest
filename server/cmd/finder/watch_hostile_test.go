@@ -282,7 +282,7 @@ func TestHostileClosing_fndwatch(t *testing.T) {
 		}
 	})
 	t.Run("a moment without network isn't noted on a line that broke", func(t *testing.T) {
-		o := open{start: start, votes: map[fault]int{atHome: 1, onLine: 5}, offline: true}
+		o := open{start: start, votes: map[fault]int{atHome: 1, onLine: 5}, offline: 1}
 		if got := o.close(start); got.Offline || got.Fault != onLine {
 			t.Errorf("got %+v", got)
 		}
@@ -803,6 +803,7 @@ type fndwatchHostileRound struct {
 	at    ms
 	up    bool
 	awake bool // the round before was at most 10 s earlier, and up
+	alone bool // the computer had no network
 }
 
 type fndwatchHostileRun struct {
@@ -848,7 +849,7 @@ func fndwatchHostileChaos(t *testing.T, seed uint64) (run fndwatchHostileRun) {
 			} else {
 				time.Sleep(time.Duration(rnd.IntN(900)) * time.Millisecond)
 			}
-			x := fndwatchHostileRound{at: at(clock()), up: !r.p.down}
+			x := fndwatchHostileRound{at: at(clock()), up: !r.p.down, alone: r.p.net.offline}
 			if n := len(run.rounds); n > 0 {
 				last := run.rounds[n-1]
 				x.awake = last.up && x.at-last.at <= 10_000
@@ -904,8 +905,20 @@ func TestHostileChaos_fndwatch(t *testing.T) {
 		}
 	})
 	each("no dropout is missed", func(t *testing.T, r fndwatchHostileRun) {
-		for _, x := range r.rounds {
-			if !x.up && x.awake && !slices.ContainsFunc(of(r, true), func(o outage) bool { return o.Start <= x.at && x.at <= o.End }) {
+		// Leaving the network a moment before going to sleep is none.
+		dozed := func(rounds []fndwatchHostileRound) bool {
+			for i, x := range rounds[:len(rounds)-1] {
+				if !x.alone || x.at-rounds[0].at >= 5000 {
+					return false
+				}
+				if rounds[i+1].at-x.at > 10_000 {
+					return true
+				}
+			}
+			return false
+		}
+		for i, x := range r.rounds {
+			if !x.up && x.awake && !dozed(r.rounds[i:]) && !slices.ContainsFunc(of(r, true), func(o outage) bool { return o.Start <= x.at && x.at <= o.End }) {
 				t.Fatalf("seed %d: nothing recorded for %d", r.seed, x.at)
 			}
 		}

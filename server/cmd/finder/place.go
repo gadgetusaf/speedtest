@@ -123,21 +123,26 @@ func locate(router, provider, all float64, judge [2]bool) place {
 	return nowhere
 }
 
-// troubles says in how many hours pings got lost or slow, and where.
-func troubles(hours []hour) []string {
-	var ts []tally
+func measured(hours []hour) (ts []tally) {
 	for _, h := range hours {
 		if h.Steps[2][0] >= minPings {
 			ts = append(ts, h.Steps)
 		}
 	}
+	return ts
+}
+
+// troubles says in how many hours pings got lost or slow, and where. `all` is everything
+// known, which shows which steps to trust.
+func troubles(hours, all []hour) []string {
+	ts, known := measured(hours), measured(all)
 	if len(ts) == 0 {
 		return nil
 	}
 	var out []string
 	mayBeOwn := false
 	for _, k := range []kind{loss, lag} {
-		judge := judges(ts, k)
+		judge := judges(known, k)
 		counts := map[place]int{}
 		n := 0
 		for _, t := range ts {
@@ -178,12 +183,19 @@ func typically(v []float64) float64 {
 }
 
 // timings collects the first pings of an hour: the router, the provider and each of
-// the public services, whose distances differ.
+// the public services, whose distances differ. A VPN makes them longer.
 type timings struct {
-	sent  [2 + len(publicServices)]int
-	pings [2 + len(publicServices)][]float64
-	past  [2 + len(publicServices)][]float64 // what was typical in each hour of the last day
+	sent  [ways]int
+	pings [ways][]float64
+	past  [ways][]float64 // what was typical in each hour of the last day
 }
+
+// Where the public services begin in timings.
+const (
+	direct     = 2
+	throughVPN = direct + len(publicServices)
+	ways       = throughVPN + len(publicServices)
+)
 
 func (m *timings) add(i int, rtt float64, ok bool) {
 	m.sent[i]++
@@ -192,7 +204,7 @@ func (m *timings) add(i int, rtt float64, ok bool) {
 	}
 }
 
-func (m *timings) public() []float64 { return slices.Concat(m.pings[2:]...) }
+func (m *timings) public() []float64 { return slices.Concat(m.pings[direct:]...) }
 
 func (m *timings) tally() (t tally) {
 	var each [len(m.sent)][3]int
@@ -206,9 +218,14 @@ func (m *timings) tally() (t tally) {
 		}
 	}
 	t[0], t[1] = each[0], each[1]
-	// A service that ignores pings shows nothing. One that is far worse than both others
-	// has a problem of its own.
-	public := each[2:]
+	addPublic(&t, each[direct:throughVPN])
+	addPublic(&t, each[throughVPN:])
+	return t
+}
+
+// addPublic leaves out a service that ignores pings, which shows nothing, and one that is
+// far worse than both others, which has a problem of its own.
+func addPublic(t *tally, public [][3]int) {
 	for i, s := range public {
 		odd := s[0] == s[1]
 		for _, k := range []kind{loss, lag} {
@@ -226,7 +243,6 @@ func (m *timings) tally() (t tally) {
 			}
 		}
 	}
-	return t
 }
 
 // next starts another hour.

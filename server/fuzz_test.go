@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"io"
 	"net/http"
 	"net/netip"
 	"testing"
@@ -15,7 +16,7 @@ func FuzzReadFrames(f *testing.F) {
 	f.Add([]byte{0x82, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0})
 	f.Fuzz(func(t *testing.T, data []byte) {
 		total := 0
-		readFrames(bufio.NewReader(bytes.NewReader(data)), func(n int) {
+		readFrames(bufio.NewReader(bytes.NewReader(data)), io.Discard, func(n int) {
 			if n < 0 {
 				t.Fatalf("reported %d bytes", n)
 			}

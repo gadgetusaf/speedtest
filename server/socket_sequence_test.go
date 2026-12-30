@@ -635,7 +635,7 @@ func TestSequenceReadFrames_srvsocket(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, empty := 0, 0
-			readFrames(bufio.NewReader(feed(bytes.NewReader(stream))), func(n int) {
+			readFrames(bufio.NewReader(feed(bytes.NewReader(stream))), io.Discard, func(n int) {
 				got += n
 				if n == 0 {
 					empty++
@@ -776,7 +776,7 @@ func TestSequenceTransferPlaces_srvsocket(t *testing.T) {
 				status, body := s.call("POST", "/api/test")
 				return strings.TrimSpace(fmt.Sprint(status, " ", body))
 			}
-			time.Sleep(60 * time.Second)
+			time.Sleep(20 * time.Second)
 			if got := another(); got != busy {
 				t.Errorf("while it is open: %s", got)
 			}

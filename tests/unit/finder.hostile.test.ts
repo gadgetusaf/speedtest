@@ -283,6 +283,8 @@ test("adding files never goes over the limits, and drops the oldest", () => {
   assert.deepEqual([m.hours.length, m.hours[0]!.at, m.hours.at(-1)!.at], [2184, T + 816 * H, T + 2999 * H]);
 });
 
+/** The pings, the lookups and the visits to the site can each find a fault at the same moment. */
+const checkOf = (o: Outage) => (o.fault === "dns" || o.fault === "site" ? o.fault : "pings");
 test("the order of random files doesn't matter, and adding one again changes nothing", () => {
   for (let seed = 1; seed <= 150; seed++) {
     const r = seeded(seed);
@@ -291,7 +293,7 @@ test("the order of random files doesn't matter, and adding one again changes not
     assert.deepEqual(merge(b, a), m, `seed ${seed}, other order`);
     assert.deepEqual(merge(m, a), m, `seed ${seed}, older again`);
     assert.deepEqual(m.hours.map((h) => h.at), [...new Set([...a.hours, ...b.hours].map((h) => h.at))].sort((x, y) => x - y), `seed ${seed}, hours`);
-    for (const o of b.outages) assert.deepEqual(m.outages.find((x) => x.start === o.start), o, `seed ${seed}, newer outage`);
+    for (const o of b.outages) assert.deepEqual(m.outages.find((x) => x.start === o.start && checkOf(x) === checkOf(o)), o, `seed ${seed}, newer outage`);
   }
 });
 

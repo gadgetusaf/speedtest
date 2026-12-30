@@ -420,8 +420,8 @@ test("verdicts agree with the speeds, for any speeds from zero up", async () => 
     assert.doesNotMatch(notes.join(), /NaN|Infinity|undefined|null|-\d/, input);
     const drops = notes.flatMap((n) => n.match(/^(Download|Upload) is (\d+)% lower there/)?.slice(1).join(" ") ?? []);
     assert.deepEqual(drops.sort(), lost.map((x) => `${x.name} ${Math.round((1 - x.far / x.near) * 100)}`).sort(), input);
-    const short = parts.filter((x) => x.near / 2 / plan[x.key] < 0.7).map((x) => `${Math.round((x.near / 2 / plan[x.key]) * 100)}% of your plan's ${x.key} speed`);
-    assert.ok(notes.at(-1)!.startsWith(short.length ? `Even by the router you got ${short.join(" and ")}.` : "You got close to your plan's speed by the router"), `${input}: ${notes.at(-1)}`);
+    const under = (share: number) => parts.filter((x) => x.near / 2 / plan[x.key] < share).map((x) => `${Math.round((x.near / 2 / plan[x.key]) * 100)}% of your plan's ${x.key} speed`).join(" and ");
+    assert.ok(notes.at(-1)!.startsWith(under(0.7) ? `Even by the router you got ${under(0.7)}.` : under(0.9) ? `You got ${under(0.9)} by the router.` : "You got close to your plan's speed by the router"), `${input}: ${notes.at(-1)}`);
   });
   assert.ok(checked > 150, `only ${checked} were checked`);
   await p.close();

@@ -485,7 +485,7 @@ import (
 	"os"
 )
 
-const logName = "results.jsonl"
+const logName, nowName = "results.jsonl", "now.json"
 
 func lock(string) (func(), error)                { return nil, errors.ErrUnsupported }
 func replace(string, []byte, os.FileMode) error { return errors.ErrUnsupported }

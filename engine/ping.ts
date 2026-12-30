@@ -1,3 +1,4 @@
+import { anySignal } from "./compat.ts";
 import { latency } from "./stats.ts";
 import type { Latency, Session } from "./types.ts";
 
@@ -11,7 +12,7 @@ export async function probe(url: string, stop?: AbortSignal): Promise<{ rtt: num
   // The browser stops recording timings once its list is full.
   performance.clearResourceTimings();
   const start = performance.now();
-  const res = await fetch(url, { cache: "no-store", signal: stop ? AbortSignal.any([stop, timeout]) : timeout });
+  const res = await fetch(url, { cache: "no-store", signal: stop ? anySignal(stop, timeout) : timeout });
   if (!res.ok) throw new Error(`Ping failed: HTTP ${res.status}`);
   const body = await res.text();
   const wall = performance.now() - start;

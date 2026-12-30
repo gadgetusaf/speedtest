@@ -13,5 +13,5 @@ updates:
     cooldown: { default-days: 7 }
     groups: { actions: { patterns: ["*"] } }
   - package-ecosystem: docker
-    directory: /
+    directories: [/, /server/cmd/finder]
     schedule: { interval: weekly }

@@ -149,7 +149,7 @@ func srvsocketHostileData(size int) []byte {
 
 // srvsocketHostileCount returns the bytes and the empty frames reported.
 func srvsocketHostileCount(r io.Reader) (total, empty int) {
-	readFrames(bufio.NewReader(r), func(n int) {
+	readFrames(bufio.NewReader(r), io.Discard, func(n int) {
 		total += n
 		if n == 0 {
 			empty++
@@ -226,6 +226,9 @@ func TestHostileFrames_srvsocket(t *testing.T) {
 	t.Run("every control frame, finished or not", func(t *testing.T) {
 		for op := byte(8); op < 16; op++ {
 			for _, fin := range []byte{0, 0x80} {
+				if fin != 0 && (op == opPing || op == opPong) {
+					continue // allowed: see TestSocketsAnswerPings
+				}
 				in := slices.Concat(srvsocketHostileData(2), srvsocketHostileFrame(fin|op, 5, []byte("hello")), srvsocketHostileData(40))
 				if got, _ := srvsocketHostileCount(bytes.NewReader(in)); got != 2 {
 					t.Errorf("first byte %#x: counted %d, want only the 2 before it", fin|op, got)

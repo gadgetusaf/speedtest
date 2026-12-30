@@ -138,14 +138,22 @@ func load(dir string, now time.Time) (results, error) {
 // tidy sorts, drops what is old and joins parts of the same hour.
 func (r *results) tidy(now time.Time) {
 	oldest := at(now.Add(-keepFor))
-	byStart := map[ms]outage{}
+	// One that was still going on may be here twice. Name lookups or the site can fail at
+	// the same moment as something else.
+	type key struct {
+		start ms
+		what  fault
+	}
+	byStart := map[key]outage{}
 	for _, o := range r.Outages {
-		// Name lookups or the site can fail at the same moment as something else.
-		if have, ok := byStart[o.Start]; o.End >= oldest && (!ok || o.End > have.End) {
-			byStart[o.Start] = o
+		k := key{o.Start, o.Fault.check()}
+		if have, ok := byStart[k]; o.End >= oldest && (!ok || o.End > have.End) {
+			byStart[k] = o
 		}
 	}
-	r.Outages = slices.SortedFunc(maps.Values(byStart), func(a, b outage) int { return cmp.Compare(a.Start, b.Start) })
+	r.Outages = slices.SortedFunc(maps.Values(byStart), func(a, b outage) int {
+		return cmp.Or(cmp.Compare(a.Start, b.Start), cmp.Compare(a.Fault.check(), b.Fault.check()))
+	})
 	hours := map[ms]hour{}
 	for _, h := range r.Hours {
 		if h.At < oldest-ms(time.Hour.Milliseconds()) {
@@ -192,6 +200,14 @@ func openStore(dir string, shown func(string)) (*store, func(), error) {
 		return nil, nil, err
 	}
 	unlock, err := lock(filepath.Join(dir, "lock"))
+	// The installer takes the lock for a moment, to see if anyone has it.
+	for try := 1; try < 5 && err != nil && !errors.Is(err, fs.ErrPermission); try++ {
+		time.Sleep(50 * time.Millisecond)
+		unlock, err = lock(filepath.Join(dir, "lock"))
+	}
+	if errors.Is(err, fs.ErrPermission) {
+		return nil, nil, fmt.Errorf("%s belongs to someone else, perhaps after running with sudo: %w", dir, err)
+	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("is another finder already running? Couldn't lock %s: %w", dir, err)
 	}
@@ -265,6 +281,9 @@ func (s *store) append(e entry) {
 	s.check(err)
 }
 
+// settle waits until a file is on the disk itself. Tests replace it.
+var settle = (*os.File).Sync
+
 // flush adds the unsaved lines to the log: all of them, or none if there is no room.
 func (s *store) flush() error {
 	f, err := os.OpenFile(filepath.Join(s.dir, logName), os.O_RDWR|os.O_CREATE, 0o600)
@@ -284,7 +303,11 @@ func (s *store) flush() error {
 	if last[0] != '\n' { // a power cut left half a line
 		b = append([]byte{'\n'}, b...)
 	}
-	if _, err := f.WriteAt(b, size); err != nil {
+	_, err = f.WriteAt(b, size)
+	if err == nil {
+		err = settle(f) // now.json may be removed next, which a power cut mustn't keep without this
+	}
+	if err != nil {
 		f.Truncate(size)
 		return err
 	}

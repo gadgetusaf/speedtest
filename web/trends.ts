@@ -1,3 +1,4 @@
+import { groupBy } from "../engine/compat.ts";
 import { median } from "../engine/stats.ts";
 import { alone, type Crowded } from "./crowded.ts";
 import { speed } from "./format.ts";
@@ -32,9 +33,9 @@ const monthOf = (at: number) => new Date(at).getFullYear() * 12 + new Date(at).g
 export function monthName(m: number, short = false): string {
   return new Date(Math.floor(m / 12), m % 12, 1).toLocaleString("en-US", short ? { month: "short", year: "2-digit" } : { month: "long" });
 }
-/** Says the year only if they differ. */
-const pair = (a: number, b: number) =>
-  Math.floor(a / 12) === Math.floor(b / 12) ? [monthName(a), monthName(b)] : [a, b].map((m) => `${monthName(m)} ${Math.floor(m / 12)}`);
+/** Says the year unless both are in the year of the latest test. */
+const pair = (a: number, b: number, latest: number) =>
+  [a, b].every((m) => Math.floor(m / 12) === Math.floor(latest / 12)) ? [monthName(a), monthName(b)] : [a, b].map((m) => `${monthName(m)} ${Math.floor(m / 12)}`);
 
 const enough = (es: Entry[] | undefined): es is Entry[] => es !== undefined && es.length >= MIN_TESTS && days(es) >= MIN_DAYS;
 
@@ -54,20 +55,21 @@ function change(old: Entry[], now: Entry[], key: Key): string | null {
 /** Compares the latest two months that can be, at the same times of day. */
 export function trend(entries: Entry[], crowded: Crowded): Trend {
   // Places differ more than months do, so only one name is looked at.
-  const names = Map.groupBy(alone(entries, crowded), (e) => e.name ?? "");
+  const names = groupBy(alone(entries, crowded), (e) => e.name ?? "");
   const [name, es] = [...names].sort((a, b) => b[1].length - a[1].length)[0] ?? ["", []];
-  const byMonth = [...Map.groupBy(es, (e) => monthOf(e.at))].sort((a, b) => a[0] - b[0]);
+  const byMonth = [...groupBy(es, (e) => monthOf(e.at))].sort((a, b) => a[0] - b[0]);
   const months = byMonth.slice(-SHOWN).map(([month, m]) => ({
     month, count: m.length, download: median(m.map((e) => e.result.download)), upload: median(m.map((e) => e.result.upload)),
   }));
 
-  const parts = byMonth.map(([month, m]) => ({ month, parts: Map.groupBy(m, (e) => partOf(e.at)) }));
+  const latest = byMonth.at(-1)?.[0] ?? 0;
+  const parts = byMonth.map(([month, m]) => ({ month, parts: groupBy(m, (e) => partOf(e.at)) }));
   for (let i = parts.length - 1; i > 0; i--) {
     for (let j = i - 1; j >= 0 && parts[i]!.month - parts[j]!.month <= APART; j--) {
       const [old, now] = [parts[j]!, parts[i]!];
       const both = PARTS.filter((p) => enough(old.parts.get(p)) && enough(now.parts.get(p)));
       if (!both.length) continue;
-      const [before, after] = pair(old.month, now.month);
+      const [before, after] = pair(old.month, now.month, latest);
       const changes = both.flatMap((p) => {
         const found = (["download", "upload"] as const).flatMap((key) => change(old.parts.get(p)!, now.parts.get(p)!, key) ?? []);
         return found.length ? [`${p} in ${after} had ${found.join(", and ")}.`] : [];

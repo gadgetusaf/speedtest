@@ -8,3 +8,4 @@ applyAccent(document.documentElement.style);
 if (import.meta.env.PROD) void navigator.serviceWorker?.register("/sw.js").catch(() => {});
 
 mount(App, { target: document.getElementById("app")! });
+document.getElementById("old")?.remove();

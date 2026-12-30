@@ -74,7 +74,15 @@ const cases: Case[] = [
     name: "no signal at all in the room is a 100% loss", near: [100, 100], far: [0, 0], headline: LOST,
     notes: ["Download is 100% lower there: 0.00 Mbps, against 100 by the router.", MOVE, NO_PLAN_NOTE],
   },
-  { name: "exactly 70% of the plan is close to it", near: [70, 70], far: [70, 70], plan: { download: 100, upload: 0 }, headline: SAME, notes: [NOT_DISTANCE, FINE] },
+  {
+    name: "from 70% of the plan, Wi-Fi may be what's missing", near: [70, 70], far: [70, 70], plan: { download: 100, upload: 0 }, headline: SAME,
+    notes: [NOT_DISTANCE, "You got 70% of your plan's download speed by the router. Wi-Fi often takes that much; a test on a cable would show what your provider delivers."],
+  },
+  { name: "from 90% of the plan, the provider is fine", near: [90, 90], far: [90, 90], plan: { download: 100, upload: 0 }, headline: SAME, notes: [NOT_DISTANCE, FINE] },
+  {
+    name: "a little short of the plan on a cable is only said", near: [80, 80], far: [80, 80], check: cabled, plan: { download: 100, upload: 0 }, headline: "“Attic” is about as fast as the cable.",
+    notes: ["Wi-Fi isn't what's slowing you down there.", "You got 80% of your plan's download speed on the cable. That's a little under what you pay for, which is common."],
+  },
   {
     name: "69% of the plan is too little, and Wi-Fi only hints at the provider", near: [69, 69], far: [69, 69], plan: { download: 100, upload: 0 }, headline: SAME,
     notes: [NOT_DISTANCE, `Even by the router you got 69% of your plan's download speed. ${TRY_CABLE}`],
@@ -93,7 +101,7 @@ const cases: Case[] = [
     name: "a slow room isn't the provider's fault", near: [100, 100], far: [10, 10], plan: { download: 100, upload: 20 }, headline: LOST,
     notes: ["Download is 90% lower there: 10.0 Mbps, against 100 by the router.", MOVE, FINE],
   },
-  { name: "the plan is held against the typical test, not the slowest", near: [60, 90], far: [70, 75], plan: { download: 100, upload: 0 }, headline: SAME, notes: [NOT_DISTANCE, FINE] },
+  { name: "the plan is held against the typical test, not the slowest", near: [70, 110], far: [80, 95], plan: { download: 100, upload: 0 }, headline: SAME, notes: [NOT_DISTANCE, FINE] },
   {
     name: "an unclear check still reports a shortfall at the router", near: [20, 80], far: [30, 30], plan: { download: 100, upload: 0 }, headline: VARIED,
     notes: [AGAIN, `Even by the router you got 50% of your plan's download speed. ${TRY_CABLE}`],

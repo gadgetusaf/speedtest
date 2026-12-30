@@ -18,5 +18,6 @@
   {"name": "no step answers, lag", "hours": [[[1800,1800,0],[1800,1800,0],[1800,0,410]]], "loss": [""], "lag": ["unclear"]},
   {"name": "most pings lost, no step answers", "hours": [[[1800,1800,0],[1800,1800,0],[1800,1300,0]]], "loss": ["unclear"], "lag": [""]},
   {"name": "exactly two thirds on the line, and beyond", "hours": [[[1800,18,0],[1800,54,0],[1800,54,0]], [[1800,0,0],[1800,18,0],[1800,54,0]]], "loss": ["line", "beyond"], "lag": ["", ""]},
+  {"name": "what an earlier day shows, today", "hours": [[[1800,54,0],[1800,0,0],[1800,0,0]], [[1800,54,0],[1800,54,0],[1800,54,0]]], "loss": ["", "inside"], "lag": ["", ""]},
   {"name": "too few pings", "hours": [[[200,20,0],[200,20,0],[200,20,0]]], "loss": [""], "lag": [""]}
 ]

@@ -76,7 +76,7 @@ func TestHostileFilesfndplace(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			fndplaceHostileSame(t, troubles(r.Hours), c.want)
+			fndplaceHostileSame(t, troubles(r.Hours, r.Hours), c.want)
 		})
 	}
 }
@@ -106,7 +106,7 @@ func TestHostileCountsfndplace(t *testing.T) {
 			[]string{loss1 + "at home.", "In 1 of 1 hour 5% or more of pings took 60 ms longer than usual: 1 at home."}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			fndplaceHostileSame(t, troubles(fndplaceHostileHours(c.hours...)), c.want)
+			fndplaceHostileSame(t, allTroubles(fndplaceHostileHours(c.hours...)), c.want)
 		})
 	}
 }
@@ -130,11 +130,11 @@ func TestHostileOwnTrafficfndplace(t *testing.T) {
 			if c.hint {
 				want = append(want, fndplaceHostileOwn)
 			}
-			fndplaceHostileSame(t, troubles(fndplaceHostileHours(c.steps)), want)
+			fndplaceHostileSame(t, allTroubles(fndplaceHostileHours(c.steps)), want)
 		})
 	}
 	t.Run("loss on the line", func(t *testing.T) {
-		got := troubles(fndplaceHostileHours(tally{{1800, 0, 0}, {1800, 90, 0}, {1800, 90, 0}}))
+		got := allTroubles(fndplaceHostileHours(tally{{1800, 0, 0}, {1800, 90, 0}, {1800, 90, 0}}))
 		fndplaceHostileSame(t, got, []string{"In 1 of 1 hour 1% or more of pings got lost: 1 on the line to your provider.", fmt.Sprintf(fndplaceHostileNoLag, hoursText(1))})
 	})
 }
@@ -273,8 +273,8 @@ func TestHostileTimingsfndplace(t *testing.T) {
 		for i := range m.sent {
 			m.add(i, float64(i), true)
 		}
-		if got := m.public(); !slices.Equal(got, []float64{2, 3, 4}) {
-			t.Errorf("%v, want [2 3 4]", got)
+		if got := m.public(); !slices.Equal(got, []float64{2, 3, 4, 5, 6, 7}) {
+			t.Errorf("%v, want [2 3 4 5 6 7]", got)
 		}
 	})
 }
@@ -327,7 +327,7 @@ func TestHostileTwoServicesBlockedfndplace(t *testing.T) {
 		time.Sleep(2 * slowWait)
 	})
 	hours := n.hours[1:] // in the first, it is still finding out who answers
-	fndplaceHostileSame(t, troubles(hours), fndplaceHostileNone(len(hours)))
+	fndplaceHostileSame(t, troubles(hours, hours), fndplaceHostileNone(len(hours)))
 }
 
 func fndplaceHostileRandom(r *rand.Rand) (t tally) {
@@ -357,7 +357,7 @@ func TestHostileInvariantsfndplace(t *testing.T) {
 					measured++
 				}
 			}
-			got := troubles(hours)
+			got := troubles(hours, hours)
 			if measured == 0 {
 				if got != nil {
 					t.Fatalf("%v: %q, want nothing", hours, got)
@@ -392,9 +392,9 @@ func TestHostileInvariantsfndplace(t *testing.T) {
 				ts = append(ts, fndplaceHostileRandom(r))
 			}
 			hours := fndplaceHostileHours(ts...)
-			want := troubles(hours)
+			want := troubles(hours, hours)
 			slices.Reverse(hours)
-			if got := troubles(hours); !slices.Equal(got, want) {
+			if got := troubles(hours, hours); !slices.Equal(got, want) {
 				t.Fatalf("%v: %q, but backwards %q", ts, want, got)
 			}
 		}

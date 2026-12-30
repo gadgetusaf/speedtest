@@ -75,7 +75,8 @@
     input.value = ""; // so the same file can be picked again
   }
   const saveBackup = () => download(new Blob([backup()], { type: "application/json" }), `speed-tests-backup-${fileStamp(Date.now())}.json`);
-  const exportCsv = () => download(new Blob([toCsv(entries, crowded)], { type: "text/csv" }), `speed-tests-${fileStamp(Date.now())}.csv`);
+  // It starts with a mark that tells Excel the names are in UTF-8.
+  const exportCsv = () => download(new Blob(["\uFEFF", toCsv(entries, crowded)], { type: "text/csv" }), `speed-tests-${fileStamp(Date.now())}.csv`);
 </script>
 
 <p class="note">

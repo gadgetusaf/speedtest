@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, tick } from "svelte";
-  import { LIFE, MoveError, newCode, readCode, receive, send, showCode, toLink } from "./move.ts";
+  import { Gate, LIFE, MoveError, newCode, readCode, receive, send, showCode, toLink } from "./move.ts";
   import { qr } from "./qr.ts";
   import type { State } from "./tools.ts";
 
@@ -9,6 +9,8 @@
     incoming: string | null | undefined;
     /** Is there anything to send? */
     any: boolean;
+    /** A speed test is running, and needs the connection. */
+    testing: boolean;
     backup: () => string;
     look: (text: string) => { text: string; news: boolean } | null;
     add: (text: string) => { text: string; undo: () => void } | null;
@@ -16,7 +18,7 @@
     /** Opens this tool, as it needs an answer. */
     show: () => void;
   }
-  let { incoming = $bindable(), any, backup, look, add, report, show }: Props = $props();
+  let { incoming = $bindable(), any, testing, backup, look, add, report, show }: Props = $props();
 
   type Step =
     | { at: "start" } | { at: "typing" }
@@ -29,6 +31,8 @@
   let typed = $state("");
   let box = $state<HTMLDivElement>();
   let stop: AbortController | null = null;
+  const gate = new Gate();
+  $effect.pre(() => gate.set(testing));
 
   const TROUBLE = {
     expired: "That code is over 10 minutes old. Make a new one.",
@@ -67,7 +71,7 @@
     const awake = await navigator.wakeLock?.request("screen").catch(() => null);
     try {
       mine.signal.throwIfAborted();
-      await send(code, backup(), mine.signal, () => void go({ at: "sending" }, "Sending…"));
+      await send(code, backup(), mine.signal, () => void go({ at: "sending" }, "Sending…"), gate);
       cancel("Sent. Finish on the other device. Your tests stay here too.");
     } catch (e) {
       if (!mine.signal.aborted) cancel(trouble(e).replace(" Nothing was added.", ""));
@@ -114,7 +118,7 @@
   });
   $effect(() => report({
     on: step.at === "waiting" ? "Waiting" : step.at === "sending" || step.at === "getting" ? "Moving" : "",
-    news: step.at === "waiting" ? `For the other device, until ${step.until}` : message || "Copies everything saved here to your phone or another computer",
+    news: step.at === "waiting" ? testing ? "Paused while a test runs" : `For the other device, until ${step.until}` : message || "Copies everything saved here to your phone or another computer",
     say: message,
   }));
   onDestroy(() => stop?.abort());
@@ -141,6 +145,7 @@
           <path d={step.dots.flatMap((row, y) => row.flatMap((on, x) => (on ? `M${x + 4} ${y + 4}h1v1h-1z` : []))).join("")} fill="#000" />
         </svg>
       {/if}
+      {#if testing}<p class="note">Paused while a speed test runs. The code works again when it ends.</p>{/if}
       <p class="note">Keep this page open. The code works once, until {step.until}. Anyone who has it can get your tests, so use it only for your own device. If you use the installed app on an iPhone, type the code there, because scanning opens the browser.</p>
       <div class="row"><button class="quiet" onclick={() => cancel()}>Cancel</button></div>
     {:else if step.at === "typing"}

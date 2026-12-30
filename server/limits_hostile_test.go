@@ -448,12 +448,12 @@ func TestHostile_srvlimitsPlaces(t *testing.T) {
 		srvlimitsHostileStart(t, g, "b", srvlimitsHostileNoon.Add(idleAfter))
 	})
 
-	t.Run("a stuck transfer can't hold a place past the test's life", func(t *testing.T) {
+	t.Run("a stuck transfer can't hold a place for long", func(t *testing.T) {
 		g := newRegistry(Limits{MaxTests: 1})
 		id := srvlimitsHostileStart(t, g, "a", srvlimitsHostileNoon)
 		g.transfer(g.tests[id])
-		srvlimitsHostileRefused(t, g, "b", srvlimitsHostileNoon.Add(testLife-1), refusal{"busy", 30})
-		srvlimitsHostileStart(t, g, "b", srvlimitsHostileNoon.Add(testLife))
+		srvlimitsHostileRefused(t, g, "b", srvlimitsHostileNoon.Add(quietAfter-1), refusal{"busy", 30})
+		srvlimitsHostileStart(t, g, "b", srvlimitsHostileNoon.Add(quietAfter))
 	})
 
 	t.Run("polling can't keep a test alive past its life", func(t *testing.T) {

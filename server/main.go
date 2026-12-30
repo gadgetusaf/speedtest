@@ -95,6 +95,7 @@ func main() {
 		log.Print("the privacy policy doesn't say who runs this site: set -operator and -contact before going public")
 	}
 
+	srv.RegisterOnShutdown(tests.stop)
 	stop, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	failed := make(chan error, 1)
@@ -105,11 +106,12 @@ func main() {
 		log.Fatal(err)
 	case <-stop.Done():
 	}
+	// Tests end at once. Data on its way between two devices gets a moment, but
 	// Docker kills the process after 10 s, so give up slightly sooner.
 	log.Print("stopping")
 	wait, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(wait); errors.Is(err, context.DeadlineExceeded) {
-		log.Print("stopped with tests still running")
+		log.Print("stopped with requests still running")
 	}
 }

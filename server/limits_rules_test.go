@@ -146,14 +146,14 @@ func TestRulesPlaces_srvlimits(t *testing.T) {
 		srvlimitsRulesRefused(t, g, "b", now.Add(8*time.Second), refusal{"busy", 30})
 		srvlimitsRulesBegin(t, g, "b", now.Add(9*time.Second))
 	})
-	t.Run("a stuck transfer holds a place for 90 seconds, no longer", func(t *testing.T) {
+	t.Run("a stuck transfer holds a place for 25 seconds, no longer", func(t *testing.T) {
 		g := newRegistry(Limits{MaxTests: 1})
 		id := srvlimitsRulesBegin(t, g, "a", now)
 		if _, ok := g.transfer(g.tests[id]); !ok {
 			t.Fatal("first transfer refused")
 		}
-		srvlimitsRulesRefused(t, g, "b", now.Add(90*time.Second-1), refusal{"busy", 30})
-		srvlimitsRulesBegin(t, g, "b", now.Add(90*time.Second))
+		srvlimitsRulesRefused(t, g, "b", now.Add(25*time.Second-1), refusal{"busy", 30})
+		srvlimitsRulesBegin(t, g, "b", now.Add(25*time.Second))
 	})
 }
 

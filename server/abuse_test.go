@@ -41,11 +41,10 @@ func TestSavedUpTests(t *testing.T) {
 
 // Whatever a client sends must be counted or end the connection.
 func TestUncountedFrames(t *testing.T) {
-	const opPing = 0x9
 	c := serve(t, Config{}, nil)
 	for name, frames := range map[string][]byte{
-		"empty frames":   bytes.Repeat(masked(opBinary, nil), 3*monitorBurst),
-		"control frames": masked(opPing, []byte("hello")),
+		"empty frames": bytes.Repeat(masked(opBinary, nil), 3*monitorBurst),
+		"pings":        bytes.Repeat(masked(opPing, []byte("hello")), maxPings+1),
 	} {
 		conn, r := c.dial("/api/monitor")
 		conn.SetDeadline(time.Now().Add(5 * time.Second))

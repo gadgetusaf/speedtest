@@ -1,7 +1,7 @@
 import { median } from "../engine/stats.ts";
 import { DIRECTIONS, LOW_SHARE, type Plan } from "./plan.ts";
 import type { Entry } from "./record.ts";
-import type { Watch } from "./drops.ts";
+import type { Drop, Watch } from "./drops.ts";
 
 export const PERIODS = [{ days: 7, name: "Last 7 days" }, { days: 30, name: "Last 30 days" }, { days: 0, name: "All tests" }];
 export const within = (entries: Entry[], days: number, now: number) =>
@@ -11,6 +11,12 @@ export function watchedWithin(watches: Watch[], days: number, now: number): Watc
   if (!days) return watches;
   const from = now - days * 86_400_000;
   return watches.filter((w) => w.end > from && w.start <= now).map((w) => ({ ...w, drops: w.drops.filter((d) => d.end > from) }));
+}
+
+/** Dropouts while this device itself had no network say nothing about the provider. */
+export function withoutOwn(watches: Watch[]): { watches: Watch[]; own: Drop[] } {
+  const own = watches.flatMap((w) => w.drops.filter((d) => d.offline));
+  return { watches: own.length ? watches.map((w) => ({ ...w, drops: w.drops.filter((d) => !d.offline) })) : watches, own };
 }
 
 export interface Line {

@@ -16,7 +16,20 @@ const (
 	afterwards = "It runs while you are logged in. See what it found with: finder report"
 )
 
-func allowed() error { return nil }
+// allowed must refuse before anything is changed.
+func allowed() error {
+	program, err := programPath()
+	if err != nil {
+		return err
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	return apart(self, program)
+}
+
+func turnPath() string { return filepath.Join(os.TempDir(), service+".install") }
 
 func installedDir() (string, error) { return defaultDir() }
 
@@ -52,9 +65,6 @@ func end() error {
 	program, err := programPath()
 	if err != nil {
 		return err
-	}
-	if self, err := os.Executable(); err == nil && strings.EqualFold(self, program) {
-		return errors.New("this is the installed finder, which can't replace or remove itself; use the one you downloaded")
 	}
 	// It has no window to close. At most a minute of results is lost.
 	exec.Command("taskkill", "/F", "/IM", filepath.Base(program)).Run()
