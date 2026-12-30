@@ -209,6 +209,20 @@ func TestSettingUpAlerts(t *testing.T) {
 	}
 }
 
+// Windows doesn't delete a file that the running finder is just reading.
+func TestAlertsGoOffWhileTheyAreRead(t *testing.T) {
+	dir := t.TempDir()
+	alertsOn(t, dir, alertSettings{After: two})
+	f, err := os.Open(filepath.Join(dir, alertName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(50*time.Millisecond, func() { f.Close() })
+	if err := removeAlerts(dir, io.Discard); err != nil {
+		t.Error(err)
+	}
+}
+
 // Whoever owns the folder could leave a link there, to have root overwrite another file.
 func TestSavingFollowsNoLinks(t *testing.T) {
 	dir, outside := t.TempDir(), filepath.Join(t.TempDir(), "other")
@@ -573,7 +587,9 @@ func TestAlertsCanBeSwitchedWhileRunning(t *testing.T) {
 			time.Sleep(50 * m)
 			alertsOn(t, dir, alertSettings{After: two})
 			time.Sleep(40 * m)
-			removeAlerts(dir, io.Discard)
+			if err := removeAlerts(dir, io.Discard); err != nil {
+				t.Error(err)
+			}
 		}()
 		watchAndTell(ctx, f, &notes{}, a, true)
 		time.Sleep(2 * slowWait)
