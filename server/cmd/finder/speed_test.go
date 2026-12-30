@@ -156,11 +156,18 @@ func (f *fakeSite) dial(t *testing.T) dial {
 	return httptest.NewTestServer(t, f).Client().Transport.(*http.Transport).DialContext
 }
 
-// last is how the test was ended.
-func (f *fakeSite) last() string {
+// endedWith is how the test was ended. A transfer that was cut off just before can still arrive
+// after that, so it isn't always the last request.
+func (f *fakeSite) endedWith() string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.asked[len(f.asked)-1]
+	var ends []string
+	for _, a := range f.asked {
+		if strings.HasPrefix(a, "DELETE ") {
+			ends = append(ends, a)
+		}
+	}
+	return strings.Join(ends, " and ")
 }
 
 func TestMeasuresTheLine(t *testing.T) {
@@ -185,8 +192,8 @@ func TestMeasuresTheLine(t *testing.T) {
 				if r.Data != down+up || float64(down) < c[0]*1.2e6 || float64(up) < c[1]*1.2e6 {
 					t.Errorf("counted %d, %d and %d bytes", r.Data, down, up)
 				}
-				if f.last() != "DELETE /0123abcd" || f.most.Load() != streams {
-					t.Errorf("ended with %q, %d transfers at once", f.last(), f.most.Load())
+				if f.endedWith() != "DELETE /0123abcd" || f.most.Load() != streams {
+					t.Errorf("ended with %q, %d transfers at once", f.endedWith(), f.most.Load())
 				}
 			})
 		})
@@ -269,8 +276,8 @@ func TestHostileSites(t *testing.T) {
 				if took := time.Since(begun); took > 90*time.Second {
 					t.Errorf("took %s", took)
 				}
-				if c.on != begin && f.last() != "DELETE /0123abcd?failed" {
-					t.Errorf("ended with %q", f.last())
+				if c.on != begin && f.endedWith() != "DELETE /0123abcd?failed" {
+					t.Errorf("ended with %q", f.endedWith())
 				}
 				time.Sleep(2 * time.Hour) // for those that hang
 			})
@@ -323,8 +330,8 @@ func TestStoppingATest(t *testing.T) {
 			defer cancel()
 			begun := time.Now()
 			_, down, up, err := measure(ctx, "http://x.example", 0, f.dial(t))
-			if err != errStopped || f.last() != "DELETE /0123abcd?stopped" || time.Since(begun) > after+time.Second {
-				t.Errorf("after %s: %v, %q, took %s", after, err, f.last(), time.Since(begun))
+			if err != errStopped || f.endedWith() != "DELETE /0123abcd?stopped" || time.Since(begun) > after+time.Second {
+				t.Errorf("after %s: %v, %q, took %s", after, err, f.endedWith(), time.Since(begun))
 			}
 			if after > 3*time.Second && down == 0 || after > 15*time.Second && up == 0 {
 				t.Errorf("after %s: its data isn't counted: %d, %d", after, down, up)

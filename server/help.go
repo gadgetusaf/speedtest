@@ -42,7 +42,9 @@ const (
 	helpWrite    = 10 * time.Second // for one frame
 	helpGrace    = 30 * time.Second // an empty room then gives up its place, but can get one again
 	maxHelpFrame = 16 << 10
-	maxHelpQueue = 8 // frames waiting for a slow reader
+	// Frames waiting for a slow reader. All that the other side may send at once fits, or a busy
+	// server would drop someone who did nothing wrong.
+	maxHelpQueue = helpBurst + 4
 	maxHelps     = 50
 	maxHelpsEach = 5    // rooms per client
 	maxHelpRooms = 1000 // with those that are over or empty, until their hour ends

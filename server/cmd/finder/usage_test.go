@@ -351,6 +351,12 @@ type askedSteps struct {
 func (a askedSteps) counts(netip.Addr) bool { return a.counted }
 
 func TestCheckSaysIfTheRouterCounts(t *testing.T) {
+	first := publicServices[0]
+	publicServices[0] = netip.MustParseAddr("127.0.0.1") // it first sends one real ping
+	t.Cleanup(func() { publicServices[0] = first })
+	if canPing() != nil {
+		t.Skip("this system allows no pings")
+	}
 	for counted, want := range map[bool]string{true: "Traffic        the router counts it", false: "Traffic        the router offers no count, so what your home uses stays unknown"} {
 		steps := &fndlagRulesSteps{net: network{router: netip.MustParseAddr("192.168.1.1")}, services: 3, names: true}
 		out, _, err := fndlagRulesPrints(t, func() error { return check(askedSteps{steps, counted}, false) })
