@@ -386,7 +386,12 @@ On Windows, in PowerShell:
     curl.exe -fL -o finder.exe https://github.com/gadgetusaf/speedtest/releases/download/finder/finder-windows-amd64.exe
     .\finder.exe install
 
-For Windows on an Arm processor, it is `finder-windows-arm64.exe`. On Windows it runs while you are logged in.
+For Windows on an Arm processor, it is `finder-windows-arm64.exe`.
+
+On Windows, open PowerShell with "Run as administrator" to install it for the computer. It then starts with Windows
+and runs while nobody is logged in, under an account with few rights. `report`, `alert` and the like need such a
+PowerShell too. Results from an earlier install are taken over. Installed without admin rights, it only runs while you are logged in.
+For tests inside your home, install it with `-home`: that also lets your devices through Windows' firewall.
 
 Then `./finder report` prints what it found in the last 30 days (`-days=90` for all), and `./finder export` writes the file to open on the
 page. On Linux both need `sudo`. `uninstall` removes it and keeps the results. Installing
@@ -420,6 +425,8 @@ It can also test your speed at random moments, and tell whether slow hours were 
 
 - `-tests` is how many a day, up to 24. The default is none. They stop at `-monthly-gb` (20 if you don't
   say, 0 for no limit), and wait for a quiet line if the finder can see how busy it is.
+- After an outage of 2 minutes or more, the next test comes within about half an hour of the internet's return, to see
+  if the line is as fast as before. That happens at most every 3 hours.
 - A result under 80% of what is usual is tested once more after 10 minutes before it counts as low.
 - Many routers count their traffic and tell it over UPnP. If yours does, the finder reads the totals
   every 10 seconds and changes nothing. If it doesn't, the report leaves this out. `-no-router` turns it off.
@@ -472,12 +479,14 @@ It asks for the address, sends a test message, and a running finder uses it with
   its traffic, the finder can't see those, so they don't prove a fault of the provider. Lost pings
   are stronger evidence.
 - Use a cable if you can: over Wi-Fi it can't tell bad Wi-Fi from a broken router.
+- `check` also says if there may be a second router in a row, or if your provider seems to share your address among
+  several homes. Those are hints, as providers use such addresses inside their networks too.
 - If the computer sends its internet traffic through a VPN, the provider is hidden and
   the finder says so.
 - `-site=https://speedtest.example.com/healthz` after `install`, `run` or `check` also
   watches your own site.
 - It pings Cloudflare, Google and Quad9, which see your address, and looks up made-up names
-  under `example.com`. It uses about 15 MB a day without speed tests. It opens no port unless you
+  under `example.com`. It uses about 17 MB a day without speed tests. It opens no port unless you
   use `home`, and sends results nowhere unless you set up alerts or [pair it with a site](#my-homes).
 - To compare name services it looks up `www.google.com`, `www.wikipedia.org` and `www.apple.com`
   every 5 minutes, at your usual service and one of those three. They see only these fixed
@@ -486,8 +495,11 @@ It asks for the address, sends a test message, and a running finder uses it with
 - The programs aren't signed. Downloaded with a browser instead of the commands above,
   macOS and Windows warn about them. `SHA256SUMS` beside the downloads has their checksums.
 - `./finder run` watches without installing. On Linux that may need
-  `sudo sysctl -w net.ipv4.ping_group_range="0 2147483647"` first. It only looks at
-  IPv4, and says so if the connection only has IPv6.
+  `sudo sysctl -w net.ipv4.ping_group_range="0 2147483647"` first.
+- It watches over IPv4, and checks IPv6 beside it every 20 seconds if the computer has a usable address
+  for it. If only one of them fails, it says which. Trouble with IPv6 alone isn't counted as an outage
+  and sends no alert, as programs go on over IPv4. If a connection only has IPv6, everything is watched
+  over that. Tests inside your home and the router's traffic count need IPv4.
 
 ## Development
 

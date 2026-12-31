@@ -64,7 +64,7 @@ export interface HomeState {
   results: number;
   made: number;
 }
-const FAULTS: Record<Fault, true> = { home: true, line: true, outside: true, beyond: true, unclear: true, dns: true, site: true };
+const FAULTS: Record<Fault, true> = { home: true, line: true, outside: true, beyond: true, unclear: true, dns: true, site: true, ipv4: true, ipv6: true };
 const time = (v: unknown): v is number => typeof v === "number" && v > 0 && v <= 8.64e15;
 const goodVersion = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) > 0;
 

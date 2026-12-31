@@ -3,7 +3,7 @@
   import { keepAwake } from "./awake.ts";
   import { dateTime, ms } from "./format.ts";
   import { AFTER, cutOff, type Drop, dropouts, frozeCount, frozeText, lasted, seenAt, type Watch, watchText } from "./drops.ts";
-  import type { Found } from "./finder.ts";
+  import { type Found, realOutages } from "./finder.ts";
   import { monitorNews, type State } from "./tools.ts";
   import type { FromMonitor, ToMonitor } from "./monitor.worker.ts";
 
@@ -162,7 +162,7 @@
     : worker && !seenAt(shown, pressed) && shown.end < pressed + AFTER ? "Checking…"
     : `${time(pressed)}: ${frozeText(shown, pressed)}`,
   );
-  const outages = $derived(found?.outages.filter((o) => !o.offline) ?? []);
+  const outages = $derived(realOutages(found?.outages ?? []).filter((o) => !o.offline));
   const status = $derived(problem || (worker ? (testing ? "Paused during the speed test."
     : elsewhere ? "Paused during a speed test in another tab."
     : since !== undefined ? "No answer right now."

@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -298,77 +296,6 @@ func TestLeavingTheNetworkToSleepIsNoOutage(t *testing.T) {
 				w.stop(clock())
 			})
 		})
-	}
-}
-
-type onlyIPv6 struct {
-	*fakeNet
-	until time.Duration
-}
-
-func (o onlyIPv6) network() network {
-	n := o.fakeNet.network()
-	n.noIPv4 = n.offline && time.Since(o.start) < o.until
-	return n
-}
-
-func TestOnlyIPv6IsNoOutage(t *testing.T) {
-	run := func(t *testing.T, cuts []cut, until time.Duration) (r notesSaid) {
-		synctest.Test(t, func(t *testing.T) {
-			o := onlyIPv6{&fakeNet{start: time.Now(), cuts: cuts}, until}
-			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Hour)
-			defer cancel()
-			newWatcher(o, &r, false).run(ctx)
-			time.Sleep(2 * slowWait)
-		})
-		return r
-	}
-	all := []cut{{"unplugged", 0, 4 * time.Hour}}
-	if r := run(t, all, 4*time.Hour); len(r.outages)+len(r.hours) != 0 || !slices.Equal(r.said, []string{noIPv4}) {
-		t.Errorf("%+v", r)
-	}
-	// Slow to get IPv4, or losing it later, is something else.
-	if r := run(t, []cut{{"unplugged", 0, 30 * time.Second}}, time.Hour); len(r.outages)+len(r.said) != 0 {
-		t.Errorf("%+v", r)
-	}
-	if r := run(t, []cut{{"unplugged", time.Hour, 2 * time.Hour}}, 3*time.Hour); len(r.outages) != 1 || r.outages[0].Fault != atHome {
-		t.Errorf("%+v", r)
-	}
-	// Once the network is gone altogether, that counts from then on.
-	if r := run(t, all, 2*time.Hour); len(r.outages) != 1 || (r.outages[0].End-r.outages[0].Start).dur().Round(time.Minute) != time.Hour {
-		t.Errorf("%+v", r)
-	}
-}
-
-type notesSaid struct {
-	notes
-	said []string
-}
-
-func (n *notesSaid) say(format string, args ...any) {
-	n.said = append(n.said, fmt.Sprintf(format, args...))
-}
-
-func TestTellsNoIPv4FromNoNetwork(t *testing.T) {
-	dial := func(works ...string) func(string, string) (net.Conn, error) {
-		return func(network, _ string) (net.Conn, error) {
-			if !slices.Contains(works, network) {
-				return nil, errors.New("no route")
-			}
-			return net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
-		}
-	}
-	if from, ok := wayOut(dial("udp4")); !ok || from != netip.MustParseAddr("127.0.0.1") {
-		t.Errorf("%s, %t", from, ok)
-	}
-	if _, ok := wayOut(dial("udp6")); ok {
-		t.Error("a way out over IPv4 without IPv4")
-	}
-	if got, want := cutOff(dial("udp6")), (network{offline: true, noIPv4: true}); got != want {
-		t.Errorf("%+v, want %+v", got, want)
-	}
-	if got, want := cutOff(dial()), (network{offline: true}); got != want {
-		t.Errorf("%+v, want %+v", got, want)
 	}
 }
 

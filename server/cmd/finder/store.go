@@ -81,6 +81,9 @@ func defaultDir() (string, error) {
 	if runtime.GOOS == "linux" && os.Geteuid() == 0 {
 		return "/var/lib/speedtest-finder", nil // where the installed one keeps them
 	}
+	if dir := systemDir(); dir != "" {
+		return dir, nil
+	}
 	base, err := os.UserConfigDir()
 	return filepath.Join(base, "speedtest-finder"), err
 }
@@ -219,7 +222,7 @@ func join(a, b hour) hour {
 	}
 	return hour{
 		At: a.At, Watched: a.Watched + b.Watched, Rounds: a.Rounds + b.Rounds, Lost: a.Lost + b.Lost,
-		Router: a.Router + b.Router, Provider: a.Provider + b.Provider, VPN: a.VPN + b.VPN,
+		Router: a.Router + b.Router, Provider: a.Provider + b.Provider, VPN: a.VPN + b.VPN, OnlySix: a.OnlySix + b.OnlySix, Six: a.Six + b.Six,
 		RouterPing: mean(a.RouterPing, b.RouterPing), InternetPing: mean(a.InternetPing, b.InternetPing),
 		ProviderPing: mean(a.ProviderPing, b.ProviderPing), Steps: steps, Names: joinNames(a.Names, b.Names), Use: a.Use.add(b.Use),
 	}

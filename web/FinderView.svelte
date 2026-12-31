@@ -1,6 +1,6 @@
 <script lang="ts">
   import { lasted } from "./drops.ts";
-  import { covered, detailText, faultText, type Found, foundText, keptText, namesText, placeText, type Side, SIDES, sideOf, since, testNote, testsText, troubles, troubleText, useText } from "./finder.ts";
+  import { covered, detailText, faultText, type Found, foundText, keptText, namesText, placeText, realOutages, type Side, SIDES, sideOf, since, testNote, testsText, troubles, troubleText, useText } from "./finder.ts";
   import { dateTime, ms, speed } from "./format.ts";
 
   // What the problem finder found: here for its own file, and for each of "My homes".
@@ -31,7 +31,7 @@
   const x = $derived((at: number) => LEFT + ((Math.min(to, Math.max(from, at)) - from) / (to - from)) * (width - LEFT));
   /** The time lost on each side. With only one, the sentence above has it all. */
   const sides = $derived(SIDES.flatMap((s) => {
-    const own = shown.outages.filter((o) => sideOf(o) === s.side);
+    const own = realOutages(shown.outages).filter((o) => sideOf(o) === s.side);
     return own.length ? [{ ...s, n: own.length, ms: own.reduce((t, o) => t + o.end - o.start, 0) }] : [];
   }));
   const missing = $derived(keptText(shown));

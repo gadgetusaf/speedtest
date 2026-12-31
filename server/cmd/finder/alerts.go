@@ -377,10 +377,13 @@ type alerting struct {
 
 func (j *alerting) outage(o outage) {
 	j.journal.outage(o)
+	if o.Fault == noSix {
+		return // programs go on over IPv4, so it isn't worth a message
+	}
 	j.alerts.over(o, j.w.cut)
 }
 
 func (j *alerting) now(h hour, open ...*outage) {
 	j.journal.now(h, open...)
-	j.alerts.now(open)
+	j.alerts.now(slices.DeleteFunc(slices.Clone(open), func(o *outage) bool { return o != nil && o.Fault == noSix }))
 }

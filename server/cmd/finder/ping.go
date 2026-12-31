@@ -27,6 +27,11 @@ const (
 	icmpUnreachable = 3
 	icmpRequest     = 8
 	icmpExpired     = 11
+
+	icmp6Unreachable = 1
+	icmp6Expired     = 3
+	icmp6Request     = 128
+	icmp6Reply       = 129
 )
 
 // request builds a ping. The id tells our replies from other programs'.
@@ -42,6 +47,37 @@ func request(id uint32) []byte {
 	sum = sum>>16 + sum&0xffff
 	binary.BigEndian.PutUint16(p[2:], ^uint16(sum+sum>>16))
 	return p
+}
+
+// request6 is the same for IPv6. There the system works out the checksum.
+func request6(id uint32) []byte {
+	p := request(id)
+	p[0], p[2], p[3] = icmp6Request, 0, 0
+	return p
+}
+
+// parse6 reads an ICMPv6 message. Systems leave out the IPv6 header before it.
+func parse6(b []byte, id uint32) (expired bool, err error) {
+	if len(b) < 8 {
+		return false, errNotForUs
+	}
+	switch b[0] {
+	case icmp6Reply:
+		if binary.BigEndian.Uint32(b[4:]) == id {
+			return false, nil
+		}
+	case icmp6Expired, icmp6Unreachable:
+		// The start of our own ping comes back inside, behind its header of 40 bytes.
+		const header = 40
+		ours := b[8:]
+		if len(ours) >= header+8 && ours[0]>>4 == 6 && ours[6] == 58 && ours[header] == icmp6Request && binary.BigEndian.Uint32(ours[header+4:]) == id {
+			if b[0] == icmp6Expired {
+				return true, nil
+			}
+			return false, errNoReply
+		}
+	}
+	return false, errNotForUs
 }
 
 // parse reads a packet that begins with its IPv4 header.

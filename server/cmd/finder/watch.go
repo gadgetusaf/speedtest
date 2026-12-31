@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -13,7 +14,8 @@ const (
 	every      = 2 * time.Second
 	everyDown  = time.Second // during an outage, to time its end
 	asleep     = 10 * time.Second
-	waking     = time.Minute // time to get online after starting or sleep
+	waking     = time.Minute      // time to get online after starting or sleep
+	sixAlone   = 15 * time.Second // time for IPv4 to come too, before it watches only IPv6
 	slowChecks = 20 * time.Second
 	rediscover = 10 * time.Minute
 	dozing     = 5 * time.Second // the network may go this long before the computer sleeps
@@ -32,11 +34,13 @@ const (
 	unclear  fault = "unclear" // the router can't be checked either
 	lookups  fault = "dns"     // the internet worked, name lookups didn't
 	siteDown fault = "site"    // the internet worked, the owner's site didn't
+	noFour   fault = "ipv4"    // IPv4 stopped, IPv6 worked
+	noSix    fault = "ipv6"    // IPv4 worked, IPv6 didn't
 )
 
-// check is what notices a fault: the pings, the lookups or the visits to the site.
+// check is what notices a fault: the pings, the lookups, the visits to the site or the checks of IPv6.
 func (f fault) check() fault {
-	if f == lookups || f == siteDown {
+	if f == lookups || f == siteDown || f == noSix {
 		return f
 	}
 	return ""
@@ -64,6 +68,9 @@ type hour struct {
 	Router   int `json:"router"`
 	Provider int `json:"provider"`
 	VPN      int `json:"vpn"`
+	// OnlySix counts rounds on a connection with only IPv6, and Six checks of IPv6 beside IPv4.
+	OnlySix int `json:"onlySix,omitempty"`
+	Six     int `json:"six,omitempty"`
 	// Typical ping in ms; 0 if there is none.
 	RouterPing   float64 `json:"routerPing"`
 	InternetPing float64 `json:"internetPing"`
@@ -147,7 +154,7 @@ func (o *open) restarting() bool {
 
 func (o *open) close(end time.Time) outage {
 	// Single checks can catch a step halfway through failing, so most of them decide.
-	order := []fault{atHome, onLine, beyond, pastHome, unclear, lookups, siteDown}
+	order := []fault{atHome, onLine, beyond, pastHome, unclear, noFour, lookups, siteDown, noSix}
 	worst := slices.MaxFunc(order, func(a, b fault) int { return o.votes[a] - o.votes[b] })
 	if o.restarting() {
 		worst = atHome
@@ -184,18 +191,20 @@ type watcher struct {
 	discovering chan int
 	doubt       int // searches that may still fail before the step known from an earlier network is dropped
 	down        *open
-	slow        [2]*slowCheck
+	slow        [3]*slowCheck
 	cur         hour
 	times       timings
 	names       naming
 	saved       time.Time
-	cut         bool // the outage being closed ends where it was last seen, and may go on
-	toldNoIPv4  bool
-	beside      *beside // the speed tests and the router's counter; nil without
-	use         use     // in this hour so far
+	cut         bool        // the outage being closed ends where it was last seen, and may go on
+	four        bool        // IPv4 worked since it started or woke, so its end is an outage
+	six         bool        // it watches over IPv6, as there is nothing else
+	hasSix      atomic.Bool // the last check of IPv6 beside IPv4 found an address for it
+	beside      *beside     // the speed tests and the router's counter; nil without
+	use         use         // in this hour so far
 }
 
-// slowCheck is a lookup or a visit to the owner's site. These may take seconds,
+// slowCheck is a lookup, a visit to the owner's site or a check of IPv6. These may take seconds,
 // so they run beside the pings.
 type slowCheck struct {
 	fault  fault
@@ -213,6 +222,16 @@ func newWatcher(p prober, j journal, hasSite bool) *watcher {
 	w.slow[0] = &slowCheck{fault: lookups, run: p.lookup}
 	if hasSite {
 		w.slow[1] = &slowCheck{fault: siteDown, run: p.site}
+	}
+	if x, ok := p.(sixer); ok {
+		w.slow[2] = &slowCheck{fault: noSix, run: func() bool {
+			has, works := x.six(false)
+			if has && !works {
+				has, works = x.six(true)
+			}
+			w.hasSix.Store(has)
+			return works || !has // without it, programs use IPv4 and nothing is broken
+		}}
 	}
 	return w
 }
@@ -255,6 +274,7 @@ type seen struct {
 	asked            int // the public service that was pinged first
 	router, provider bool
 	public           bool
+	six              bool // IPv4 is gone or silent, and IPv6 works
 	routerRTT, rtt   time.Duration
 	providerRTT      time.Duration
 }
@@ -278,8 +298,16 @@ func (w *watcher) look(second bool) seen {
 	if s.net.offline {
 		return s
 	}
+	lostFour := s.net.six && w.four
+	if lostFour {
+		s.net.router = w.routerAddr
+	}
 	var wg sync.WaitGroup
 	var mu sync.Mutex
+	var six bool
+	if x, ok := w.p.(sixer); ok && second && !s.net.six {
+		wg.Go(func() { _, six = x.six(true) })
+	}
 	wg.Go(func() { s.routerRTT, s.router = w.p.router(s.net.router, second) })
 	if w.providerAt > 0 && !s.net.vpn {
 		wg.Go(func() { s.providerRTT, s.provider = w.p.step(w.providerAt) })
@@ -301,6 +329,10 @@ func (w *watcher) look(second bool) seen {
 		})
 	}
 	wg.Wait()
+	if lostFour { // what answered did so over IPv6
+		s.public, six = false, s.public
+	}
+	s.six = six && !s.public
 	return s
 }
 
@@ -314,6 +346,7 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 		w.woke = start
 		w.saved = time.Time{}
 		w.moved()
+		w.four = false
 		w.times = timings{} // it may be on another network now
 		w.names = naming{turn: w.names.turn}
 		gap = 0
@@ -338,11 +371,15 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 			return
 		}
 	}
-	if s.net.router.IsValid() && s.net.router != w.routerAddr {
+	other := s.public && s.net.six != w.six
+	if other || s.net.router.IsValid() && s.net.router != w.routerAddr {
 		w.endHour()
 		w.times = timings{}
 		w.names = naming{turn: w.names.turn}
-		w.routerAddr, w.router = s.net.router, habit{}
+		if w.routerAddr, w.router = s.net.router, (habit{}); other {
+			w.publics = [len(publicServices)]habit{} // each may ignore pings over one and not the other
+			w.endSlow(start)
+		}
 		w.providerAt, w.discovered, w.discovering, w.doubt = 0, time.Time{}, nil, 0
 	}
 
@@ -350,14 +387,11 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 		if !s.public && start.Sub(w.woke) < waking {
 			return // still getting online
 		}
-		if s.net.noIPv4 && !s.public {
-			// Such a connection can't be checked, and may be fine.
-			if !w.toldNoIPv4 {
-				w.toldNoIPv4 = true
-				w.j.say("%s", noIPv4)
-			}
-			w.woke = start.Add(-waking) // an outage can't have begun before now
-			return
+		if s.net.six && start.Sub(w.woke) < sixAlone {
+			return // IPv4 often comes a moment later
+		}
+		if s.net.six {
+			w.j.say("%s", onlySix)
 		}
 		if w.lastOK = start; !s.public {
 			w.lastOK = w.woke.Add(waking)
@@ -366,6 +400,9 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 		if w.beside != nil {
 			w.beside.meter.news() // nothing was watched meanwhile
 		}
+	}
+	if s.public {
+		w.four, w.six = !s.net.six, s.net.six
 	}
 	// Our own speed test fills the line, so pings get slow or lost, and routers and lookups
 	// answer late. That is neither trouble nor a habit, so these rounds don't count for any.
@@ -395,7 +432,11 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 		}
 		f := w.blame(s)
 		if w.down.vote(f, start); len(w.down.votes) == 1 && w.down.votes[f] == 1 {
-			w.j.say("The internet stopped answering. %s", explain(f, s.net.vpn))
+			if f == noFour {
+				w.j.say("%s", explain(f, false))
+			} else {
+				w.j.say("The internet stopped answering. %s", explain(f, s.net.vpn))
+			}
 		}
 		if s.net.offline {
 			w.down.offline++
@@ -406,7 +447,11 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 			if w.down.offline > 0 {
 				w.moved()
 			}
-			w.endOutage(middle(w.down.last, start))
+			end := middle(w.down.last, start)
+			if o := w.down.close(end); w.beside != nil && !o.Offline && o.Fault != noFour && (o.End-o.Start).dur() >= longOutage {
+				w.beside.back.Store(int64(o.End))
+			}
+			w.endOutage(end)
 			w.discovered = time.Time{} // the way out may have changed
 		}
 		w.lastOK = start
@@ -448,7 +493,9 @@ func middle(a, b time.Time) time.Time { return a.Add(b.Sub(a) / 2) }
 func (w *watcher) blame(s seen) fault {
 	providerKnown := w.providerAt > 0 && !s.net.vpn && w.provider.reliable()
 	switch {
-	case s.net.offline:
+	case s.six:
+		return noFour
+	case s.net.offline, s.net.six && w.four: // the router gives out IPv4 addresses
 		return atHome
 	case providerKnown && s.provider:
 		return beyond // whatever the router says, traffic gets past it
@@ -531,11 +578,17 @@ func (w *watcher) checkSlow(now time.Time) {
 		if c == nil {
 			continue
 		}
+		if c.fault == noSix && w.six {
+			continue // that is what everything else uses
+		}
 		if c.answer != nil {
 			select {
 			case ok := <-c.answer:
 				c.answer = nil
 				c.next = now.Add(slowChecks)
+				if c.fault == noSix && w.hasSix.Load() {
+					w.cur.Six++
+				}
 				if ok {
 					if c.down != nil {
 						w.j.outage(c.down.close(middle(c.down.last, c.asked)))
@@ -559,6 +612,9 @@ func (w *watcher) checkSlow(now time.Time) {
 				}
 				if c.down != nil {
 					c.down.last = c.asked
+					if c.fault == noSix { // it can last for months, so there is no hurry
+						c.next = now.Add(slowChecks)
+					}
 				}
 			default:
 			}
@@ -598,9 +654,10 @@ func (w *watcher) pauseSlow(now time.Time) {
 	}
 }
 
-// well says if nothing is wrong that the watcher can see.
+// well says if nothing is wrong that the watcher can see. IPv6 alone doesn't count: it can be
+// broken for months, and speed tests work without it.
 func (w *watcher) well() bool {
-	return w.down == nil && w.woke.IsZero() && !slices.ContainsFunc(w.slow[:], func(c *slowCheck) bool { return c != nil && !c.failed.IsZero() })
+	return w.down == nil && w.woke.IsZero() && !slices.ContainsFunc(w.slow[:], func(c *slowCheck) bool { return c != nil && c.fault != noSix && !c.failed.IsZero() })
 }
 
 func (w *watcher) count(now time.Time, gap time.Duration, s seen, lost bool) {
@@ -617,6 +674,9 @@ func (w *watcher) count(now time.Time, gap time.Duration, s seen, lost bool) {
 	}
 	if s.net.vpn {
 		c.VPN++
+	}
+	if w.six {
+		c.OnlySix++
 	}
 	if w.router.soFar() {
 		c.Router++

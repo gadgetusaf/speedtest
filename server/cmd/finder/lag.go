@@ -25,9 +25,6 @@ var errStopped = errors.New("stopped before the end")
 // where the delay builds up.
 func showLag(ctx context.Context, p prober, out io.Writer) error {
 	n := p.network()
-	if n.noIPv4 {
-		return errors.New("this connection only has IPv6, and the finder needs IPv4")
-	}
 	if n.offline {
 		return errors.New("this computer has no network at all")
 	}

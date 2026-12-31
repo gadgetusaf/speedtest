@@ -37,7 +37,7 @@ on this list; see `wave-11.md`. `wave-12.md` has five more that need saved data,
 - **Complaint diary:** contacts and promises beside the outages. Together with the test plan.
 - **Opening hours report:** outages while a shop was open.
 - **Live Home Assistant sensors** over MQTT. After the outage alerts.
-- **Broken IPv6 check** in the finder.
+- **Broken IPv6 check** in the finder. *Built December 30, 2026.*
 - **Match recorder:** `finder game` lists lag moments. After trying `finder lag` on a real line.
 - **Will tonight fit?** and **Will it finish in time?** Small calculators from the last test.
 - **Sounds** during a test and in the drop monitor.

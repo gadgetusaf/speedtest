@@ -759,7 +759,7 @@ func TestSequence_fndlagReports(t *testing.T) {
 			}
 			has(t, out, "Watched for 1 h since Sat Jan 1.", "No outages.")
 			time.Sleep(time.Hour)
-			if out, err = fndlagSequenceStart(t, "report", "-dir", dir, "-days=1"); err != nil || out != nothing {
+			if out, err = fndlagSequenceStart(t, "report", "-dir", dir, "-days=1"); err != nil || !strings.HasPrefix(out, nothingYet) { // it has the store open, so it runs
 				t.Errorf("a day and a half later: %v, %q", err, out)
 			}
 			// The option must not stick.

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"syscall"
 )
@@ -19,3 +20,11 @@ func giveToOwner(f *os.File, folder *os.Root) error {
 	}
 	return f.Chown(int(s.Uid), int(s.Gid))
 }
+
+// asAdmin is what to do for more rights.
+const asAdmin = "use sudo"
+
+// systemDir is only for Windows, where an administrator's finder keeps its results elsewhere.
+func systemDir() string { return "" }
+
+func serve([]string) error { return errors.ErrUnsupported }

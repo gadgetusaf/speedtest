@@ -27,8 +27,9 @@ var fndprobeSequenceSelf = netip.MustParseAddr("127.0.0.1")
 // fndprobeSequenceServices puts other addresses in place of the public
 // services, so that no test reaches the internet.
 func fndprobeSequenceServices(t *testing.T, first, others netip.Addr) {
-	old := publicServices
-	t.Cleanup(func() { publicServices = old })
+	old, old6 := publicServices, publicServices6
+	t.Cleanup(func() { publicServices, publicServices6 = old, old6 })
+	publicServices6 = [3]netip.Addr{} // this computer may have IPv6
 	publicServices = [3]netip.Addr{first, others, others}
 }
 
@@ -301,7 +302,6 @@ func TestSequenceNetwork_fndprobe(t *testing.T) {
 				want = network{router: router, vpn: router.IsValid()}
 			}
 			got := realProber{}.network()
-			got.noIPv4 = false // this computer may have IPv6
 			if got != want {
 				t.Errorf("look %d: %+v, want %+v", i, got, want)
 			}

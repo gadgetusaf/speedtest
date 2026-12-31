@@ -21,6 +21,7 @@ func TestInstalledCopyRefuses(t *testing.T) {
 		t.Errorf("a download: %v", err)
 	}
 	t.Setenv("LocalAppData", t.TempDir())
+	t.Setenv("ProgramFiles", t.TempDir()) // where an administrator's goes
 	program, err := programPath()
 	if err != nil {
 		t.Fatal(err)

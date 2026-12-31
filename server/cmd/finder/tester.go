@@ -28,6 +28,8 @@ const (
 	countWait   = 25 * time.Second
 	monthsKept  = 12
 	defaultGB   = 20
+	longOutage  = 2 * time.Minute // after one of these, it tests if the line is as fast as before
+	afterGap    = 3 * time.Hour   // between two such tests, as some lines break all day
 )
 
 // testPlan is what tests.json holds. It is saved before each test, so neither a restart nor
@@ -36,6 +38,9 @@ type testPlan struct {
 	Next ms `json:"next"`
 	// Again means that the next one checks a low result.
 	Again bool `json:"again,omitempty"`
+	// After means that the next one follows an outage, and Followed is when one was last planned.
+	After    bool `json:"after,omitempty"`
+	Followed ms   `json:"followed,omitempty"`
 	// PerDay is what the plan was made for, so that a change shows soon.
 	PerDay int `json:"perDay"`
 	// Data is the bytes our tests moved in each month, such as "2026-12". There are several
@@ -110,8 +115,27 @@ func (t *tester) draw(now time.Time, from, to time.Duration) {
 		t.tell("Couldn't save the plan for speed tests, so there are none for now: %v", err)
 	}
 }
-func (t *tester) usual(now time.Time) { t.draw(now, t.between()/2, t.between()*3/2) }
-func (t *tester) soon(now time.Time)  { t.draw(now, soonFrom, soonTo) }
+func (t *tester) usual(now time.Time) {
+	t.plan.After = false
+	t.draw(now, t.between()/2, t.between()*3/2)
+}
+func (t *tester) soon(now time.Time) { t.draw(now, soonFrom, soonTo) }
+
+// follow brings the next test forward if a long outage has just ended. Not to that very moment:
+// everybody on the same line would test together.
+func (t *tester) follow(now time.Time) {
+	end := t.b.back.Swap(0)
+	if gap := now.Sub(t.plan.Followed.time()); end == 0 || t.plan.Next == 0 || t.plan.Again || gap >= 0 && gap < afterGap {
+		return
+	}
+	t.plan.After, t.plan.Followed = true, at(now)
+	if t.plan.Next.time().Sub(now) > soonTo {
+		t.soon(now)
+	} else {
+		t.store()
+	}
+	t.say("The internet is back. A speed test within about half an hour shows if it is as fast as before.")
+}
 
 // tell says a thing once until something else is said.
 func (t *tester) tell(format string, args ...any) {
@@ -159,6 +183,7 @@ func (t *tester) tick(ctx context.Context, now time.Time) {
 	}
 	defer t.b.turn.Unlock()
 	t.load()
+	t.follow(now)
 	next := t.plan.Next.time()
 	first := !t.begun
 	t.begun = true
@@ -197,7 +222,7 @@ func (t *tester) tick(ctx context.Context, now time.Time) {
 
 // once runs a test and plans the next one.
 func (t *tester) once(ctx context.Context, now time.Time, left int64, quiet bool) {
-	again := t.plan.Again
+	again, after := t.plan.Again, t.plan.After
 	thisMonth := month(now)
 	before := t.used(now)
 	// If the power goes during the test, this much counts.
@@ -232,11 +257,13 @@ func (t *tester) once(ctx context.Context, now time.Time, left int64, quiet bool
 		if wait := max(no.after, soonFrom); no.reason == "blocked" {
 			t.usual(end)
 		} else {
+			t.plan.After = after
 			t.draw(end, wait, wait+soonTo-soonFrom)
 		}
 		return
 	case testing.Err() != nil:
 		t.tell("A speed test was stopped, as the internet didn't answer any more.")
+		t.plan.After = after
 		t.soon(end)
 		return
 	default:
@@ -245,7 +272,7 @@ func (t *tester) once(ctx context.Context, now time.Time, left int64, quiet bool
 		return
 	}
 
-	r.At, r.Again, r.Port = at(now), again, t.port()
+	r.At, r.Again, r.After, r.Port = at(now), again, after, t.port()
 	t.compare(ctx, &r, now, end, down, up, quiet)
 	usualDown, usualUp, n := t.typical(now)
 	// If the home or other people were using the line or the site, that explains it.
@@ -254,7 +281,7 @@ func (t *tester) once(ctx context.Context, now time.Time, left int64, quiet bool
 	t.say("Speed test: %s", r)
 	if r.Low && !again {
 		t.say("That is less than usual (%s down, %s up), so it tests once more in %.0f minutes.", mbpsText(usualDown), mbpsText(usualUp), againAfter.Minutes())
-		t.plan.Next, t.plan.Again = at(clock().Add(againAfter)), true
+		t.plan.Next, t.plan.Again, t.plan.After = at(clock().Add(againAfter)), true, after
 	}
 	if t.store(); again && r.Low {
 		t.say("That is still less than usual (%s down, %s up).", mbpsText(usualDown), mbpsText(usualUp))
@@ -372,10 +399,33 @@ func testsText(tests []speedTest) (out []string) {
 			out = append(out, fmt.Sprintf("  and %d earlier", n))
 		}
 	}
+	if line := afterText(tests); line != "" {
+		out = append(out, line)
+	}
 	if port := tests[len(tests)-1].portText(); port != "" {
 		out = append(out, port)
 	}
 	return out
+}
+
+// afterText says how the speed was after outages, once it is known what is usual.
+func afterText(tests []speedTest) string {
+	var after, low int
+	for _, r := range tests {
+		if r.After && !r.Again {
+			after++
+		}
+		if r.After && r.Again && r.Low {
+			low++
+		}
+	}
+	if after == 0 || len(tests) <= lowNeeds {
+		return ""
+	}
+	if low == 0 {
+		return fmt.Sprintf("After outages it tested %d %s, and the speed was never low twice in a row.", after, plural(after, "time"))
+	}
+	return fmt.Sprintf("After outages it tested %d %s. In %d of them the speed was under 80%% of usual, and still was %.0f minutes later.", after, plural(after, "time"), low, againAfter.Minutes())
 }
 
 // testNow is "finder test".

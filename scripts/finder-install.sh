@@ -19,6 +19,15 @@ grep -q 'No outages' report.txt
 echo "-- installing again must replace it, and keep the results"
 $admin $finder install | grep 'is running'
 report | grep 'Watched for'
+if [ -z "$admin" ]; then
+  echo "-- on Windows it must run without anyone logged in, and come back after a crash"
+  owner() { powershell -Command "Get-CimInstance Win32_Process -Filter \"name='speedtest-finder.exe'\" | Invoke-CimMethod -MethodName GetOwner | ForEach-Object User"; }
+  owner | grep -i 'LOCAL SERVICE'
+  powershell -Command 'icacls $env:ProgramData\speedtest-finder; Get-Content $env:ProgramData\speedtest-finder\finder.log'
+  powershell -Command 'Stop-Process -Force -Name speedtest-finder'
+  for _ in $(seq 34); do sleep 10; owner | grep -qi 'LOCAL SERVICE' && break; done
+  owner | grep -i 'LOCAL SERVICE'
+fi
 if [ -n "$admin" ]; then
   echo "-- it must come back after a crash"
   sudo pkill -9 -f '[s]peedtest-finder run'

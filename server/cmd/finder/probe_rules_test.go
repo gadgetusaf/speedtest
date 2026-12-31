@@ -29,8 +29,9 @@ var fndprobeRulesHere = netip.MustParseAddr("127.0.0.1")
 // so that nothing leaves this computer.
 func fndprobeRulesServices(t *testing.T, a, b, c netip.Addr) {
 	t.Helper()
-	old := publicServices
-	t.Cleanup(func() { publicServices = old })
+	old, old6 := publicServices, publicServices6
+	t.Cleanup(func() { publicServices, publicServices6 = old, old6 })
+	publicServices6 = [3]netip.Addr{} // this computer may have IPv6
 	publicServices = [3]netip.Addr{a, b, c}
 }
 
@@ -239,7 +240,6 @@ func TestRulesfndprobeNetwork(t *testing.T) {
 	t.Run("no way out", func(t *testing.T) {
 		fndprobeRulesServices(t, netip.MustParseAddr("::1"), none, none) // never reached over IPv4
 		got := realProber{}.network()
-		got.noIPv4 = false // this computer may have IPv6
 		if got != (network{offline: true}) {
 			t.Errorf("%+v, want only offline", got)
 		}

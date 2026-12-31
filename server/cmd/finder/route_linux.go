@@ -48,3 +48,41 @@ func readRoutes(table string, index func(string) (int, bool)) (router netip.Addr
 	}
 	return
 }
+
+// defaultRoute6 is the same for IPv6.
+func defaultRoute6() (router netip.Addr, iface int) {
+	b, _ := os.ReadFile("/proc/net/ipv6_route")
+	return readRoutes6(string(b), func(name string) (int, bool) {
+		i, err := net.InterfaceByName(name)
+		if err != nil || !homeward(i) {
+			return 0, false
+		}
+		return i.Index, true
+	})
+}
+
+func readRoutes6(table string, index func(string) (int, bool)) (router netip.Addr, iface int) {
+	const everywhere = "00000000000000000000000000000000"
+	best := uint64(1 << 32)
+	for line := range strings.Lines(table) {
+		// to, its length, from, its length, router, metric, references, uses, flags, interface
+		f := strings.Fields(line)
+		if len(f) != 10 || f[0] != everywhere || f[1] != "00" || f[3] != "00" || f[4] == everywhere {
+			continue
+		}
+		b, err := hex.DecodeString(f[4])
+		metric, err2 := strconv.ParseUint(f[5], 16, 32)
+		if err != nil || err2 != nil || len(b) != 16 || metric >= best {
+			continue
+		}
+		i, ok := index(f[9])
+		if !ok {
+			continue
+		}
+		if router = netip.AddrFrom16([16]byte(b)); router.IsLinkLocalUnicast() {
+			router = router.WithZone(f[9])
+		}
+		iface, best = i, metric
+	}
+	return
+}

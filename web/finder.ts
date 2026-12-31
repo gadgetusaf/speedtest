@@ -6,7 +6,7 @@ import { PARTS, partOf } from "./hours.ts";
 /** Results of the problem finder, a program people run at home. It writes the
  * file that is read here; server/cmd/finder/store.go has the other end. */
 
-export type Fault = "home" | "line" | "outside" | "beyond" | "unclear" | "dns" | "site";
+export type Fault = "home" | "line" | "outside" | "beyond" | "unclear" | "dns" | "site" | "ipv4" | "ipv6";
 export interface Outage {
   /** ms since 1970. */
   start: number;
@@ -67,6 +67,8 @@ export interface SpeedTest {
   /** Under 80% of usual. It only counts if the one 10 minutes later, with `again`, is low too. */
   low?: boolean;
   again?: boolean;
+  /** Done because an outage had ended. */
+  after?: boolean;
   crowded?: boolean;
   /** Mbps of the computer's network port. */
   port?: number;
@@ -98,6 +100,8 @@ const FAULTS: Record<Fault, string> = {
   unclear: "Unclear: your router doesn't answer pings",
   dns: "Name lookups (DNS)",
   site: "The site you're watching",
+  ipv4: "IPv4 only: IPv6 still worked",
+  ipv6: "IPv6 only: IPv4 still worked",
 };
 export const faultText = (o: Outage) =>
   o.offline ? "At home: the computer had no network" : o.fault === "outside" && o.vpn ? "After your router, perhaps the VPN" : FAULTS[o.fault];
@@ -109,6 +113,9 @@ export const SIDES: { side: Side; name: string }[] = [
 /** Whose side it was on. It counts for the provider only if the router was shown to work. */
 export const sideOf = (o: Outage): Side =>
   o.fault === "home" ? "home" : o.fault === "line" || o.fault === "beyond" || (o.fault === "outside" && !o.vpn) ? "provider" : "other";
+
+/** Without those of IPv6 alone, in which programs go on over IPv4. They can last for months. */
+export const realOutages = (os: Outage[]) => os.filter((o) => o.fault !== "ipv6");
 
 const num = (v: unknown, max = 8.64e15): v is number => typeof v === "number" && v >= 0 && v <= max && !Object.is(v, -0); // -0 is never written, so it is damage
 
@@ -138,7 +145,7 @@ function cleanTest(from: unknown): SpeedTest[] {
   const { at, down, up, ping, jitter, data } = t as SpeedTest;
   const some = (key: "downPing" | "upPing" | "port", max: number) => (num(t[key], max) && t[key] > 0 ? { [key]: t[key] } : {});
   const home = t.home === "quiet" || t.home === "busy" ? t.home : "unknown";
-  return [{ at, down, up, ping, jitter, ...some("downPing", 1e5), ...some("upPing", 1e5), data, home, ...(t.low === true && { low: true }), ...(t.again === true && { again: true }), ...(t.crowded === true && { crowded: true }), ...some("port", 1e6) }];
+  return [{ at, down, up, ping, jitter, ...some("downPing", 1e5), ...some("upPing", 1e5), data, home, ...(t.low === true && { low: true }), ...(t.again === true && { again: true }), ...(t.after === true && { after: true }), ...(t.crowded === true && { crowded: true }), ...some("port", 1e6) }];
 }
 
 /** Files and storage can hold anything, so only what makes sense is copied. */
@@ -158,8 +165,8 @@ function clean(from: unknown): Found | null {
   return trim({ id: f.id, made: f.made, outages, hours, tests: Array.isArray(f.tests) ? f.tests.flatMap(cleanTest) : [] });
 }
 
-/** The pings, the lookups and the visits to the site can find a fault at the same moment. */
-const checkOf = (o: Outage) => (o.fault === "dns" || o.fault === "site" ? o.fault : "");
+/** The pings, the lookups, the visits to the site and the checks of IPv6 can find a fault at the same moment. */
+const checkOf = (o: Outage) => (o.fault === "dns" || o.fault === "site" || o.fault === "ipv6" ? o.fault : "");
 const outageKey = (o: Outage) => `${o.start}${checkOf(o)}`;
 /** Of two with the same key, the later one stays. */
 const join = <T>(key: (x: T) => number | string, ...lists: T[][]) => [...new Map(lists.flat().map((x) => [key(x), x])).values()];
@@ -228,12 +235,15 @@ const count = (n: number, what = "outage") => `${n} ${what}${n === 1 ? "" : "s"}
 export function foundText(f: Found): string {
   const watched = f.hours.reduce((t, h) => t + h.watched, 0);
   if (!watched) return "Nothing was watched in this period.";
-  if (!f.outages.length) return `Watched for ${lasted(watched)}: no outages.`;
+  const outages = realOutages(f.outages);
+  const six = f.outages.filter((o) => o.fault === "ipv6");
+  const note = six.length ? ` IPv6 failed ${count(six.length, "time")} while IPv4 worked, for ${lasted(total(six))} in total. Sites may open slowly then.` : "";
+  if (!outages.length) return `Watched for ${lasted(watched)}: no outages.${note}`;
   const sides = SIDES.flatMap(({ side, name }) => {
-    const n = f.outages.filter((o) => sideOf(o) === side).length;
+    const n = outages.filter((o) => sideOf(o) === side).length;
     return n ? [`${n} ${side === "home" ? name.toLowerCase() : side === "provider" ? "from the line or provider" : "other"}`] : [];
   });
-  return `Watched for ${lasted(watched)}: ${count(f.outages.length)}, ${lasted(total(f.outages))} in total. ${sides.join(", ")}.`;
+  return `Watched for ${lasted(watched)}: ${count(outages.length)}, ${lasted(total(outages))} in total. ${sides.join(", ")}.${note}`;
 }
 
 /** Typical pings, and what the finder couldn't check. */
@@ -404,9 +414,13 @@ export function testsText(f: Found): string {
   if (!tests.length) return "";
   const usual = (key: "down" | "up" | "ping") => median(tests.map((t) => t[key]));
   const low = lowTests(f).length;
+  // As the finder does it: it takes more than five tests to know what is usual.
+  const after = tests.length > 5 ? tests.filter((t) => t.after && !t.again).length : 0;
+  const slow = lowTests(f).filter((t) => t.after).length;
   return [
     `The finder ran ${count(tests.length, "speed test")}. Typically ${mbps(usual("down"))} down, ${mbps(usual("up"))} up and a ping of ${briefly(usual("ping"))} ms.`,
     low && `${low === 1 ? "Once" : `${low} times`} the speed was under 80% of usual, and still was 10 minutes later.`,
+    after && `After outages it tested ${count(after, "time")}, ${slow ? `and ${slow} of them ${slow === 1 ? "was" : "were"} low like that` : "and the speed was never low twice in a row"}.`,
   ].filter(Boolean).join(" ");
 }
 /** What may explain a test's speed. */
@@ -414,6 +428,7 @@ export const testNote = (t: SpeedTest): string => [
   t.low ? (t.again ? "Low, for the second time" : "Low") : t.again ? "Not low any more" : "",
   { quiet: "Home was quiet", busy: "Home was using the line", unknown: "Home use unknown" }[t.home],
   t.crowded && "Others were testing",
+  t.after && "After an outage",
 ].filter(Boolean).join(". ");
 
 const SERVICES = ["Cloudflare", "Google", "Quad9"];

@@ -140,9 +140,14 @@ func (p *pairSender) going(open []*outage) {
 	defer p.mu.Unlock()
 	p.open = nil
 	for _, o := range open {
-		if o != nil {
-			p.open = append(p.open, openOutage{o.Start, o.Fault, o.Offline, o.VPN})
+		if o == nil || o.Fault == noSix {
+			continue // the internet works; the results have it
 		}
+		f := o.Fault
+		if f == noFour {
+			f = unclear // a page from before would refuse the whole message
+		}
+		p.open = append(p.open, openOutage{o.Start, f, o.Offline, o.VPN})
 	}
 }
 

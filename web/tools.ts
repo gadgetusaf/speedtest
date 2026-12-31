@@ -1,6 +1,6 @@
 import type { Crowded } from "./crowded.ts";
 import { dropouts, type Watch } from "./drops.ts";
-import { type Found, since } from "./finder.ts";
+import { type Found, realOutages, since } from "./finder.ts";
 import { dateTime } from "./format.ts";
 import { slowTimes } from "./hours.ts";
 import type { Entry } from "./record.ts";
@@ -91,6 +91,6 @@ export function monitorNews(watches: Watch[], watching: boolean): string {
 }
 export function finderNews(found: Found | null): string {
   if (!found) return "A free program that finds out where outages come from";
-  const n = since(found, 30, found.made).outages.length;
+  const n = realOutages(since(found, 30, found.made).outages).length;
   return `${cap(count(n, "outage"))} in 30 days, up to ${dateTime(found.made)}`;
 }

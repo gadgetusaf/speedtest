@@ -300,13 +300,14 @@ func TestSequenceHours_fndreport(t *testing.T) {
 
 func fndreportSequenceBusy() results {
 	r := results{}
+	faults := faultNames[:len(faultNames)-1] // the last is IPv6 alone, which has a line of its own
 	for i := range 40 {
 		start := noon.Add(time.Duration(i-40) * time.Hour)
 		h := fndreportSequenceCalm(start)
 		h.InternetPing, h.RouterPing = float64(100-i), float64(50-i)
 		h.Steps = tally{{1800, 0, 0}, {1800, 50, 0}, {1800, 52, 0}}
 		r.Hours = append(r.Hours, h)
-		r.Outages = append(r.Outages, outage{Start: at(start), End: at(start) + ms(1000*(i+1)), Fault: faultNames[i%len(faultNames)].fault})
+		r.Outages = append(r.Outages, outage{Start: at(start), End: at(start) + ms(1000*(i+1)), Fault: faults[i%len(faults)].fault})
 	}
 	return r
 }

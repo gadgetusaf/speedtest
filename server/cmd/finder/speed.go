@@ -66,6 +66,8 @@ type speedTest struct {
 	// that follows 10 minutes later, which has Again, is low too.
 	Low   bool `json:"low,omitempty"`
 	Again bool `json:"again,omitempty"`
+	// After means that it was done because an outage had ended, as were the ones that check it.
+	After bool `json:"after,omitempty"`
 	// Crowded means other people's tests may have slowed this one.
 	Crowded bool `json:"crowded,omitempty"`
 	// Port is the speed of this computer's network port in Mbps, if the system tells.

@@ -25,6 +25,10 @@ func explain(f fault, vpn bool) string {
 		return "The internet works, but looking up website names (DNS) doesn't."
 	case siteDown:
 		return "The internet works, but your site doesn't answer."
+	case noFour:
+		return "IPv4 doesn't work, but IPv6 does. Sites that only have IPv4 don't open."
+	case noSix:
+		return "The internet works over IPv4, but not over IPv6. Sites may open slowly, and a few not at all. It may be the router, the provider or a VPN."
 	}
 	return "Your router doesn't answer pings, so it isn't clear where the problem is."
 }
@@ -34,7 +38,8 @@ var faultNames = []struct {
 	name  string
 }{
 	{atHome, "At home"}, {onLine, "Modem, line or provider"}, {pastHome, "After your router"}, {beyond, "Provider's network or beyond"},
-	{unclear, "Unclear"}, {lookups, "Name lookups (DNS)"}, {siteDown, "Your site"},
+	{unclear, "Unclear"}, {lookups, "Name lookups (DNS)"}, {siteDown, "Your site"}, {noFour, "IPv4 only, IPv6 worked"},
+	{noSix, "IPv6 only, IPv4 worked"},
 }
 
 func (f fault) String() string {
@@ -71,9 +76,45 @@ const (
 	settled = 30 // rounds before it is clear which steps answer
 )
 
+// onlySix is said about a connection without IPv4.
+const onlySix = "This connection only has IPv6, so that is what gets checked."
+
+// nothingYet is for a finder that runs, so nobody should start another.
+const nothingYet = "The finder is running, but has recorded nothing in this period yet. It takes a minute or two to start, longer if there is no network."
+
+// daysAgo is when the last `days` began. No more than 90 are kept.
+func daysAgo(days int, now time.Time) ms {
+	return at(now.Add(-time.Duration(min(days, 90)) * 24 * time.Hour))
+}
+
+// empty says if there is nothing to report.
+func (r results) empty(days int, now time.Time) bool {
+	from := daysAgo(days, now)
+	return !slices.ContainsFunc(r.Hours, func(h hour) bool { return h.At+ms(time.Hour.Milliseconds()) > from && h.Rounds > 0 }) &&
+		!slices.ContainsFunc(r.Outages, func(o outage) bool { return o.End >= from }) &&
+		!slices.ContainsFunc(r.Tests, func(t speedTest) bool { return t.At >= from })
+}
+
+// sixText says how IPv6 did beside IPv4, in what the report covers.
+func sixText(sum hour, broken []outage) string {
+	if len(broken) == 0 {
+		if sum.Six == 0 {
+			return "" // there is none, or an older finder didn't look
+		}
+		return "IPv6 was checked too, and worked whenever IPv4 did."
+	}
+	total := ms(0)
+	for _, o := range broken {
+		total += o.End - o.Start
+	}
+	last := broken[len(broken)-1]
+	return fmt.Sprintf("IPv6 failed %d %s while IPv4 worked, for %s in total. The last time was %s, for %s. Sites may open slowly then, and a few not at all. It may be the router, the provider or a VPN.",
+		len(broken), plural(len(broken), "time"), lasted(total), last.Start.time().Format("Mon Jan 2 15:04"), lasted(last.End-last.Start))
+}
+
 // report prints the last days in words.
 func report(out io.Writer, r results, days int, now time.Time) {
-	from := at(now.Add(-time.Duration(min(days, 90)) * 24 * time.Hour)) // no more is kept
+	from := daysAgo(days, now)
 	var sum hour
 	var routerPings, publicPings []float64
 	var first ms
@@ -100,6 +141,14 @@ func report(out io.Writer, r results, days int, now time.Time) {
 		fmt.Fprintln(out, "Nothing recorded in this period. Start watching with: finder run")
 		return
 	}
+	// IPv6 alone is no outage: programs go on over IPv4.
+	var sixOut []outage
+	outages = slices.DeleteFunc(outages, func(o outage) bool {
+		if o.Fault == noSix {
+			sixOut = append(sixOut, o)
+		}
+		return o.Fault == noSix
+	})
 	const stamp = "Mon Jan 2 15:04:05"
 	if sum.Rounds > 0 { // a power cut can lose the hour of an outage
 		fmt.Fprintf(out, "Watched for %s since %s.\n\n", lasted(sum.Watched), first.time().Format("Mon Jan 2"))
@@ -132,6 +181,13 @@ func report(out io.Writer, r results, days int, now time.Time) {
 		if n := len(outages) - listed; n > 0 {
 			fmt.Fprintf(out, "and %d earlier\n", n)
 		}
+	}
+
+	if line := sixText(sum, sixOut); line != "" {
+		if len(outages) > 0 {
+			fmt.Fprintln(out)
+		}
+		fmt.Fprintln(out, line)
 	}
 
 	speeds := testsText(tests)
@@ -173,6 +229,9 @@ func report(out io.Writer, r results, days int, now time.Time) {
 func limits(h hour) []string {
 	var out []string
 	share := func(n int) float64 { return float64(n) / float64(h.Rounds) }
+	if share(h.OnlySix) > 0.5 {
+		out = append(out, "This connection only has IPv6, so that is what was watched.")
+	}
 	if share(h.Router) < 0.5 {
 		out = append(out, "Your router doesn't answer reliably, so problems at home may be listed as unclear.")
 	}

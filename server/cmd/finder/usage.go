@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -76,6 +77,8 @@ type beside struct {
 	ours   ours
 	past   history
 	meter  *meter // nil if the router shouldn't be asked
+	// back is when the internet came back after a long outage, until the tester has seen it.
+	back atomic.Int64
 	// turn is held by whatever tests the speed, as two tests at once would slow each other.
 	// It also guards the tester's plan.
 	turn sync.Mutex

@@ -55,6 +55,9 @@ func start(args []string) error {
 	if len(args) > 0 && args[0] != "" && args[0][0] != '-' {
 		command, args = args[0], args[1:]
 	}
+	if command == "service" { // how Windows' task scheduler starts an installed one
+		return serve(args)
+	}
 	fs := flag.NewFlagSet("finder", flag.ContinueOnError)
 	dir := fs.String("dir", "", "folder for the results (default: this user's settings folder)")
 	site := fs.String("site", "", "pair: the site to pair with. run, check, install: also watch this address, such as https://speedtest.example.com/healthz; speed tests, also those of \"home\", use the same site")
@@ -128,13 +131,13 @@ func start(args []string) error {
 	if *dir == "" && (reads || command == "run" || command == "background") {
 		if err := elsewhere(); err != nil && reads {
 			if command == "alert" {
-				return errors.New("the installed finder keeps its settings private: use sudo to set up alerts")
+				return errors.New("the installed finder keeps its settings private: " + asAdmin + " to set up alerts")
 			}
 			if command == "pair" || command == "unpair" {
-				return fmt.Errorf("the installed finder keeps its settings private: use sudo to %s it", command)
+				return fmt.Errorf("the installed finder keeps its settings private: %s to %s it", asAdmin, command)
 			}
 			if command == "home" {
-				return errors.New("the installed finder keeps its link private: use sudo to see it")
+				return errors.New("the installed finder keeps its link private: " + asAdmin + " to see it")
 			}
 			return err
 		}
@@ -196,7 +199,12 @@ func start(args []string) error {
 		if err != nil {
 			return err
 		}
-		report(os.Stdout, r, *days, time.Now())
+		now := time.Now()
+		if r.empty(*days, now) && running(*dir) {
+			fmt.Println(nothingYet)
+		} else {
+			report(os.Stdout, r, *days, now)
+		}
 		fmt.Println("\n" + pairLine(*dir, time.Now()))
 		return nil
 	case "export":
@@ -339,13 +347,12 @@ func check(p prober, hasSite bool) error {
 		fmt.Printf("%-14s %s\n", name, yes)
 	}
 	n := p.network()
-	if n.noIPv4 {
-		fmt.Println(noIPv4)
-		return nil
-	}
 	if n.offline {
 		fmt.Println("This computer has no network at all.")
 		return nil
+	}
+	if n.six {
+		fmt.Println(onlySix)
 	}
 	rtt, ok := p.router(n.router, true)
 	if n.router.IsValid() {
@@ -362,13 +369,36 @@ func check(p prober, hasSite bool) error {
 		at := p.findProvider(n.router)
 		line("Provider", at > 0, fmt.Sprintf("answers, %d steps away", at), "can't be checked: nothing recognizable answers")
 	}
+	if b, ok := p.(interface {
+		behind(netip.Addr) (netip.Addr, bool)
+	}); ok && !n.vpn && !n.six {
+		second, shared := b.behind(n.router)
+		if second.IsValid() {
+			line("Second router", true, fmt.Sprintf("perhaps, as %s answers right after yours. It may be the provider's box, or inside the provider's network. If it is in your home, two routers in a row can trouble games and calls: set one of them to bridge or access point mode", second), "")
+		}
+		if shared {
+			line("Your address", true, "is probably shared with other homes by your provider, so nobody can connect to yours from outside. For a server or some games, ask the provider for an address of your own, or use IPv6", "")
+		}
+	}
 	answered := 0
 	for i := range publicServices {
 		if _, ok := p.public(i, true); ok {
 			answered++
 		}
 	}
-	line("Internet", answered > 0, fmt.Sprintf("%d of %d services answer", answered, len(publicServices)), "doesn't answer")
+	over := "Internet"
+	x, both := p.(sixer)
+	if both = both && !n.six; both {
+		over = "Over IPv4"
+	}
+	line(over, answered > 0, fmt.Sprintf("%d of %d services answer", answered, len(publicServices)), "doesn't answer")
+	if both {
+		if has, works := x.six(true); has {
+			line("Over IPv6", works, "answers", "doesn't answer, though this computer has an address for it: the router, the provider or a VPN")
+		} else {
+			line("Over IPv6", false, "", "not in use here, so programs use IPv4")
+		}
+	}
 	line("Name lookups", p.lookup(), "work", "don't work")
 	if hasSite {
 		line("Your site", p.site(), "answers", "doesn't answer")

@@ -2,7 +2,7 @@ import { median } from "../engine/stats.ts";
 import { alone, type Crowded } from "./crowded.ts";
 import { diagnose, distant, fair, heldUp, unsteady } from "./diagnose.ts";
 import { dropouts, lasted, type Watch } from "./drops.ts";
-import { type Found, foundText, namesText, type Side, sideOf, since, troubles } from "./finder.ts";
+import { type Found, foundText, namesText, realOutages, type Side, sideOf, since, troubles } from "./finder.ts";
 import { ms, speed } from "./format.ts";
 import { NO_SLOW, slowTimes } from "./hours.ts";
 import { atLimit, least } from "./limit.ts";
@@ -156,8 +156,8 @@ export function guide(choice: Choice, k: Known): Answer {
     // The finder sees more than a page can, so it comes first.
     if (found && watched) {
       // A site that was down is no drop of this connection.
-      const outages = found.outages.filter((o) => o.fault !== "site");
-      const others = found.outages.length - outages.length;
+      const outages = realOutages(found.outages).filter((o) => o.fault !== "site");
+      const others = realOutages(found.outages).length - outages.length;
       const evidence = [`Problem finder, ${span(found.hours.map((h) => h.at))}: ${foundText({ ...found, outages })}`, ...(others ? [`Not counted: ${others} ${others === 1 ? "time" : "times"} when only the site it watches had trouble.`] : [])];
       const sides = outages.map(sideOf);
       const where = side(sides);

@@ -345,6 +345,9 @@ func (e *alertEvent) tell(now time.Time, going bool) string {
 	case o.Fault == lookups:
 		return "Website names couldn't be looked up " + span + ", so most sites didn't open."
 	}
+	if o.Fault == noFour {
+		return "IPv4 didn't work " + span + ", but IPv6 did. Sites that only have IPv4 didn't open."
+	}
 	return "The internet was out " + span + ". " + blame(o)
 }
 

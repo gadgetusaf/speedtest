@@ -5,7 +5,9 @@ package main
 import (
 	"errors"
 	"math/rand/v2"
+	"net"
 	"net/netip"
+	"strconv"
 	"syscall"
 	"time"
 )
@@ -13,17 +15,26 @@ import (
 // ping sends one ping that may take ttl steps. It opens a socket each time: at
 // one every two seconds that costs nothing, and survives any network change.
 func ping(to netip.Addr, ttl int, timeout time.Duration) (reply, error) {
-	s, raw, err := pingSocket()
+	six := to.Is6()
+	s, raw, err := pingSocket(six)
 	if err != nil {
 		return reply{}, err
 	}
 	defer syscall.Close(s)
-	if err := syscall.SetsockoptInt(s, syscall.IPPROTO_IP, syscall.IP_TTL, ttl); err != nil {
+	id := rand.Uint32()
+	level, option, packet, read := syscall.IPPROTO_IP, syscall.IP_TTL, request(id), parse
+	var there syscall.Sockaddr
+	if six {
+		level, option, packet, read = syscall.IPPROTO_IPV6, syscall.IPV6_UNICAST_HOPS, request6(id), parse6
+		there = &syscall.SockaddrInet6{Addr: to.As16(), ZoneId: zoneIndex(to.Zone())}
+	} else {
+		there = &syscall.SockaddrInet4{Addr: to.As4()}
+	}
+	if err := syscall.SetsockoptInt(s, level, option, ttl); err != nil {
 		return reply{}, err
 	}
-	id := rand.Uint32()
 	start := time.Now()
-	if err := syscall.Sendto(s, request(id), 0, &syscall.SockaddrInet4{Addr: to.As4()}); err != nil {
+	if err := syscall.Sendto(s, packet, 0, there); err != nil {
 		return reply{}, err
 	}
 	buf := make([]byte, 1500)
@@ -36,7 +47,7 @@ func ping(to netip.Addr, ttl int, timeout time.Duration) (reply, error) {
 		if err := syscall.SetsockoptTimeval(s, syscall.SOL_SOCKET, syscall.SO_RCVTIMEO, &tv); err != nil {
 			return reply{}, err
 		}
-		n, from, err := receive(s, buf, raw, id)
+		n, from, err := receive(s, buf, raw, six, id)
 		if errors.Is(err, syscall.EINTR) || errors.Is(err, syscall.EAGAIN) {
 			continue // the time check above ends this
 		}
@@ -48,7 +59,7 @@ func ping(to netip.Addr, ttl int, timeout time.Duration) (reply, error) {
 			r.expired = true
 			return r, nil
 		}
-		if r.expired, err = parse(buf[:n], id); errors.Is(err, errNotForUs) {
+		if r.expired, err = read(buf[:n], id); errors.Is(err, errNotForUs) {
 			continue
 		}
 		return r, err
@@ -56,8 +67,23 @@ func ping(to netip.Addr, ttl int, timeout time.Duration) (reply, error) {
 }
 
 func address(sa syscall.Sockaddr) netip.Addr {
-	if v4, ok := sa.(*syscall.SockaddrInet4); ok {
-		return netip.AddrFrom4(v4.Addr)
+	switch a := sa.(type) {
+	case *syscall.SockaddrInet4:
+		return netip.AddrFrom4(a.Addr)
+	case *syscall.SockaddrInet6:
+		return netip.AddrFrom16(a.Addr)
 	}
 	return netip.Addr{}
+}
+
+// zoneIndex is the number of the connection that an address like fe80::1%en0 is on.
+func zoneIndex(zone string) uint32 {
+	if zone == "" {
+		return 0
+	}
+	if i, err := net.InterfaceByName(zone); err == nil {
+		return uint32(i.Index)
+	}
+	n, _ := strconv.ParseUint(zone, 10, 32)
+	return uint32(n)
 }

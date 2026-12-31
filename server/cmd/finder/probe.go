@@ -23,6 +23,13 @@ var publicServices = [3]netip.Addr{
 	netip.MustParseAddr("9.9.9.9"), // Quad9
 }
 
+// The same three over IPv6, in the same order.
+var publicServices6 = [len(publicServices)]netip.Addr{
+	netip.MustParseAddr("2606:4700:4700::1111"),
+	netip.MustParseAddr("2001:4860:4860::8888"),
+	netip.MustParseAddr("2620:fe::fe"),
+}
+
 const (
 	pingWait   = time.Second
 	slowWait   = 4 * time.Second         // for lookups and the owner's site
@@ -36,7 +43,7 @@ type network struct {
 	offline bool       // there is no way out at all
 	router  netip.Addr // invalid if it can't be found
 	vpn     bool       // internet traffic leaves some other way than the router's connection
-	noIPv4  bool       // the way out, if offline, is only for IPv6
+	six     bool       // there is only a way out over IPv6, so all of this is about that
 }
 
 // prober asks the questions; tests replace it.
@@ -57,12 +64,16 @@ type prober interface {
 type realProber struct{ siteURL string }
 
 func (realProber) network() network {
-	router, iface := defaultRoute()
-	n := network{router: router}
 	from, ok := wayOut(net.Dial)
+	n, find := network{}, defaultRoute
 	if !ok {
-		return cutOff(net.Dial)
+		if from, ok = wayOut6(net.Dial); !ok {
+			return network{offline: true}
+		}
+		n.six, find = true, defaultRoute6
 	}
+	router, iface := find()
+	n.router = router
 	if i, err := net.InterfaceByIndex(iface); err == nil {
 		n.vpn = true
 		addrs, _ := i.Addrs()
@@ -75,8 +86,6 @@ func (realProber) network() network {
 	return n
 }
 
-const noIPv4 = "This connection only has IPv6. The finder needs IPv4, so it can't check anything here."
-
 // wayOut asks the system from which address it would reach the internet. Nothing is sent.
 func wayOut(dial func(network, address string) (net.Conn, error)) (from netip.Addr, ok bool) {
 	c, err := dial("udp4", net.JoinHostPort(publicServices[0].String(), "443"))
@@ -87,13 +96,55 @@ func wayOut(dial func(network, address string) (net.Conn, error)) (from netip.Ad
 	return c.LocalAddr().(*net.UDPAddr).AddrPort().Addr().Unmap(), true
 }
 
-// cutOff tells apart no network at all from one that only has IPv6.
-func cutOff(dial func(network, address string) (net.Conn, error)) network {
-	c, err := dial("udp6", "[2606:4700:4700::1111]:443")
-	if err == nil {
-		c.Close()
+// Addresses of old ways to get IPv6 through IPv4. Programs only use them if nothing else works.
+var makeshift = [2]netip.Prefix{netip.MustParsePrefix("2001::/32"), netip.MustParsePrefix("2002::/16")}
+
+// wayOut6 is the same for IPv6. It only counts with an address that programs would use it with.
+// Some VPNs catch all IPv6 traffic without giving an address, and then programs use IPv4.
+func wayOut6(dial func(network, address string) (net.Conn, error)) (from netip.Addr, ok bool) {
+	c, err := dial("udp6", net.JoinHostPort(publicServices6[0].String(), "443"))
+	if err != nil {
+		return from, false
 	}
-	return network{offline: true, noIPv4: err == nil}
+	defer c.Close()
+	from = c.LocalAddr().(*net.UDPAddr).AddrPort().Addr()
+	old := slices.ContainsFunc(makeshift[:], func(p netip.Prefix) bool { return p.Contains(from) })
+	return from, from.Is6() && !from.Is4In6() && from.IsGlobalUnicast() && !from.IsPrivate() && !old
+}
+
+// publicService is the address of a public service, over IPv6 if that is the only way out.
+func publicService(i int) netip.Addr {
+	if _, ok := wayOut(net.Dial); !ok {
+		if _, ok := wayOut6(net.Dial); ok {
+			return publicServices6[i]
+		}
+	}
+	return publicServices[i]
+}
+
+// sixer is a prober that can check IPv6 by itself, beside IPv4. `has` says if this connection
+// has it, and `ok` if any public service answers. The second try also connects, as for IPv4.
+type sixer interface {
+	six(second bool) (has, ok bool)
+}
+
+func (realProber) six(second bool) (has, ok bool) {
+	if _, has = wayOut6(net.Dial); !has {
+		return false, false
+	}
+	answers := make(chan bool, len(publicServices6))
+	for _, a := range publicServices6 {
+		go func() {
+			_, ok := ask(a, second, 443)
+			answers <- ok
+		}()
+	}
+	for range publicServices6 {
+		if <-answers {
+			return true, true
+		}
+	}
+	return true, false
 }
 
 // adapter is one of Windows' network connections.
@@ -137,7 +188,7 @@ func (realProber) router(a netip.Addr, second bool) (time.Duration, bool) {
 	return ask(a, second, 80, 443, 53)
 }
 func (realProber) public(i int, second bool) (time.Duration, bool) {
-	return ask(publicServices[i], second, 443)
+	return ask(publicService(i), second, 443)
 }
 
 // stopwatch starts one. Windows has its own.
@@ -166,7 +217,7 @@ func ask(a netip.Addr, second bool, ports ...uint16) (time.Duration, bool) {
 			n++
 			go func() {
 				elapsed := stopwatch()
-				c, err := net.DialTimeout("tcp4", netip.AddrPortFrom(a, port).String(), pingWait)
+				c, err := net.DialTimeout("tcp", netip.AddrPortFrom(a, port).String(), pingWait)
 				if err == nil {
 					c.Close()
 				}
@@ -188,21 +239,32 @@ func refused(err error) bool {
 }
 
 func (realProber) step(n int) (time.Duration, bool) {
-	r, err := ping(publicServices[0], n, pingWait)
+	r, err := ping(publicService(0), n, pingWait)
 	return r.rtt, err == nil
 }
 
 // Addresses that providers use inside their own network.
 var providerInside = netip.MustParsePrefix("100.64.0.0/10")
 
+// homeBits is how much of an IPv6 address the devices of one home share. Providers often give
+// a home this many or more.
+const homeBits = 56
+
 func (realProber) findProvider(router netip.Addr) int {
 	var found [farthest + 1]bool
+	var home netip.Prefix // over IPv6, a second router at home has a public address too
+	to := publicService(0)
+	if to.Is6() {
+		if from, ok := wayOut6(net.Dial); ok {
+			home, _ = from.Prefix(homeBits)
+		}
+	}
 	var wg sync.WaitGroup
 	for n := 2; n <= farthest; n++ { // step 1 is the router
 		wg.Go(func() {
-			r, err := ping(publicServices[0], n, pingWait)
+			r, err := ping(to, n, pingWait)
 			// A private address may be a second router at home, so it isn't used.
-			found[n] = err == nil && r.expired && r.from != router && (!r.from.IsPrivate() || providerInside.Contains(r.from))
+			found[n] = err == nil && r.expired && r.from != router && (!r.from.IsPrivate() || providerInside.Contains(r.from)) && !r.from.IsLinkLocalUnicast() && !home.Contains(r.from)
 		})
 	}
 	wg.Wait()
@@ -212,6 +274,48 @@ func (realProber) findProvider(router netip.Addr) int {
 		}
 	}
 	return 0
+}
+
+// behind looks for signs of a second router, and of an address that the provider shares among
+// several homes. Neither is proof: providers use private addresses inside their networks too.
+func (realProber) behind(router netip.Addr) (second netip.Addr, shared bool) {
+	to := publicService(0)
+	if to.Is6() {
+		return
+	}
+	var steps [nearby]netip.Addr
+	var wg sync.WaitGroup
+	for i := range steps {
+		wg.Go(func() {
+			for range 2 { // one can get lost
+				if r, err := ping(to, i+1, pingWait); err == nil && r.expired {
+					steps[i] = r.from
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+	return readSteps(router, steps[:])
+}
+
+const nearby = 4 // steps in which these show up
+
+// readSteps judges who answered at each step. A second router comes right after the first, and
+// a shared address before the first public one.
+func readSteps(router netip.Addr, steps []netip.Addr) (second netip.Addr, shared bool) {
+	for i, a := range steps {
+		switch {
+		case !a.IsValid() || a == router:
+		case providerInside.Contains(a):
+			return second, true
+		case !a.IsPrivate():
+			return second, false
+		case i == 1:
+			second = a
+		}
+	}
+	return second, false
 }
 
 // Go's own resolver, because the system's can't always tell "no such name", which
@@ -250,9 +354,9 @@ func lookup(resolver *net.Resolver) bool {
 
 // publicResolvers ask one public service each, whatever this computer is set to.
 var publicResolvers = func() (all [len(publicServices)]*net.Resolver) {
-	for i, a := range publicServices {
+	for i := range publicServices {
 		all[i] = newResolver(func(ctx context.Context, network, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, network, netip.AddrPortFrom(a, 53).String())
+			return (&net.Dialer{}).DialContext(ctx, network, netip.AddrPortFrom(publicService(i), 53).String())
 		})
 	}
 	return all

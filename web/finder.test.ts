@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { detailText, faultText, type Found, foundText, type Kind, loadFound, merge, type Outage, type Place, places, providerOutages, providerTroubles, readFinderFile, saveFound, sideOf, since, type Steps, troubles, troubleText } from "./finder.ts";
+import { detailText, faultText, type Found, foundText, type Kind, loadFound, merge, type Outage, type Place, places, providerOutages, providerTroubles, readFinderFile, realOutages, saveFound, sideOf, since, type Steps, testNote, testsText, troubles, troubleText } from "./finder.ts";
 
 const T = 1_800_000_000_000 - (1_800_000_000_000 % 3_600_000);
 const H = 3_600_000;
@@ -131,4 +131,23 @@ test("says when and where pings get lost or slow", () => {
 test("drops counts that make no sense", () => {
   for (const steps of [5, [], [[1, 2, 3]], [[1, 0, 0], [1, 0, 0], [1, 1, 1]], [[1, 0, 0], [1, 0, 0], ["1", 0, 0]], [[1, 0, 0], [1, 0, 0], [1.5, 0, 0]], [[1, 0, 0], [1, 0, 0], [-1, 0, 0]], [[1, 0, 0], [1, 0, 0], [1e9, 0, 0]]])
     assert.deepEqual(readFinderFile(file({ hours: [hour(0, { steps })] }))!.hours, [hour(0)], JSON.stringify(steps));
+});
+
+test("trouble with IPv6 alone is told, and isn't counted as an outage", () => {
+  const f = readFinderFile(file({ outages: [out(0, 60, "ipv6"), out(0, 90, "ipv4")] }))!;
+  assert.deepEqual(f.outages.map((o) => o.fault), ["ipv4", "ipv6"]); // both stay, though they began together
+  assert.equal(foundText(f), "Watched for 3 h: 1 outage, 1 min 30 s in total. 1 other. IPv6 failed 1 time while IPv4 worked, for 1 min in total. Sites may open slowly then.");
+  assert.match(foundText({ ...f, outages: [out(0, 60, "ipv6")] }), /: no outages\. IPv6 failed 1 time /);
+  assert.deepEqual(f.outages.map(sideOf), ["other", "other"]);
+  assert.deepEqual(realOutages(f.outages), [f.outages[0]]);
+});
+
+test("says how fast it was after outages", () => {
+  const speed = (i: number, more = {}) => ({ at: T + i * 60_000, down: 100, up: 20, ping: 9, jitter: 1, data: 1e8, home: "quiet", ...more });
+  const read = (...tests: object[]) => readFinderFile(file({ tests: [1, 2, 3, 4, 5].map((i) => speed(i)).concat(tests as []) }))!;
+  const fine = read(speed(6, { after: true }));
+  assert.match(testsText(fine), /After outages it tested 1 time, and the speed was never low twice in a row\.$/);
+  assert.equal(testNote(fine.tests!.at(-1)!), "Home was quiet. After an outage");
+  assert.match(testsText(read(speed(6, { after: true, low: true }), speed(7, { after: true, low: true, again: true }))), /tested 1 time, and 1 of them was low like that\.$/);
+  assert.doesNotMatch(testsText(read()), /After/);
 });

@@ -387,6 +387,9 @@ func TestRulesPlaces_fndinstallRules(t *testing.T) {
 		}
 	})
 	t.Run("report looks where the installed one writes", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("it depends on the rights there; TestResultsOfAnAdministrator has it")
+		}
 		t.Setenv("FINDER_DIR", "")
 		want := "/var/lib/speedtest-finder"
 		if runtime.GOOS != "linux" { // where report needs no sudo
