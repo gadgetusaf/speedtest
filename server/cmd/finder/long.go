@@ -12,7 +12,7 @@ import (
 // beside the looks. If their answers keep coming, only late, it is no outage.
 
 const (
-	longWait = 15 * time.Second
+	longWait = 30 * time.Second
 	drying   = 5 * time.Second // without a late answer for this long, the line isn't just full
 )
 

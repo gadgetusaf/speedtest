@@ -49,13 +49,15 @@ A second, deeper look found these:
 - **Proxies that break WebSockets** no longer end the test. It goes on with plain requests, and says it may read low.
 - **The answer and the guide** agree in more cases: a plan isn't the limit while one direction gets far less than it,
   and tests in other rooms don't count as a slow time of day.
-- **Answers that come 3 to 15 seconds late** are no outage any more, as long as they keep coming. The problem finder
+- **Answers that come 3 to 30 seconds late** are no outage any more, as long as they keep coming. The problem finder
   says that the line is full instead.
 - **Installing on Linux** takes along the results, alerts and pairing from a finder that ran without `sudo`.
 - **One visitor** can have 100 short links at a time, and fill a 200th of the test log a day.
 - **The status page and `/metrics`**, and with `SECUREADMIN=1` all of the owner's pages, refuse names that another website
   could point at your server. If you open them with a full name and a port, as in `http://status.example.com:9191`,
   put that name in `ADMIN_HOSTS`.
+- **Publishing the finder** tries again if GitHub has trouble, and checks that every download is there. If GitHub has no
+  Mac free to try it on, only the Mac's downloads wait.
 
 ## What stays true
 

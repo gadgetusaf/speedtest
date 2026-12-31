@@ -115,7 +115,7 @@ func TestOnlyTheSecondTryWaitsLonger(t *testing.T) {
 
 // With the long queues of some modems, an answer takes far longer than any look waits.
 func TestAVeryFullLineIsNoOutage(t *testing.T) {
-	for _, wait := range []time.Duration{2900 * time.Millisecond, 3 * time.Second, 3100 * time.Millisecond, 3500 * time.Millisecond, 8 * time.Second, 12 * time.Second} {
+	for _, wait := range []time.Duration{2900 * time.Millisecond, 3 * time.Second, 3100 * time.Millisecond, 3500 * time.Millisecond, 8 * time.Second, 12 * time.Second, 25 * time.Second} {
 		if found := watchLate(t, func(at time.Duration) time.Duration {
 			if at > 3*time.Minute && at < 6*time.Minute {
 				return wait

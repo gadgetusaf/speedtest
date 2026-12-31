@@ -99,6 +99,9 @@ func main() {
 	}
 	if c.OpenAdmin && *metricsAddr != "" {
 		log.Print("warning: SECUREADMIN is on, so the owner's pages ask for no password. Whoever reaches their port can read and change everything there: let only a proxy that asks for a sign-in reach it")
+		if len(c.AdminHosts) == 0 {
+			log.Print("warning: ADMIN_HOSTS (-admin-hosts) is empty, so if their port is 80 or 443, another website can read those pages through your browser. Set it to the name that you open them under")
+		}
 	}
 	// Before the folder is opened, which deletes what is too old: another copy with other settings
 	// may be using it.

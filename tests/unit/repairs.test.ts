@@ -183,7 +183,7 @@ test("dropouts of the device's own network are kept apart", () => {
 
 test("builds always use the newest Go of the series, or a security fix would block itself", () => {
   const steps = file(".github/workflows/check.yml").split("\n").filter((l) => /^\s+with:.*go-version/.test(l));
-  assert.equal(steps.length, 4);
+  assert.equal(steps.length, 5);
   const series = /^FROM .*golang:(\d+\.\d+) /m;
   const want = file("Dockerfile").match(series)![1];
   assert.equal(file("server/cmd/finder/Dockerfile").match(series)![1], want);
