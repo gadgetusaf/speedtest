@@ -96,11 +96,15 @@ func TestOnlyTheSecondTryWaitsLonger(t *testing.T) {
 		if rtt, ok := ask(a, true); !ok || rtt != 1500*time.Millisecond {
 			t.Errorf("the second try got %v, %v", rtt, ok)
 		}
+		time.Sleep(secondWait) // until pings that are still under way are done
+		synctest.Wait()
 		l.delay = func(time.Duration) time.Duration { return -1 }
 		l.pings(t)
 		begun := time.Now()
 		if _, ok := ask(a, true); ok || time.Since(begun) != secondWait {
 			t.Errorf("silence: answered is %v after %v", ok, time.Since(begun))
 		}
+		time.Sleep(secondWait)
+		synctest.Wait()
 	})
 }

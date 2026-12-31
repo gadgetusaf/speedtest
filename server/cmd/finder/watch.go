@@ -209,12 +209,13 @@ type watcher struct {
 	times       timings
 	names       naming
 	saved       time.Time
-	cut         bool        // the outage being closed ends where it was last seen, and may go on
-	four        bool        // IPv4 worked since it started or woke, so its end is an outage
-	six         bool        // it watches over IPv6, as there is nothing else
-	hasSix      atomic.Bool // the last check of IPv6 beside IPv4 found an address for it
-	beside      *beside     // the speed tests and the router's counter; nil without
-	use         use         // in this hour so far
+	writing     time.Duration // how long saving took since the last round began
+	cut         bool          // the outage being closed ends where it was last seen, and may go on
+	four        bool          // IPv4 worked since it started or woke, so its end is an outage
+	six         bool          // it watches over IPv6, as there is nothing else
+	hasSix      atomic.Bool   // the last check of IPv6 beside IPv4 found an address for it
+	beside      *beside       // the speed tests and the router's counter; nil without
+	use         use           // in this hour so far
 }
 
 // slowCheck is a lookup, a visit to the owner's site or a check of IPv6. These may take seconds,
@@ -353,9 +354,18 @@ func (w *watcher) look(second bool) seen {
 	return s
 }
 
+// write saves something, and notes how long that took. This clock stands still while the computer
+// sleeps, on most systems.
+func (w *watcher) write(save func()) {
+	took := stopwatch()
+	save()
+	w.writing += took()
+}
+
 func (w *watcher) round(ctx context.Context, start time.Time) {
-	begun := clock() // about start, but only what passes from here on matters
-	gap := start.Sub(w.lastRun)
+	begun := clock()                        // about start, but only what passes from here on matters
+	gap := start.Sub(w.lastRun) - w.writing // a slow disk isn't sleep
+	w.writing = 0
 	if gap > asleep || gap < -asleep { // asleep, or the clock was changed
 		if gap > 0 {
 			w.forgetDozing()
@@ -503,7 +513,7 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 				going = append(going, &o)
 			}
 		}
-		w.j.now(w.summary(), going...)
+		w.write(func() { w.j.now(w.summary(), going...) })
 	}
 }
 
@@ -537,7 +547,7 @@ func (w *watcher) forgetDozing() {
 		return
 	}
 	w.down = nil
-	w.j.now(w.summary()) // it may have been saved already
+	w.write(func() { w.j.now(w.summary()) }) // it may have been saved already
 }
 
 func (w *watcher) endOutage(t time.Time) {
@@ -547,7 +557,7 @@ func (w *watcher) endOutage(t time.Time) {
 	o := w.down.close(t)
 	w.down = nil
 	w.saved = time.Time{}
-	w.j.outage(o)
+	w.write(func() { w.j.outage(o) })
 }
 
 // moved is for when this computer may be on another network now. Many routers have the same
@@ -611,7 +621,7 @@ func (w *watcher) checkSlow(now time.Time) {
 				}
 				if ok {
 					if c.down != nil {
-						w.j.outage(c.down.close(middle(c.down.last, c.asked)))
+						w.write(func() { w.j.outage(c.down.close(middle(c.down.last, c.asked))) })
 						w.saved = time.Time{}
 					}
 					c.down, c.failed, c.good = nil, time.Time{}, c.asked
@@ -659,7 +669,7 @@ func (w *watcher) endSlow(t time.Time) {
 			continue
 		}
 		if c.down != nil {
-			w.j.outage(c.down.close(t))
+			w.write(func() { w.j.outage(c.down.close(t)) })
 		}
 		*c = slowCheck{fault: c.fault, run: c.run}
 	}
@@ -743,7 +753,7 @@ func (w *watcher) summary() hour {
 func (w *watcher) endHour() {
 	w.used()
 	if w.cur.Rounds > 0 {
-		w.j.hour(w.summary())
+		w.write(func() { w.j.hour(w.summary()) })
 	}
 	w.cur, w.use = hour{}, use{}
 	w.times.next()

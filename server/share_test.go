@@ -159,3 +159,13 @@ func TestThePolicySaysWhatTheShareKeeps(t *testing.T) {
 		}
 	}
 }
+
+func TestBlockingOneIPv6AddressOffersItsHome(t *testing.T) {
+	for given, want := range map[string]string{
+		"2001:db8:1:2:3:4:5:6": "2001:db8:1:2::/64", "2001:db8::/32": "2001:db8::/32", "203.0.113.7": "203.0.113.7", "home": "home", "": "",
+	} {
+		if got := wholeHome(given); got != want {
+			t.Errorf("%q: got %q, want %q", given, got, want)
+		}
+	}
+}

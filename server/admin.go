@@ -776,7 +776,15 @@ func (a *admin) listBlocks(w http.ResponseWriter, r *http.Request) {
 		all = append(all, one{p, x.Reason, x.From.Format(time.DateOnly), x.Until.Format(time.DateOnly), namer(p)})
 	}
 	slices.SortFunc(all, func(x, y one) int { return cmp.Or(strings.Compare(y.From, x.From), strings.Compare(x.Range, y.Range)) })
-	a.show(w, http.StatusOK, "blocks", map[string]any{"Blocks": all, "Address": r.URL.Query().Get("address"), "Days": []int{1, 7, 30, 90, 365}, "Done": doneText(r)})
+	a.show(w, http.StatusOK, "blocks", map[string]any{"Blocks": all, "Address": wholeHome(r.URL.Query().Get("address")), "Days": []int{1, 7, 30, 90, 365}, "Done": doneText(r)})
+}
+
+// wholeHome widens one IPv6 address to its /64, or its owner would come back with the next one.
+func wholeHome(address string) string {
+	if p := readNetwork(address); p.IsValid() && p.Addr().Is6() && p.IsSingleIP() {
+		return netip.PrefixFrom(p.Addr(), 64).Masked().String()
+	}
+	return address
 }
 
 func (a *admin) addBlock(w http.ResponseWriter, r *http.Request) {

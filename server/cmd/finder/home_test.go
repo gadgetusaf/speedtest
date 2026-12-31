@@ -365,10 +365,15 @@ func TestTheLineIsStopped(t *testing.T) {
 		if no != nil {
 			t.Fatal(no)
 		}
-		for !h.t.b.ours.during(clock(), clock().Add(time.Second)) {
+		runs := func() bool { // `during` also covers the last one
+			o := &h.t.b.ours
+			o.mu.Lock()
+			defer o.mu.Unlock()
+			return o.stop != nil
+		}
+		for !runs() {
 			time.Sleep(time.Millisecond)
 		}
-		time.Sleep(20 * time.Millisecond) // `during` also covers the last one
 		end(id)
 		h.jobs.Wait()
 		if h.line.State != "failed" || h.line.Text != want {

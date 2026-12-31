@@ -96,13 +96,14 @@ type homeKeeper struct {
 
 func (k *homeKeeper) run(ctx context.Context) {
 	old := loadHome(k.dir)
-	os.Remove(filepath.Join(k.dir, homeAskName))
 	if k.always {
+		os.Remove(filepath.Join(k.dir, homeAskName))
 		k.stay(ctx, old)
 		return
 	}
 	// Turning it off also makes the old link worthless.
 	os.Remove(filepath.Join(k.dir, homeName))
+	// A wish may be here already, from someone who asked while this was starting.
 	for ask := k.wish(ctx); ask != ""; {
 		ask = k.open(ctx, ask)
 	}
@@ -327,7 +328,7 @@ func (c homeCommand) ask(ctx context.Context, own netip.Prefix) error {
 				if err := os.Remove(filepath.Join(c.dir, homeAskName)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 					return err
 				}
-				return errors.New("the finder that runs here doesn't answer. If it is an older one, install this one")
+				return errors.New("the finder that runs here doesn't answer. If \"finder home\" is already open in another window, use its link. If an older finder is installed, install this one")
 			}
 			rest(ctx, homeAsk/4)
 			n = loadHome(c.dir)
