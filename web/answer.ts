@@ -1,6 +1,6 @@
 import type { Result } from "../engine/index.ts";
 import { median } from "../engine/stats.ts";
-import { alone } from "./crowded.ts";
+import { alone, surest } from "./crowded.ts";
 import { diagnose, distant, fair, heldUp, unsteady } from "./diagnose.ts";
 import { type Go, guide, type Known } from "./guide.ts";
 import { type FromHome, fromHash } from "./home/back.ts";
@@ -29,6 +29,8 @@ export interface Evidence extends Omit<Known, "now"> {
   home: FromHome | null;
   /** The page was in the background for part of this test, where browsers slow it down. */
   hidden?: boolean;
+  /** All of this test had to share one connection. */
+  shared?: boolean;
 }
 
 const DAYS = 30;
@@ -98,7 +100,7 @@ function almost(r: Result, keys: Key[], plan: Plan, home: FromHome | null, wifi:
 function slow(e: Entry, keys: Key[], k: Evidence, home: FromHome | null, wifi: KeptCheck | null, now: number): OneAnswer {
   const r = e.result;
   const kind = "problem";
-  const others = alone(within(k.entries, DAYS, now), k.crowded).filter((x) => x.at !== e.at);
+  const others = surest(alone(within(k.entries, DAYS, now), k.crowded).filter((x) => x.at !== e.at), k.unsure);
   // A named test is about one place, and only tests of that name tell what is usual there.
   const alike = e.name ? others.filter((x) => x.name === e.name) : others;
   const usual = (es: Entry[], key: Key) => median(es.map((x) => x.result[key]));
@@ -138,6 +140,8 @@ export function answer(e: Entry, k: Evidence, now: number): OneAnswer {
   if (a.kind === "fine") return a;
   if (k.crowded.has(e.at)) return { kind: "unclear", says: "This test may be off, as this site's server was busy.", reasons: ["Other people's tests ran at the same time, which can slow yours and raise its ping."], next: { text: "Test again in a few minutes.", ...AGAIN } };
   if (k.hidden) return { kind: "unclear", says: "This test may be off, as the page was in the background.", reasons: ["Browsers slow down pages that aren't in front."], next: { text: "Test again, and keep this page open until it's done.", ...AGAIN } };
+  // Testing again wouldn't help, and neither would a complaint.
+  if (k.shared) return { kind: "unclear", says: "This test may be off, as all of it ran over one connection.", reasons: ["That comes from how this site is set up. It can slow down fast lines, and raise ping while they're busy."], next: a.next?.go === "times" ? null : a.next };
   return a;
 }
 

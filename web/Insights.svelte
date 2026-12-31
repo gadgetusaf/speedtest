@@ -4,7 +4,7 @@
   import { anyAtLimit } from "./limit.ts";
   import { dropouts, lasted, type Watch, watchText } from "./drops.ts";
   import { faultText, type Found, lowTests, providerOutages, providerTroubles, providerUse, since, testNote, testsText } from "./finder.ts";
-  import { alone, type Crowded } from "./crowded.ts";
+  import { alone, type Crowded, isUnsure, SURE, type Unsure } from "./crowded.ts";
   import HoursChart from "./HoursChart.svelte";
   import { slowTimes, soFar } from "./hours.ts";
   import { LOW_SHARE, type Plan } from "./plan.ts";
@@ -15,7 +15,7 @@
   import { trend } from "./trends.ts";
   import { median } from "../engine/stats.ts";
 
-  let { entries, crowded, plan, watches, found }: { entries: Entry[]; crowded: Crowded; plan: Plan; watches: Watch[]; found: Found | null } = $props();
+  let { entries, crowded, unsure = SURE, plan, watches, found }: { entries: Entry[]; crowded: Crowded; unsure?: Unsure; plan: Plan; watches: Watch[]; found: Found | null } = $props();
 
   let chosen = $state("");
   let days = $state(30);
@@ -40,6 +40,8 @@
   }
   const held = $derived(anyAtLimit(inReport.map((e) => e.result)));
   const slowed = $derived(inReport.filter((e) => crowded.has(e.at)).length);
+  const hidden = $derived(inReport.filter((e) => unsure.hidden.has(e.at)).length);
+  const shared = $derived(inReport.filter((e) => unsure.shared.has(e.at)).length);
   const mixed = $derived(mixedNames(inReport));
   const all = $derived(withoutOwn(made ? watchedWithin(watches, days, made).filter((w) => w.pings > 0) : []));
   const watched = $derived(all.watches);
@@ -50,7 +52,7 @@
   const homeUse = $derived(made && found ? providerUse(since(found, days, made, made), found) : "");
   const tested = $derived(made && found ? since(found, days, made, made) : null);
   const finderTests = $derived(tested?.tests ?? []);
-  const judged = $derived(telling(inReport, crowded));
+  const judged = $derived(telling(inReport, crowded, unsure));
   const lines = $derived(judged.length ? summarize(judged, plan) : []);
   const claim = $derived(planSummary(lines, judged.length));
   const reportTimes = $derived(slowTimes(inReport, crowded));
@@ -145,12 +147,14 @@
         {inReport.length} {inReport.length === 1 ? "test" : "tests"}{name ? ` named “${name}”` : ""}, {dateTime(inReport.at(-1)!.at)} to {dateTime(inReport[0]!.at)} ({zone}).
         {#if mixed.length}Includes tests named {mixed.map((n) => `“${n}”`).join(", ")}, so differences may come from the place, not the time.{/if}
         {#if slowed}{slowed} of {inReport.length} ran while others were testing on the same server, which can lower results.{/if}
+        {#if hidden}{hidden} of {inReport.length} ran with the page in the background, which can lower results too.{/if}
+        {#if shared}{shared} of {inReport.length} ran over a single connection, which can hold back a fast line.{/if}
         {#if held.length}The server can't deliver more than about {held.map((key) => `${speed(site.limits[key])} Mbps ${key}`).join(" and ")}, so results close to that don't count as under the plan.{/if}
         {#if inReport.length < 5}More tests would make this report stronger.{/if}
       </p>
       {#if claim}<p class="claim">{claim}</p>{/if}
       {@render speeds(lines, judged.length)}
-      <p>Typical ping: {ms(median(judged.map((e) => e.result.ping.median)))} ms.{#if judged.length < inReport.length}{" "}These figures leave out the {slowed} that ran while others were testing.{/if}</p>
+      <p>Typical ping: {ms(median(judged.map((e) => e.result.ping.median)))} ms.{#if judged.length < inReport.length}{" "}These figures leave out {inReport.length - judged.length} {inReport.length - judged.length === 1 ? "test" : "tests"} that may read low for one of the reasons above.{/if}</p>
       {#if !plan.download && !plan.upload}<p class="screen note">Enter your plan's speeds under “All the numbers” to include them.</p>{/if}
       <h4>Time of day</h4>
       <!-- How many tests it takes is for the visitor, not for the provider. -->
@@ -172,11 +176,11 @@
         <thead><tr><th scope="col">Time</th><th scope="col">Down Mbps</th><th scope="col">Up Mbps</th><th scope="col">Ping ms</th></tr></thead>
         <tbody>
           {#each slowest(inReport, longest.length ? 5 : 10) as e (e.at)}
-            <tr><th scope="row">{dateTime(e.at)}{#if crowded.has(e.at)}{" "}<span class="beside">Others were testing</span>{/if}</th><td>{speed(e.result.download)}</td><td>{speed(e.result.upload)}</td><td>{ms(e.result.ping.median)}</td></tr>
+            <tr><th scope="row">{dateTime(e.at)}{#if crowded.has(e.at)}{" "}<span class="beside">Others were testing</span>{:else if isUnsure(e.at, unsure)}{" "}<span class="beside">May read low</span>{/if}</th><td>{speed(e.result.download)}</td><td>{speed(e.result.upload)}</td><td>{ms(e.result.ping.median)}</td></tr>
           {/each}
         </tbody>
       </table>
-      <p class="note">Measured in a web browser at {site.name === "Speed test" ? "" : `${site.name}, `}{location.host}, 3 to 8 seconds each way over 5 connections. Typical means the median. Wi-Fi, other devices and the test server can lower results; tests on a cable are the strongest evidence.</p>
+      <p class="note">Measured in a web browser at {site.name === "Speed test" ? "" : `${site.name}, `}{location.host}, 3 to 8 seconds each way over {shared ? (shared === inReport.length ? "one connection" : "5 connections, or one where noted") : "5 connections"}. Typical means the median. Wi-Fi, other devices and the test server can lower results; tests on a cable are the strongest evidence.</p>
     {:else if outages || finderTests.length}
       <p>No speed tests in this period. Times are in {zone}.</p>
       {@render finderOutages()}

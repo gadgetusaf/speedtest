@@ -198,10 +198,11 @@ test("the fullest backup this page can make is small enough for it to take back"
       hours: range(24 * 91, (i) => ({ at: T + i * 3_600_000, watched: 3_600_000, rounds: 1800, lost: 1800, router: 1800, provider: 1800, vpn: 1800, routerPing: 9999.99, internetPing: 9999.99, providerPing: 9999.99, steps: range(3, () => [99999, 49999, 49999]) })),
     }),
   };
-  const text = toBackup(all);
+  const marks = [...all.crowded];
+  const text = toBackup({ ...all, unsure: { hidden: all.crowded, shared: all.crowded } });
   const size = Buffer.byteLength(text);
   assert.ok(size <= MAX_FILE, `${size} bytes, but only ${MAX_FILE} are allowed`);
-  assert.deepEqual(open(text), { ...all, crowded: [...all.crowded], added: MAX_ENTRIES, known: 0, unreadable: 0, dropped: 0 });
+  assert.deepEqual(open(text), { ...all, crowded: marks, hidden: marks, shared: marks, added: MAX_ENTRIES, known: 0, unreadable: 0, dropped: 0 });
 });
 
 test("a flood of drop monitor sessions is cut to the newest 20, and that is what the message says", () => {
@@ -328,7 +329,7 @@ test("a file with every trouble at once says each of them, in full", () => {
 
 // ---- Rules that hold for any input
 
-const KEYS = ["added", "crowded", "dropped", "entries", "found", "known", "plan", "unreadable", "watches"];
+const KEYS = ["added", "crowded", "dropped", "entries", "found", "hidden", "known", "plan", "shared", "unreadable", "watches"];
 test("whatever single characters are damaged, a file is refused or read safely", () => {
   const text = toBackup(full);
   const mine = freeze([entry(25, "Mine"), entry(20, "Mine too")]);

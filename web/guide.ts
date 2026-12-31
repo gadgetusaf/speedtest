@@ -1,5 +1,5 @@
 import { median } from "../engine/stats.ts";
-import { alone, type Crowded } from "./crowded.ts";
+import { alone, type Crowded, isUnsure, surest, type Unsure } from "./crowded.ts";
 import { diagnose, distant, fair, heldUp, unsteady } from "./diagnose.ts";
 import { dropouts, lasted, type Watch } from "./drops.ts";
 import { type Found, foundText, namesText, realOutages, type Side, sideOf, since, troubles } from "./finder.ts";
@@ -38,6 +38,7 @@ export interface Answer {
 export interface Known {
   entries: Entry[];
   crowded: Crowded;
+  unsure?: Unsure;
   plan: Plan;
   watches: Watch[];
   found: Found | null;
@@ -76,7 +77,7 @@ const DEVICE = { text: "Test this device and another one in the same spot.", but
 const REPORT = { text: "Make a report and send it to your provider.", button: "Make a report", go: "times" } as const;
 
 export function guide(choice: Choice, k: Known): Answer {
-  const recent = alone(within(k.entries, DAYS, k.now), k.crowded).toSorted((a, b) => b.at - a.at).slice(0, LATEST);
+  const recent = surest(alone(within(k.entries, DAYS, k.now), k.crowded), k.unsure).toSorted((a, b) => b.at - a.at).slice(0, LATEST);
   const wifi = k.wifi && k.wifi.at > k.now - DAYS * DAY && k.wifi.at <= k.now ? k.wifi : null;
   const checked = wifi ? [`Wi-Fi check on ${date(wifi.at)}: ${wifi.headline}`] : [];
   const found = k.found && since(k.found, DAYS, k.now);
@@ -122,6 +123,7 @@ export function guide(choice: Choice, k: Known): Answer {
     if (low.length) {
       evidence.push(`That's ${low.map((key) => `${Math.round((usual(key) / k.plan[key]) * 100)}% of the ${key}`).join(" and ")} you pay for.`, ...checked);
       if (wifi?.kind === "lost") return { says: "Your Wi-Fi is likely part of it.", evidence, next: { text: "Move the router or add an access point, then check again.", button: "Open the Wi-Fi check", go: "wifi" } };
+      if (recent.every((e) => isUnsure(e.at, k.unsure))) return { says: "Your recent tests may read low, so it isn't clear yet.", evidence: [...evidence, "This page was in the background, or this site's setup put each test on one connection."], next: { ...RUN, text: "Run a test with this page in front until it's done." } };
       if (wifi?.kind === "same" && wifi.cable) return { says: "Likely your provider or the router, as Wi-Fi was as fast as the cable.", evidence, next: REPORT };
       return { says: "You get much less than you pay for. It isn't clear yet whether that's Wi-Fi or your provider.", evidence, next: { ...WIFI, text: "Do the Wi-Fi check, with a cable at the router if you can." } };
     }

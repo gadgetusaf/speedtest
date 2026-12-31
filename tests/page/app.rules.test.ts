@@ -133,6 +133,8 @@ test("notes say why a result may be off, and only for the test they are about", 
   await p.click("Start test");
   await finish(p, { crowded: true, shared: true });
   assert.equal(await note(p), `${CROWDED} ${SHARED}`, "crowded and on one connection");
+  const at = async () => (await saved(p))[0]!.at;
+  assert.deepEqual([await p.saved("speedtest.crowded"), await p.saved("speedtest.shared"), await p.saved("speedtest.hidden")], [[await at()], [await at()], []]);
   // Away between tests only.
   await hide(true);
   await hide(false);
@@ -144,6 +146,7 @@ test("notes say why a result may be off, and only for the test they are about", 
   await hide(false);
   await finish(p);
   assert.equal(await note(p), HIDDEN, "away during the test");
+  assert.deepEqual(await p.saved("speedtest.hidden"), [await at()], "and it is remembered");
   await hide(true);
   await p.click("Run again"); // as a repeated test would start
   await hide(false);

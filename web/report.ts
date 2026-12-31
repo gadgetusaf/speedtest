@@ -1,5 +1,5 @@
 import { median } from "../engine/stats.ts";
-import { alone, type Crowded } from "./crowded.ts";
+import { alone, type Crowded, SURE, surest, type Unsure } from "./crowded.ts";
 import { speed } from "./format.ts";
 import { atLimit } from "./limit.ts";
 import { DIRECTIONS, LOW_SHARE, type Plan } from "./plan.ts";
@@ -23,11 +23,12 @@ export function withoutOwn(watches: Watch[]): { watches: Watch[]; own: Drop[] } 
   return { watches: own.length ? watches.map((w) => ({ ...w, drops: w.drops.filter((d) => !d.offline) })) : watches, own };
 }
 
-/** The tests to judge the line by: a busy server says nothing against the provider.
- * If all of them ran beside others, there is nothing better than those. */
-export function telling(entries: Entry[], crowded: Crowded): Entry[] {
+/** The tests to judge the line by: a busy server says nothing against the provider, and
+ * neither does a page in the background or a test that had to share one connection.
+ * If all of them are like that, there is nothing better than those. */
+export function telling(entries: Entry[], crowded: Crowded, unsure: Unsure = SURE): Entry[] {
   const es = alone(entries, crowded);
-  return es.length ? es : entries;
+  return surest(es.length ? es : entries, unsure);
 }
 
 export interface Line {

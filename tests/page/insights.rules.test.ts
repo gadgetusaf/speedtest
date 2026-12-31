@@ -21,7 +21,7 @@ const PERIOD = `${TOOL} label:has(option[value="7"]) select`;
 const NAMES = `${TOOL} label:has(option[value=""]) select`;
 const CHART = { hours: `${TOOL} svg[aria-label*="each hour"]`, months: `${TOOL} svg[aria-label*="each month"]` };
 
-interface Setup { entries?: Entry[]; watches?: Watch[]; found?: Found; plan?: object; crowded?: number[]; zone?: string; dark?: boolean }
+interface Setup { entries?: Entry[]; watches?: Watch[]; found?: Found; plan?: object; crowded?: number[]; hidden?: number[]; shared?: number[]; zone?: string; dark?: boolean }
 async function visit(o: Setup): Promise<Page> {
   // The zone and language count from the next page on, so a light one comes first.
   const p = await b.page({
@@ -31,6 +31,7 @@ async function visit(o: Setup): Promise<Page> {
       "speedtest.history": history((o.entries ?? []).toSorted((x, y) => y.at - x.at)),
       ...(o.watches && { "speedtest.watches": watches(o.watches) }), ...(o.found && { "speedtest.finder": found(o.found) }),
       ...(o.plan && { "speedtest.plan": o.plan }), ...(o.crowded && { "speedtest.crowded": o.crowded }),
+      ...(o.hidden && { "speedtest.hidden": o.hidden }), ...(o.shared && { "speedtest.shared": o.shared }),
     },
   });
   await p.send("Emulation.setTimezoneOverride", { timezoneId: o.zone ?? "UTC" });
@@ -359,13 +360,27 @@ test("tests that others slowed don't count against the provider, and are marked 
   assert.deepEqual((await table(p, "Mbps", REPORT))![0], ["Download", "500", "485 (97%)", "480", "0 of 2"]);
   const text = (await says(p, REPORT)).join("\n");
   assert.match(text, /^3 tests, .* 1 of 3 ran while others were testing/);
-  assert.match(text, /These figures leave out the 1 that ran while others were testing\./);
+  assert.match(text, /These figures leave out 1 test that may read low for one of the reasons above\./);
   assert.match(text, /No test was under 70% of it\./);
   assert.deepEqual((await table(p, "Time", REPORT))!.map((r) => r[0]), ["Jun 14, 2026, 9:05 AM Others were testing", "Jun 13, 2026, 9:05 AM", "Jun 12, 2026, 9:05 AM"]);
   // With nothing else to go by, they do count.
   await put(p, es, es.map((e) => e.at));
   assert.equal((await table(p, "Mbps", REPORT))![0]![4], "1 of 3");
   assert.doesNotMatch((await says(p, REPORT)).join("\n"), /These figures/);
+  await p.close();
+});
+
+test("tests in the background or over one connection don't count against the provider either", async () => {
+  const es = [30, 40, 480].map((download, i) => entry(utc(6, 14 - i), { download }));
+  const p = await visit({ entries: es, plan: { download: 500, upload: 0 }, hidden: [es[0]!.at], shared: [es[1]!.at] });
+  await report(p);
+  assert.deepEqual((await table(p, "Mbps", REPORT))![0], ["Download", "500", "480 (96%)", "480", "0 of 1"]);
+  const text = (await says(p, REPORT)).join("\n");
+  assert.match(text, /1 of 3 ran with the page in the background/);
+  assert.match(text, /1 of 3 ran over a single connection/);
+  assert.match(text, /leave out 2 tests that may read low/);
+  assert.match(text, /over 5 connections, or one where noted\./);
+  assert.deepEqual((await table(p, "Time", REPORT))!.map((r) => r[0]!.endsWith("May read low")), [true, true, false]);
   await p.close();
 });
 
