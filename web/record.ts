@@ -16,6 +16,8 @@ export const MAX_NAME = 30;
 
 const VERSION = "1";
 const PING_KEYS = ["median", "min", "max", "jitter", "spikes", "count"] as const;
+/** Only the idle ping has these, and only in newer tests. */
+const RANGE_KEYS = ["low", "high"] as const;
 const round = (n: number) => +n.toFixed(2);
 
 /**
@@ -24,7 +26,7 @@ const round = (n: number) => +n.toFixed(2);
  * name have it at the end; links leave it out.
  */
 export function encode({ at, result: r, name }: Entry, withName = false): string {
-  const ping = (p: Latency | null) => (p ? PING_KEYS.map((k) => round(p[k])).join(",") : "n");
+  const ping = (p: Latency | null) => (p ? [...PING_KEYS, ...(p.low !== undefined && p.high !== undefined ? RANGE_KEYS : [])].map((k) => round(p[k]!)).join(",") : "n");
   return [VERSION, Math.round(at).toString(36), round(r.download), round(r.upload), ping(r.ping), ping(r.downloadPing), ping(r.uploadPing)]
     .concat(withName && name ? encodeURIComponent(name).replaceAll("_", "%5F") : [])
     .join("_");
@@ -35,17 +37,19 @@ export function decode(text: string): Entry | null {
   const parts = text.split("_");
   if (parts.length < 7 || parts.length > 8 || parts[0] !== VERSION || !/^[0-9a-z]{1,9}$/.test(parts[1]!)) return null;
   const number = (s: string, max: number) => (/^\d{1,9}(\.\d{1,2})?$/.test(s) && +s <= max ? +s : NaN);
-  const ping = (s: string): Latency | null | undefined => {
+  const ping = (s: string, ranged = false): Latency | null | undefined => {
     if (s === "n") return null;
     const v = s.split(",").map((x) => number(x, 100_000));
-    if (v.length !== PING_KEYS.length || v.some(Number.isNaN)) return undefined;
-    const p = Object.fromEntries(PING_KEYS.map((k, i) => [k, v[i]])) as unknown as Latency;
-    const sane = p.count >= 1 && p.spikes <= p.count && p.min <= p.median && p.median <= p.max;
+    const keys = ranged && v.length > PING_KEYS.length ? [...PING_KEYS, ...RANGE_KEYS] : PING_KEYS;
+    if (v.length !== keys.length || v.some(Number.isNaN)) return undefined;
+    const p = Object.fromEntries(keys.map((k, i) => [k, v[i]])) as unknown as Latency;
+    const sane = p.count >= 1 && p.spikes <= p.count && p.min <= p.median && p.median <= p.max &&
+      (p.low === undefined || (p.min <= p.low && p.low <= p.median && p.median <= p.high! && p.high! <= p.max));
     return sane ? p : undefined;
   };
   const at = parseInt(parts[1]!, 36);
   const [download, upload] = [number(parts[2]!, 1_000_000), number(parts[3]!, 1_000_000)];
-  const [idle, downloadPing, uploadPing] = [ping(parts[4]!), ping(parts[5]!), ping(parts[6]!)];
+  const [idle, downloadPing, uploadPing] = [ping(parts[4]!, true), ping(parts[5]!), ping(parts[6]!)];
   if (Number.isNaN(download + upload) || at > 8.64e15 || !idle || downloadPing === undefined || uploadPing === undefined) return null;
   const name = readName(parts[7]);
   return { at, result: { ping: idle, download, upload, downloadPing, uploadPing }, ...(name && { name }) };

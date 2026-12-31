@@ -55,6 +55,13 @@ export function latency(rtts: number[]): Latency {
   };
 }
 
+/** Where most round trips lie, without the lowest and the highest tenth. */
+export function usual(rtts: number[]): { low: number; high: number } {
+  const sorted = [...rtts].sort((a, b) => a - b);
+  const cut = Math.floor(sorted.length / 10);
+  return { low: sorted[cut]!, high: sorted[sorted.length - 1 - cut]! };
+}
+
 /** What has to hold still before a test may end early, and how still. The problem finder
  * has the same numbers in server/cmd/finder/speed.go; change both together. */
 const STEADY_MS = 3_000;

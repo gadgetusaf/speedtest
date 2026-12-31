@@ -6,6 +6,9 @@ export { RefusedError };
 export class LoadError extends Error {}
 export type { Latency, Options, Phase, Progress, Refusal, Result, Single, SingleStep } from "./types.ts";
 
+/** Idle pings in a test, over about 5 seconds. */
+export const PINGS = 50;
+
 export interface RunOptions extends Partial<Options> {
   onProgress?: (p: Progress) => void;
   signal?: AbortSignal;
@@ -13,7 +16,7 @@ export interface RunOptions extends Partial<Options> {
 
 /** Runs ping, download and upload in a worker, away from page rendering. */
 export function runSpeedTest({ onProgress, signal, ...options }: RunOptions = {}): Promise<Result> {
-  const config: Options = { server: location.origin, duration: 8, warmup: 2, streams: 5, pings: 20, ...options };
+  const config: Options = { server: location.origin, duration: 8, warmup: 2, streams: 5, pings: PINGS, ...options };
   return runWorker(config, signal, (data, done) => {
     if (data.type === "progress") onProgress?.(data.progress);
     else if (data.type === "done") done(data.result);

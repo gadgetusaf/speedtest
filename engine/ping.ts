@@ -1,11 +1,16 @@
 import { anySignal } from "./compat.ts";
-import { latency } from "./stats.ts";
+import { latency, usual } from "./stats.ts";
 import type { Latency, Session } from "./types.ts";
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let count = 0;
 /** For the browser to record a request's timing. */
 const RECORD_MS = 30;
+/** From one idle ping to the next. Spread over seconds, a short hiccup can't decide
+ * the result; with longer pauses, a phone's radio would doze off in between. */
+const EVERY_MS = 100;
+/** Enough for a slow link, which would need far longer for all of them. */
+const FEWEST = 10;
 
 /** Times one small request. */
 export async function probe(url: string, stop?: AbortSignal): Promise<{ rtt: number; body: string; protocol: string }> {
@@ -29,12 +34,17 @@ export async function probe(url: string, stop?: AbortSignal): Promise<{ rtt: num
 export async function measurePing(o: Session, onValue: (ms: number) => void): Promise<Latency> {
   const rtts: number[] = [];
   await probe(o.test); // opens the connection, so it isn't counted
-  for (let i = 0; i < o.pings; i++) {
+  const begun = performance.now();
+  while (rtts.length < o.pings) {
+    const asked = performance.now();
+    if (rtts.length >= FEWEST && asked - begun >= o.pings * EVERY_MS) break;
     const { rtt } = await probe(o.test);
     rtts.push(rtt);
     onValue(rtt);
+    const left = asked + EVERY_MS - performance.now();
+    if (left > 0 && rtts.length < o.pings) await sleep(left);
   }
-  return latency(rtts);
+  return { ...latency(rtts), ...usual(rtts) };
 }
 
 /** Pings alongside a download once `ready`, until stopped. They are added to `rtts`. */

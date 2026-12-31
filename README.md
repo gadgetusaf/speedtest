@@ -32,7 +32,7 @@ To put it on the internet, use [Compose behind a proxy](#running-it-with-docker)
 
 ## What it does
 
-- **Tests** end early once the speed has settled, so most take about 15 seconds. The page also says what a
+- **Tests** end early once the speed has settled, so most take about 20 seconds. The page also says what a
   speed gets done, such as how long a big game takes to download.
 - **Results** can be named, compared with your internet plan, repeated on a timer, shared as a link or image,
   exported, backed up and moved to another device.
@@ -567,6 +567,7 @@ and where they come from are at the top of the file.
   count back. It is sent in 4 MB pieces because Safari loads each piece into
   memory first, and in up to 16 MB where answers take long. To a server 80 ms or more away it goes over WebSockets if they get
   through, as waiting for each piece's answer reads low there.
-- Ping is the median of 20 requests on a warm connection, then measured again
-  during each transfer. Jitter is the typical distance from the median; pings
+- Ping is the median of 50 requests on a warm connection, spread over 5 seconds so that a short
+  hiccup can't decide it. "Usually 14 to 18" leaves out the lowest and the highest tenth. Slow links
+  get fewer requests, at least 10. Ping is measured again during each transfer. Jitter is the typical distance from the median; pings
   far above it are counted as spikes instead.

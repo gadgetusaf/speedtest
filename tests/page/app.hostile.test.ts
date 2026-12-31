@@ -98,7 +98,7 @@ test("damage to everything saved at once leaves the page as for a new visitor", 
       empty: (await p.text(HISTORY)).includes("Tests you run will be listed here, saved only in this browser."),
       open: await p.eval(() => [...document.querySelectorAll("section[aria-labelledby] > details[open] h2")].map((h) => h.id)),
       found: await p.eval(() => /Remove results/.test(document.querySelector("section[aria-labelledby=finder]")!.textContent!)),
-    }, { status: "Takes 15 to 25 seconds.", results: NOTHING, plan: "Compare with the plan you pay for", listed: [], empty: true, open: ["history"], found: false }, name);
+    }, { status: "Takes 15 to 30 seconds.", results: NOTHING, plan: "Compare with the plan you pay for", listed: [], empty: true, open: ["history"], found: false }, name);
   }
   await p.close();
 });
@@ -222,7 +222,7 @@ test("with storage blocked altogether, tests still run and are listed, with a wa
     before: `for (const k of ["localStorage", "sessionStorage"]) Object.defineProperty(window, k, { get() { throw new DOMException("denied", "SecurityError"); } });`,
   });
   await p.eval(() => { for (const d of document.querySelectorAll<HTMLDetailsElement>("details.layer")) d.open = true; });
-  assert.equal(await status(p), "Takes 15 to 25 seconds.");
+  assert.equal(await status(p), "Takes 15 to 30 seconds.");
   await measure(p, result({ download: 111, crowded: true }));
   await p.skew(60_000);
   await measure(p, result({ download: 222 }));

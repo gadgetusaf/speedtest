@@ -250,7 +250,7 @@ test("measurePing leaves out the slow first request and reports the rest in orde
   const seen: number[] = [];
   const result = await b.until(measurePing(session(3), (ms) => seen.push(ms)));
   assert.deepEqual(seen, [30, 10, 20]);
-  assert.deepEqual(result, { median: 20, min: 10, max: 30, jitter: 10, spikes: 0, count: 3 });
+  assert.deepEqual(result, { median: 20, min: 10, max: 30, jitter: 10, spikes: 0, count: 3, low: 10, high: 30 });
 });
 
 test("measurePing never has two pings on the line at once", async (t) => {
@@ -306,7 +306,7 @@ test("a ping phase run again after a failure keeps nothing from the first", asyn
   const b = browser(t, (i) => (i < 2 ? { after: 900 } : i === 2 ? { fail: "network down" } : { after: 10 }));
   await assert.rejects(b.until(measurePing(session(3), () => {})), { message: "network down" });
   const again = await b.until(measurePing(session(3), () => {}));
-  assert.deepEqual(again, { median: 10, min: 10, max: 10, jitter: 0, spikes: 0, count: 3 });
+  assert.deepEqual(again, { median: 10, min: 10, max: 10, jitter: 0, spikes: 0, count: 3, low: 10, high: 10 });
 });
 
 // ---- Ping while the line is busy ----

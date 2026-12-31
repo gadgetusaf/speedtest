@@ -7,7 +7,7 @@ export interface Options {
   warmup: number;
   /** Parallel connections. Browsers allow 6 per host and one is kept for ping. */
   streams: number;
-  /** Number of latency probes. */
+  /** The most latency probes while idle, ten a second. */
   pings: number;
   /** The site keeps a log of tests, so tell it what was measured. */
   log?: boolean;
@@ -38,6 +38,10 @@ export interface Latency {
   /** Probes far above the median, out of `count`. */
   spikes: number;
   count: number;
+  /** What it usually lies between, ms: a tenth was lower and a tenth higher. Only
+   * for the idle ping, and missing in tests from before it was measured. */
+  low?: number;
+  high?: number;
 }
 
 export interface Result {

@@ -505,8 +505,8 @@ describe("runSpeedTest", () => {
     stub("location", { origin: "https://moved.example" });
     follow(runSpeedTest({ signal: new AbortController().signal, onProgress: () => {} }));
     assert.deepEqual(workers.map((w) => w.sent), [
-      [{ server: "https://other.example", duration: 1, warmup: 2, streams: 1, pings: 20 }],
-      [{ server: "https://moved.example", duration: 8, warmup: 2, streams: 5, pings: 20 }],
+      [{ server: "https://other.example", duration: 1, warmup: 2, streams: 1, pings: 50 }],
+      [{ server: "https://moved.example", duration: 8, warmup: 2, streams: 5, pings: 50 }],
     ]);
   });
 });

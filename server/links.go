@@ -31,7 +31,7 @@ const (
 var packedResult = func() *regexp.Regexp {
 	n := `\d{1,9}(\.\d{1,2})?`
 	ping := n + `(,` + n + `){5}`
-	return regexp.MustCompile(`^1_[0-9a-z]{1,9}_` + n + `_` + n + `_` + ping + `_(n|` + ping + `)_(n|` + ping + `)$`)
+	return regexp.MustCompile(`^1_[0-9a-z]{1,9}_` + n + `_` + n + `_` + ping + `(,` + n + `,` + n + `)?_(n|` + ping + `)_(n|` + ping + `)$`)
 }()
 
 type link struct {

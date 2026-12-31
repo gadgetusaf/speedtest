@@ -387,9 +387,9 @@ function fakeWorkers(t: TestContext) {
   return made;
 }
 
-const DEFAULTS = { server: "https://speed.test", duration: 8, warmup: 2, streams: 5, pings: 20 };
+const DEFAULTS = { server: "https://speed.test", duration: 8, warmup: 2, streams: 5, pings: 50 };
 
-test("a test runs as documented by default: 5 connections, 2 s warm-up, 8 s, 20 pings", (t) => {
+test("a test runs as documented by default: 5 connections, 2 s warm-up, 8 s, 50 pings", (t) => {
   const made = fakeWorkers(t);
   void runSpeedTest();
   assert.equal(made.length, 1);

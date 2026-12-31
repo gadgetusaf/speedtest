@@ -11,6 +11,13 @@ export function ms(value: number): string {
   return value < 9.95 ? value.toFixed(1) : Math.round(value).toLocaleString("en-US");
 }
 
+/** "14 to 18", or nothing for a test that didn't measure it. */
+export function usualRange(p: { low?: number; high?: number } | null | undefined): string {
+  if (p?.low === undefined || p.high === undefined) return "";
+  const [low, high] = [ms(p.low), ms(p.high)];
+  return low === high ? low : `${low} to ${high}`;
+}
+
 export const GAUGE_TICKS = [0, 5, 10, 50, 100, 250, 500, 1000, 2500];
 /** For lines beyond the end of that. */
 export const FAST_TICKS = [0, 50, 100, 250, 500, 1000, 2500, 5000, 10000];

@@ -57,7 +57,7 @@ const otherTab = (p: Page, key: string, value: string) => p.eval((key, value) =>
 
 test("the page says what it is doing from the first visit to the result", () => visit({}, async (p) => {
   const look = async () => [await status(p), await gauge(p), await button(p), await note(p)];
-  assert.deepEqual(await look(), ["Takes 15 to 25 seconds.", "Ready 0 Mbps", "Start test", DATA], "before");
+  assert.deepEqual(await look(), ["Takes 15 to 30 seconds.", "Ready 0 Mbps", "Start test", DATA], "before");
   assert.deepEqual(await values(p), { Download: "–", Upload: "–", Ping: "–", "Ping while downloading": "–", "Ping while uploading": "–", Jitter: "–" });
   assert.ok(!(await headings(p)).includes("When it's slow"), "no slow times without tests");
   await p.click("Start test");
@@ -90,7 +90,7 @@ test("offline and an unreadable link are explained, and the link's problem comes
   assert.equal(await status(p), "You're offline, so tests can't run.", "nothing is saved yet, so it isn't promised");
   await online(true);
   await p.until((s) => !document.querySelector(s)!.textContent!.startsWith("You're"), `${TEST} > [role=status]`);
-  assert.equal(await status(p), "Takes 15 to 25 seconds.");
+  assert.equal(await status(p), "Takes 15 to 30 seconds.");
 }));
 
 test("a result on the edge of rounding reads the same live, in the list and from its link", () => visit({}, async (p) => {
@@ -188,7 +188,7 @@ test("someone else's result isn't measured against this person's plan, and closi
   await p.click("Close this result");
   assert.equal(await address(p), "/?from=mail");
   assert.equal(await p.eval(() => document.activeElement!.textContent), "Start test", "focus");
-  assert.equal(await status(p), "Takes 15 to 25 seconds.");
+  assert.equal(await status(p), "Takes 15 to 30 seconds.");
   await openResult(p, T + HOUR);
   assert.ok((await section(p, "Results")).includes(plan), "their own result is");
   assert.ok((await section(p, "Results")).includes("Your plan: 600 Mbps down, 50.0 Mbps up"));

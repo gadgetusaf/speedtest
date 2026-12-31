@@ -165,7 +165,7 @@ pre { margin: 0; padding: .75rem; border-radius: .5rem; background: var(--grid);
 {{if or .Total .CanDelete}}<div class="row">{{if .Total}}<a class="button quiet" href="{{.Csv}}">Save as CSV</a> <a class="button quiet" href="{{.Jsonl}}">Save as JSON lines</a>{{end}}{{if .CanDelete}} <a class="button danger" href="/tests/delete?address={{.F.Address}}">Delete everything from {{.F.Address}}</a>{{end}}</div>{{end}}
 {{template "end"}}{{end}}
 
-{{define "ping"}}{{if .}}{{num .Median}} ms (from {{num .Min}} to {{num .Max}}, jitter {{num .Jitter}}, {{num .Spikes}} of {{num .Count}} spiked){{else}}not measured{{end}}{{end}}
+{{define "ping"}}{{if .}}{{num .Median}} ms ({{if .Low}}usually {{num .Low}} to {{num .High}}, {{end}}from {{num .Min}} to {{num .Max}}, jitter {{num .Jitter}}, {{num .Spikes}} of {{num .Count}} spiked){{else}}not measured{{end}}{{end}}
 
 {{define "one"}}{{template "top" .}}
 <h1>{{if eq .R.Kind "test"}}Test{{else if eq .R.Kind "refused"}}Refused test{{else}}Drop monitor or walk{{end}} on {{when .R.Start}} UTC</h1>

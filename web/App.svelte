@@ -25,7 +25,7 @@
   import Diagnosis from "./Diagnosis.svelte";
   import { diagnose, fair } from "./diagnose.ts";
   import { atLimit, least, LIMITED } from "./limit.ts";
-  import { dateTime, ms, refusalText, speed } from "./format.ts";
+  import { dateTime, ms, refusalText, speed, usualRange } from "./format.ts";
   import Help from "./Help.svelte";
   import { fromLink as helpFrom } from "./help.ts";
   import { fromLink as homeFrom, HOMES_KEY } from "./homes.ts";
@@ -183,7 +183,7 @@
     : phase === "download" ? "Testing download…"
     : phase === "upload" ? "Testing upload…"
     : diagnosis ? diagnosis.headline
-    : broken || message || (online ? "Takes 15 to 25 seconds." : `You're offline, so tests can't run.${history.length ? " Your saved tests are below." : ""}`),
+    : broken || message || (online ? "Takes 15 to 30 seconds." : `You're offline, so tests can't run.${history.length ? " Your saved tests are below." : ""}`),
   );
   const gauge = $derived(
     phase === "ping" ? { label: "Ping", value: live.ping ? ms(live.ping) : "–", unit: "ms" }
@@ -591,7 +591,7 @@
   const rows = $derived([
     speedRow("Download", "download", "Loading pages, streaming, getting files"),
     speedRow("Upload", "upload", "Sending files, backups, your side of video calls"),
-    { name: "Ping", key: "", value: pingText(result?.ping), note: "Delay before anything responds, when idle" },
+    { name: "Ping", key: "", value: pingText(result?.ping), note: `Delay before anything responds, when idle${usualRange(result?.ping) && `. Usually ${usualRange(result?.ping)} ms`}` },
     ...(site.busyPing ? [
     { name: "Ping while downloading", key: "", value: pingText(result?.downloadPing), note: "The same delay with the connection busy" },
     { name: "Ping while uploading", key: "", value: pingText(result?.uploadPing), note: "High here means calls break up during uploads" },
@@ -654,7 +654,7 @@
     {#if phase}<Score {phase} values={live} {download} {upload} {pings} length={WARMUP + DURATION} />
     {:else if result && shown}
       <Score phase={null} values={{ download: result.download, upload: result.upload, ping: result.ping.median }}
-        download={drawn ? download : []} upload={drawn ? upload : []} pings={drawn ? pings : []} length={WARMUP + DURATION} />
+        download={drawn ? download : []} upload={drawn ? upload : []} pings={drawn ? pings : []} range={usualRange(result.ping)} length={WARMUP + DURATION} />
     {/if}
     <p class="fine">
       {#if result && !opened}

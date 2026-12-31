@@ -473,3 +473,14 @@ test("a plan speed that can't be right isn't taken as the plan", async () => {
   await p.close();
   assert.deepEqual(wrong, []);
 });
+
+test("ping says what it usually lies between, if the test measured that", async () => {
+  const p = await b.page();
+  const said = () => p.eval(() => document.querySelector<HTMLElement>("ul[aria-label=Speeds] .ping")?.innerText.replace(/\s+/g, " ").trim());
+  await show(p, steady({ ping: ping(15, { min: 13, max: 40, count: 50, low: 14, high: 18 }) }));
+  assert.equal(await said(), "Ping 15 ms usually 14 to 18");
+  assert.match(await p.eval(() => document.body.innerText), /when idle\. Usually 14 to 18 ms/);
+  await show(p, steady({ ping: ping(15) }));
+  assert.equal(await said(), "Ping 15 ms");
+  await p.close();
+});

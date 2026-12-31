@@ -634,6 +634,9 @@ type latency struct {
 	Jitter float64 `json:"jitter"`
 	Spikes float64 `json:"spikes"`
 	Count  float64 `json:"count"`
+	// What it usually lies between. Only newer pages send it, for the idle ping.
+	Low  *float64 `json:"low,omitempty"`
+	High *float64 `json:"high,omitempty"`
 }
 
 const (
@@ -670,6 +673,11 @@ func readResult(body io.Reader) (*result, error) {
 		}
 		for _, v := range []*float64{&p.Median, &p.Min, &p.Max, &p.Jitter, &p.Spikes, &p.Count} {
 			tidy(v, maxPing)
+		}
+		if bad = bad || (p.Low == nil) != (p.High == nil); !bad && p.Low != nil {
+			tidy(p.Low, maxPing)
+			tidy(p.High, maxPing)
+			bad = bad || p.Min > *p.Low || *p.Low > p.Median || p.Median > *p.High || *p.High > p.Max
 		}
 		bad = bad || p.Count < 1 || p.Spikes > p.Count || p.Min > p.Median || p.Median > p.Max
 	}

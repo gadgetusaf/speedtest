@@ -273,7 +273,7 @@ describe("ping", () => {
   }
 
   test("the browser's list of timings never fills up in a long test", async () => {
-    reply = () => ({ wall: 90, timing: [1000, 1007] });
+    reply = () => ({ wall: 60, timing: [1000, 1007] });
     const got = await finish(measurePing(session(LIST_LIMIT + 5), () => {}));
     assert.deepEqual([got.min, got.max, got.count], [7, 7, LIST_LIMIT + 5]);
   });
@@ -283,7 +283,7 @@ describe("ping", () => {
     const shown: number[] = [];
     const got = await finish(measurePing(session(3), (ms) => shown.push(ms)));
     assert.deepEqual(shown, [30, 10, 20]);
-    assert.deepEqual(got, { median: 20, min: 10, max: 30, jitter: 10, spikes: 0, count: 3 });
+    assert.deepEqual(got, { median: 20, min: 10, max: 30, jitter: 10, spikes: 0, count: 3, low: 10, high: 30 });
     assert.equal(requests.length, 4);
   });
 

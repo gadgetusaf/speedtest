@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Phase } from "../engine/index.ts";
+  import { PINGS, type Phase } from "../engine/index.ts";
   import { ms, speed } from "./format.ts";
   import { atLimit } from "./limit.ts";
   import type { Point } from "./SpeedChart.svelte";
@@ -12,10 +12,12 @@
     download: Point[];
     upload: Point[];
     pings: number[];
+    /** What ping usually lies between, if known. */
+    range?: string;
     /** The longest a direction can take, in seconds. */
     length: number;
   }
-  let { phase, values, download, upload, pings, length }: Props = $props();
+  let { phase, values, download, upload, pings, range = "", length }: Props = $props();
 
   const ORDER: Phase[] = ["ping", "download", "upload"];
   const [W, H] = [100, 32];
@@ -35,7 +37,7 @@
   const tiles = $derived([
     { key: "download" as const, name: "Download", unit: mbps("download"), value: speed(values.download), curve: shape("download", download) },
     { key: "upload" as const, name: "Upload", unit: mbps("upload"), value: speed(values.upload), curve: shape("upload", upload) },
-    { key: "ping" as const, name: "Ping", unit: "ms", value: ms(values.ping), curve: shape("ping", pings.map((mbps, i) => ({ s: ((i + 1) / 20) * length, mbps }))) },
+    { key: "ping" as const, name: "Ping", unit: "ms", value: ms(values.ping), curve: shape("ping", pings.map((mbps, i) => ({ s: ((i + 1) / PINGS) * length, mbps }))) },
   ]);
   const drawn = $derived(tiles.some((t) => t.curve) || phase !== null);
 </script>
@@ -45,6 +47,7 @@
     <li class={[t.key, { now: phase === t.key }]} aria-current={phase === t.key ? "step" : undefined}>
       <span class="name"><i></i>{t.name}</span>
       <span class="value"><b>{phase === null || done(t.key) || (phase === t.key && values[t.key] > 0) ? t.value : "–"}</b> {t.unit}</span>
+      {#if t.key === "ping" && range}<span class="range">usually <span>{range}</span></span>{/if}
       {#if drawn}
         <svg viewBox="0 0 {W} {H}" preserveAspectRatio="none" aria-hidden="true">
           <path class="base" d="M0 {H - 0.5}H{W}" />
@@ -57,7 +60,7 @@
 
 <style>
   ul { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.625rem; margin: 0; padding: 0; list-style: none; text-align: left; }
-  li { --c: var(--ink-2); display: grid; align-content: start; padding: 0.75rem 0.875rem 0; background: var(--surface); border: 1px solid var(--grid); border-radius: 0.875rem; overflow: hidden; transition: border-color 200ms; }
+  li { --c: var(--ink-2); display: flex; flex-direction: column; padding: 0.75rem 0.875rem 0; background: var(--surface); border: 1px solid var(--grid); border-radius: 0.875rem; overflow: hidden; transition: border-color 200ms; }
   li:not(:has(svg)) { padding-bottom: 0.75rem; }
   .download { --c: var(--download); }
   .upload { --c: var(--upload); }
@@ -66,7 +69,10 @@
   i { width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--c); }
   .value { font-size: 0.875rem; line-height: 1.35; color: var(--ink-2); }
   b { font-size: 1.75rem; line-height: 1.3; font-weight: 650; letter-spacing: -0.02em; color: var(--ink); font-variant-numeric: tabular-nums; }
-  svg { display: block; width: calc(100% + 1.75rem); height: 2.5rem; margin: 0.375rem -0.875rem 0; }
+  .value:not(:has(+ .range)) { margin-bottom: 0.375rem; }
+  .range span { white-space: nowrap; }
+  .range { font-size: 0.8125rem; line-height: 1.35; margin-bottom: 0.375rem; color: var(--ink-2); }
+  svg { display: block; width: calc(100% + 1.75rem); flex: none; height: 2.5rem; margin: auto -0.875rem 0; }
   path { fill: none; vector-effect: non-scaling-stroke; }
   .base { stroke: var(--grid); }
   .line { stroke: var(--c); stroke-width: 2; stroke-linejoin: round; }

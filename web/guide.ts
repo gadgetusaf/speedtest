@@ -116,7 +116,7 @@ export function guide(choice: Choice, k: Known): Answer {
   };
 
   if (choice === "slow") {
-    if (!recent.length) return { says: "There's no recent test to go by.", evidence: [], next: { ...RUN, text: "Run a test first. It takes 15 to 25 seconds." } };
+    if (!recent.length) return { says: "There's no recent test to go by.", evidence: [], next: { ...RUN, text: "Run a test first. It takes 15 to 30 seconds." } };
     const low = DIRECTIONS.filter((key) => k.plan[key] > 0 && usual(key) < k.plan[key] * LOW_SHARE && !atLimit(usual(key), key));
     const evidence = [measured()];
     if (low.length) {
@@ -184,7 +184,7 @@ export function guide(choice: Choice, k: Known): Answer {
       if (where === "home") return { says: "Likely at home: Wi-Fi, or something busy on your network.", evidence, next: see };
       if (where) return { says: "Likely on the line or at your provider, unless big transfers at home fill it.", evidence, next: see };
     }
-    if (!recent.length) return { says: "There's no recent test to go by.", evidence: [], next: { ...RUN, text: "Run a test first. It takes 15 to 25 seconds." } };
+    if (!recent.length) return { says: "There's no recent test to go by.", evidence: [], next: { ...RUN, text: "Run a test first. It takes 15 to 30 seconds." } };
     const lag = delay();
     if (lag) return lag;
     const evidence = [`Ping was usually ${ms(median(recent.map((e) => e.result.ping.median)))} ms and steady in ${tests(recent.length)} from ${span(recent.map((e) => e.at))}.`];

@@ -356,7 +356,7 @@ test("measurePing: the slow first connection is neither shown nor counted", asyn
   const shown: number[] = [];
   const result = await measurePing(session(), (v) => shown.push(v));
   assert.deepEqual(shown, [10, 14, 12]);
-  assert.deepEqual(result, { median: 12, min: 10, max: 14, jitter: 2, spikes: 0, count: 3 });
+  assert.deepEqual(result, { median: 12, min: 10, max: 14, jitter: 2, spikes: 0, count: 3, low: 10, high: 14 });
 });
 
 test("measurePing: a failure partway ends the test there with its reason", async (t) => {
