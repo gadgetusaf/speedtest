@@ -1,6 +1,6 @@
 import { groupBy } from "../engine/compat.ts";
 import { median } from "../engine/stats.ts";
-import { alone, type Crowded } from "./crowded.ts";
+import { alone, type Crowded, kinds, type Unsure } from "./crowded.ts";
 import { least } from "./limit.ts";
 import { days, partOf, PARTS, quarter } from "./hours.ts";
 import type { Entry } from "./record.ts";
@@ -53,9 +53,16 @@ function change(old: Entry[], now: Entry[], key: Key): string | null {
 }
 
 /** Compares the latest two months that can be, at the same times of day. */
-export function trend(entries: Entry[], crowded: Crowded): Trend {
+export function trend(entries: Entry[], crowded: Crowded, unsure?: Unsure): Trend {
+  const quiet = alone(entries, crowded);
+  const all = kinds(quiet, unsure).map((es) => trendOf(es));
+  return all.find((t) => t.text !== NOT_ENOUGH) ?? { ...trendOf(quiet), text: NOT_ENOUGH };
+}
+const NOT_ENOUGH = `Not enough tests to compare months yet. It takes ${MIN_TESTS} tests on at least ${MIN_DAYS} days in each of two months, at the same time of day, such as evenings.`;
+
+function trendOf(entries: Entry[]): Trend {
   // Places differ more than months do, so only one name is looked at.
-  const names = groupBy(alone(entries, crowded), (e) => e.name ?? "");
+  const names = groupBy(entries, (e) => e.name ?? "");
   const [name, es] = [...names].sort((a, b) => b[1].length - a[1].length)[0] ?? ["", []];
   const byMonth = [...groupBy(es, (e) => monthOf(e.at))].sort((a, b) => a[0] - b[0]);
   const months = byMonth.slice(-SHOWN).map(([month, m]) => ({
@@ -81,8 +88,5 @@ export function trend(entries: Entry[], crowded: Crowded): Trend {
       return { text, months, name };
     }
   }
-  return {
-    text: `Not enough tests to compare months yet. It takes ${MIN_TESTS} tests on at least ${MIN_DAYS} days in each of two months, at the same time of day, such as evenings.`,
-    months, name,
-  };
+  return { text: NOT_ENOUGH, months, name };
 }

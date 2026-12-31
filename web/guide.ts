@@ -123,11 +123,13 @@ export function guide(choice: Choice, k: Known): Answer {
     if (low.length) {
       evidence.push(`That's ${low.map((key) => `${Math.round((usual(key) / k.plan[key]) * 100)}% of the ${key}`).join(" and ")} you pay for.`, ...checked);
       if (wifi?.kind === "lost") return { says: "Your Wi-Fi is likely part of it.", evidence, next: { text: "Move the router or add an access point, then check again.", button: "Open the Wi-Fi check", go: "wifi" } };
+      // Another test here would be the same, so this mustn't ask for one.
+      if (recent.every((e) => k.unsure?.shared.has(e.at))) return { says: "This site may read your line too low, so it isn't clear yet.", evidence: [...evidence, "This site's setup put each test on one connection, which slows down fast lines."], next: { ...FINDER, text: "Another speed test site can tell. If it's slow there too, the problem finder shows which part." } };
       if (recent.every((e) => isUnsure(e.at, k.unsure))) return { says: "Your recent tests may read low, so it isn't clear yet.", evidence: [...evidence, "This page was in the background, or this site's setup put each test on one connection."], next: { ...RUN, text: "Run a test with this page in front until it's done." } };
       if (wifi?.kind === "same" && wifi.cable) return { says: "Likely your provider or the router, as Wi-Fi was as fast as the cable.", evidence, next: REPORT };
       return { says: "You get much less than you pay for. It isn't clear yet whether that's Wi-Fi or your provider.", evidence, next: { ...WIFI, text: "Do the Wi-Fi check, with a cable at the router if you can." } };
     }
-    const hours = slowTimes(within(k.entries, DAYS, k.now), k.crowded);
+    const hours = slowTimes(within(k.entries, DAYS, k.now), k.crowded, k.unsure);
     if (hours.enough && hours.brief !== NO_SLOW) return { says: "It's likely slow only at some times of day.", evidence: [...evidence, hours.text], next: { text: "Look at the hours.", button: "Open “When it's slow”", go: "times" } };
     const weak = DIRECTIONS.filter((key) => usual(key) < COMFORT[key] && !atLimit(usual(key), key));
     const lag = delay();
@@ -196,8 +198,8 @@ export function guide(choice: Choice, k: Known): Answer {
   }
 
   if (choice === "times") {
-    const hours = slowTimes(k.entries, k.crowded);
-    const months = trend(k.entries, k.crowded).text;
+    const hours = slowTimes(k.entries, k.crowded, k.unsure);
+    const months = trend(k.entries, k.crowded, k.unsure).text;
     const changed = months.startsWith("Compared with") ? [months] : [];
     if (!hours.enough) return { says: "There aren't enough tests yet to compare times of day.", evidence: changed, next: { text: "Repeat the test for a few hours, on two days or more.", button: "Open “Repeat the test”", go: "repeat" } };
     if (hours.enough && hours.brief !== NO_SLOW) return { says: "Yes, it is slower at some times. Many people online at once is the usual reason, but heavy use at home looks the same.", evidence: [hours.text, ...changed], next: REPORT };

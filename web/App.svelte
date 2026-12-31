@@ -60,6 +60,7 @@
   const UNSAVED = "This browser won't let the page save anything, so these will be gone when you close it.";
   const STOPPED = "Test stopped.";
   const HIDDEN = "This page was in the background for part of the test, so the result may be low.";
+  const SHARED = "This site's setup put the whole test on one connection, so fast speeds may read low";
   const CROWDED = "Other tests were running on this server, so this may read low.";
 
   /** Some browsers block storage altogether, and even looking at it throws. */
@@ -158,7 +159,7 @@
   /** The one on screen as saved, with its name; undefined if it isn't ours. */
   const saved = $derived(shown ? history.find((e) => same(e, shown)) : undefined);
   const mine = $derived(saved !== undefined);
-  const comparison = $derived(saved ? compare(saved, history, crowded) : null);
+  const comparison = $derived(saved ? compare(saved, history, crowded, unsure) : null);
   // Someone else's result says nothing about this person's plan.
   const planFor = $derived(opened && !mine ? NO_PLAN : plan);
   const diagnosis = $derived(result && diagnose(result, planFor));
@@ -625,7 +626,7 @@
 />
 <svelte:document onvisibilitychange={() => { if (running && document.hidden) wasHidden = true; }} />
 
-<Helped bind:incoming={watcher} {phase} {live} {latest} {message} entries={history} {crowded} busy={filling || repeating} test={runAsked} stop={() => abort?.abort()} />
+<Helped bind:incoming={watcher} {phase} {live} {latest} {message} entries={history} {crowded} {unsure} busy={filling || repeating} test={runAsked} stop={() => abort?.abort()} />
 <main>
   <h1>{site.name}</h1>
   <!-- Before the dial, as they say whose numbers those are. -->
@@ -635,7 +636,7 @@
       <p>{dateTime(shown.at)}</p>
       <p class="fine">
         {mine
-          ? [comparison ?? "This is one of your earlier tests.", crowded.has(shown.at) && CROWDED, unsure.hidden.has(shown.at) && HIDDEN].filter(Boolean).join(" ")
+          ? [comparison ?? "This is one of your earlier tests.", crowded.has(shown.at) && CROWDED, unsure.hidden.has(shown.at) && HIDDEN, unsure.shared.has(shown.at) && `${SHARED}.`].filter(Boolean).join(" ")
           : "Someone sent you this result. It describes their connection, not yours, and links can be edited, so it isn't proof."}
       </p>
       <button class="quiet" onclick={() => { clearLink(); main?.focus(); }}>Close this result</button>
@@ -670,7 +671,7 @@
     <p class="fine">
       {#if result && !opened}
         {#if shown && crowded.has(shown.at)}{CROWDED}{/if}
-        {#if shared}This site's setup put the whole test on one connection, so fast speeds may read low{site.busyPing ? " and busy ping high" : ""}.{/if}
+        {#if shared}{SHARED}{site.busyPing ? " and busy ping high." : "."}{/if}
         {#if wasHidden}{HIDDEN}{/if}
       {:else if !running && !result && each === null}
         Fast connections can use several GB of data per test.
@@ -771,7 +772,7 @@
       <p id="group-tests">Look back</p>
       <div class="cards">
         {@render tool("history", { news: historyNews(history) }, tests)}
-        {#if history.length > 0 || found}{@render tool("times", { news: timesNews(history, crowded) }, times)}{/if}
+        {#if history.length > 0 || found}{@render tool("times", { news: timesNews(history, crowded, unsure) }, times)}{/if}
         {@render tool("move", states.move, move)}
       </div>
     </div>

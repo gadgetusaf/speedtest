@@ -1,4 +1,4 @@
-import type { Crowded } from "./crowded.ts";
+import type { Crowded, Unsure } from "./crowded.ts";
 import { dropouts, type Watch } from "./drops.ts";
 import { type Found, realOutages, since } from "./finder.ts";
 import { dateTime } from "./format.ts";
@@ -78,8 +78,8 @@ export function historyNews(entries: Entry[]): string {
   const last = entries[0];
   return last ? `${cap(count(entries.length, "test"))}, the latest on ${dateTime(last.at)}` : "The tests you run are listed here";
 }
-export function timesNews(entries: Entry[], crowded: Crowded): string {
-  const { enough, brief } = slowTimes(entries, crowded);
+export function timesNews(entries: Entry[], crowded: Crowded, unsure?: Unsure): string {
+  const { enough, brief } = slowTimes(entries, crowded, unsure);
   return `${enough ? brief : "Slow times of day and months, once there are enough tests"}. With a report for your provider`;
 }
 export function monitorNews(watches: Watch[], watching: boolean): string {

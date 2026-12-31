@@ -4,7 +4,7 @@
   import { anyAtLimit } from "./limit.ts";
   import { dropouts, lasted, type Watch, watchText } from "./drops.ts";
   import { faultText, type Found, lowTests, providerOutages, providerTroubles, providerUse, since, testNote, testsText } from "./finder.ts";
-  import { alone, type Crowded, isUnsure, SURE, type Unsure } from "./crowded.ts";
+  import { alone, type Crowded, isUnsure, SURE, surest, type Unsure } from "./crowded.ts";
   import HoursChart from "./HoursChart.svelte";
   import { slowTimes, soFar } from "./hours.ts";
   import { LOW_SHARE, type Plan } from "./plan.ts";
@@ -27,11 +27,11 @@
   const names = $derived([...new Set(entries.flatMap((e) => e.name ?? []))].sort());
   const name = $derived(names.includes(chosen) ? chosen : ""); // it may have been renamed
   const picked = $derived(name ? entries.filter((e) => e.name === name) : entries);
-  const times = $derived(slowTimes(picked, crowded));
-  const progress = $derived(times.enough ? "" : soFar(picked, crowded));
+  const times = $derived(slowTimes(picked, crowded, unsure));
+  const progress = $derived(times.enough ? "" : soFar(picked, crowded, unsure));
   const kept = $derived(alone(picked, crowded));
   const left = $derived(picked.length - kept.length);
-  const months = $derived(trend(picked, crowded));
+  const months = $derived(trend(picked, crowded, unsure));
   const inReport = $derived(made ? within(picked, days, made) : []);
   /** The names, if there is more than one kind of test. */
   function mixedNames(es: Entry[]): string[] {
@@ -55,7 +55,7 @@
   const judged = $derived(telling(inReport, crowded, unsure));
   const lines = $derived(judged.length ? summarize(judged, plan) : []);
   const claim = $derived(planSummary(lines, judged.length));
-  const reportTimes = $derived(slowTimes(inReport, crowded));
+  const reportTimes = $derived(slowTimes(inReport, crowded, unsure));
   const pct = (n: number) => `${Math.round(n * 100)}%`;
   const zone = $derived(made && Intl.DateTimeFormat().resolvedOptions().timeZone); // it changes when a laptop travels
 
@@ -159,7 +159,7 @@
       <h4>Time of day</h4>
       <!-- How many tests it takes is for the visitor, not for the provider. -->
       <p class={{ screen: !reportTimes.enough }}>{reportTimes.text}</p>
-      <HoursChart entries={alone(inReport, crowded)} table={false} />
+      <HoursChart entries={surest(alone(inReport, crowded), unsure)} table={false} />
       {#if watched.length}
         <h4>Dropouts</h4>
         <p>{watchText(watched)}{#if own.length}{" "}{own.length} more {own.length === 1 ? "is" : "are"} left out ({lasted(own.reduce((t, d) => t + d.end - d.start, 0))} in total), as this device itself had no network then.{/if}</p>

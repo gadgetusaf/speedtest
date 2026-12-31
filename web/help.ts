@@ -58,6 +58,9 @@ export interface Seen {
   vpnOff: boolean;
   paused: boolean;
   crowded: boolean;
+  /** Why it may read low otherwise. */
+  hidden?: boolean;
+  shared?: boolean;
 }
 
 export type Msg =
@@ -65,7 +68,7 @@ export type Msg =
   | { t: "live"; phase: Phase; value: number }
   /** No test is running; `failed` if the last one didn't finish. */
   | { t: "still"; failed: boolean }
-  | { t: "result"; entry: string; place: Place; vpnOff: boolean; paused: boolean; crowded: boolean }
+  | { t: "result"; entry: string; place: Place; vpnOff: boolean; paused: boolean; crowded: boolean; hidden?: true; shared?: true }
   /** The button of step `n` was pressed, and its test is over if it has one. */
   | { t: "did"; n: number }
   | { t: "step"; n: number; step: StepName };
@@ -104,15 +107,17 @@ export function readMsgs(from: Role, text: string): Msg[] | null {
     if (typeof m !== "object" || m === null) return false;
     const { t, ...rest } = m as Record<string, unknown>;
     const rules = typeof t === "string" && Object.hasOwn(RULES[from], t) ? RULES[from][t]! : null;
+    // Only sent if true, as older pages don't know them.
+    if (t === "result") for (const k of ["hidden", "shared"]) if (rest[k] === true) delete rest[k];
     return rules !== null && Object.keys(rules).length === Object.keys(rest).length && Object.entries(rules).every(([k, right]) => Object.hasOwn(rest, k) && right(rest[k]));
   });
   return ok ? (all as Msg[]) : null;
 }
 
-export const toMsg = (s: Seen): Msg => ({ t: "result", entry: encode(s.entry), place: s.place, vpnOff: s.vpnOff, paused: s.paused, crowded: s.crowded });
+export const toMsg = (s: Seen): Msg => ({ t: "result", entry: encode(s.entry), place: s.place, vpnOff: s.vpnOff, paused: s.paused, crowded: s.crowded, ...(s.hidden && { hidden: true }), ...(s.shared && { shared: true }) });
 export function fromMsg(m: Msg & { t: "result" }): Seen {
-  const { place, vpnOff, paused, crowded } = m;
-  return { entry: packed(m.entry)!, place, vpnOff, paused, crowded };
+  const { place, vpnOff, paused, crowded, hidden, shared } = m;
+  return { entry: packed(m.entry)!, place, vpnOff, paused, crowded, ...(hidden && { hidden }), ...(shared && { shared }) };
 }
 /** Adds one, or replaces the same one: they come again when the two meet anew. */
 export const add = (seen: Seen[], s: Seen): Seen[] => [...seen.filter((x) => x.entry.at !== s.entry.at), s].slice(-MOST);
@@ -131,7 +136,7 @@ function compared(seen: Seen[]) {
 /** Wi-Fi or provider? `need` says what is still missing. */
 export function helpVerdict(seen: Seen[]): { verdict: WifiVerdict | null; need: string } {
   const { far, near, cable, changed } = compared(seen);
-  const verdict = wifiVerdict(near.map((s) => s.entry.result), far.map((s) => s.entry.result), { ...NEW_CHECK, cable, room: "The usual spot" }, NO_PLAN, [...near, ...far].some((s) => s.crowded));
+  const verdict = wifiVerdict(near.map((s) => s.entry.result), far.map((s) => s.entry.result), { ...NEW_CHECK, cable, room: "The usual spot" }, NO_PLAN, [...near, ...far].some((s) => s.crowded), { hidden: [...near, ...far].some((s) => s.hidden), shared: [...near, ...far].some((s) => s.shared) });
   if (verdict) return { verdict: { ...verdict, notes: verdict.notes.filter((n) => n !== ASK_PLAN) }, need: "" };
   const have = `${Math.min(near.length, EACH)} of ${EACH} ${cable ? "on a cable" : "beside the router"}, ${far.length} of ${EACH} at the usual spot`;
   const old = changed ? " Tests from before the last change at their home don't count." : "";

@@ -14,13 +14,14 @@ const (
 	every      = 2 * time.Second
 	everyDown  = time.Second // during an outage, to time its end
 	asleep     = 10 * time.Second
+	slowDisk   = time.Second
 	waking     = time.Minute      // time to get online after starting or sleep
 	sixAlone   = 15 * time.Second // time for IPv4 to come too, before it watches only IPv6
 	slowChecks = 20 * time.Second
 	rediscover = 10 * time.Minute
 	dozing     = 5 * time.Second // the network may go this long before the computer sleeps
 	restart    = 5 * time.Minute // for a router to get the line back up after it answers again
-	restarted  = 5               // checks without a router that make it a restart
+	restarted  = 5 * time.Second // this long without a router makes it a restart
 )
 
 // fault is where an outage happened.
@@ -126,8 +127,8 @@ type open struct {
 	votes   map[fault]int
 	offline int // checks in which this computer had no network
 	vpn     bool
-	// How many checks in a row blamed the home first, and when one no longer did.
-	homeFirst int
+	// If the checks blamed the home first, and when one no longer did.
+	homeFirst bool
 	past      time.Time
 	// If a public name service still answered, once that is known.
 	elsewhere chan bool
@@ -141,7 +142,7 @@ func (o *open) vote(f fault, now time.Time) {
 		return
 	}
 	if f == atHome {
-		o.homeFirst++
+		o.homeFirst = true
 	} else {
 		o.past = now
 	}
@@ -150,7 +151,7 @@ func (o *open) vote(f fault, now time.Time) {
 // restarting means the router was gone, came back, and then needed a while to get
 // online. That isn't the provider's doing.
 func (o *open) restarting() bool {
-	return o.homeFirst >= restarted && !o.past.IsZero() && o.last.Sub(o.past) < restart
+	return o.homeFirst && !o.past.IsZero() && o.past.Sub(o.start) >= restarted && o.last.Sub(o.past) < restart
 }
 
 // lost is when the last ping without an answer left, before the one at `back` that got one.
@@ -363,10 +364,14 @@ func (w *watcher) write(save func()) {
 }
 
 func (w *watcher) round(ctx context.Context, start time.Time) {
-	begun := clock()                        // about start, but only what passes from here on matters
-	gap := start.Sub(w.lastRun) - w.writing // a slow disk isn't sleep
+	begun := clock() // about start, but only what passes from here on matters
+	gap := start.Sub(w.lastRun)
+	slept := gap
+	if w.writing > slowDisk { // which isn't sleep
+		slept -= w.writing
+	}
 	w.writing = 0
-	if gap > asleep || gap < -asleep { // asleep, or the clock was changed
+	if slept > asleep || gap < -asleep { // asleep, or the clock was changed
 		if gap > 0 {
 			w.forgetDozing()
 		}
@@ -383,6 +388,9 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 	w.turn++
 
 	s := w.look(w.down != nil)
+	if w.down != nil && s.public && clock().Sub(start) > asleep {
+		return // it slept while it looked. The next round sees the gap, which was no outage
+	}
 	one, first, asked := s, s.public, s.asked
 	if !first && w.down == nil {
 		slept := func() bool { return clock().Sub(start) > asleep }
@@ -432,13 +440,19 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 	if s.public {
 		w.four, w.six = !s.net.six, s.net.six
 	}
+	// An answer that took over a second came late, and wasn't lost: something fills the line.
+	// Lookups and the site don't get through in time then either, so they aren't judged.
+	late := !first && w.down == nil && s.public && s.rtt >= pingWait
+	if late {
+		one.public, one.rtt, one.asked = true, s.rtt, asked
+	}
 	// Our own speed test fills the line, so pings get slow or lost, and routers and lookups
 	// answer late. That is neither trouble nor a habit, so these rounds don't count for any.
 	ours := w.down == nil && w.beside != nil && w.beside.ours.during(start, clock())
 	if s.public && w.down == nil && !ours {
 		w.publics[asked].add(first)
 	}
-	w.count(start, max(0, gap), s, !ours && !first && s.public && !w.publics[asked].silent())
+	w.count(start, max(0, gap), s, !ours && !late && !first && s.public && !w.publics[asked].silent())
 	if s.public && w.down == nil && !ours {
 		w.time(one)
 		if w.beside != nil && w.beside.meter != nil && one.public {
@@ -469,6 +483,7 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 		}
 		if s.net.offline {
 			w.down.offline++
+			w.four = false // it may come back on another network, without IPv4
 		}
 		w.down.vpn = w.down.vpn || s.net.vpn
 	} else {
@@ -491,7 +506,7 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 				w.provider.add(s.provider)
 			}
 		}
-		if ours {
+		if ours || late {
 			w.pauseSlow(start)
 			w.names.forget()
 		} else {

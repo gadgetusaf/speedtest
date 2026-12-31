@@ -9,7 +9,6 @@ import (
 	"io"
 	"maps"
 	"net/http"
-	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -83,12 +82,7 @@ func (l *links) sweep(now time.Time) {
 			return nil
 		})
 	}
-	// A damaged file still holds results. It was last written before it was set aside,
-	// so by then all of them are over.
-	damaged := l.path + ".damaged"
-	if s, err := os.Stat(damaged); err == nil && !now.UTC().Before(s.ModTime().UTC().AddDate(0, 0, l.days)) {
-		os.Remove(damaged)
-	}
+	l.dropDamaged(now, l.days)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	maps.DeleteFunc(l.buckets, func(c string, _ bucket) bool { return refill(l.buckets, c, linksPerHour, now).tokens >= linksPerHour })

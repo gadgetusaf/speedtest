@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -253,6 +254,9 @@ func readNetwork(s string) netip.Prefix {
 	p, err := netip.ParsePrefix(s)
 	if err != nil {
 		return netip.Prefix{}
+	}
+	if p.Addr().Is4In6() && p.Bits() >= 96 { // the same addresses, as they are compared
+		p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
 	}
 	return p.Masked()
 }
@@ -638,12 +642,15 @@ func (a *admin) csv(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// Where a comma marks decimals, a spreadsheet may start a new cell at each semicolon.
+var hiddenFormula = regexp.MustCompile(`([;,\t])([=+@-])`)
+
 // cell is text that a spreadsheet won't run as a formula.
 func cell(s string) string {
 	if s != "" && strings.ContainsRune("=+-@\t\r", rune(s[0])) {
-		return "'" + s
+		s = "'" + s
 	}
-	return s
+	return hiddenFormula.ReplaceAllString(s, "$1'$2")
 }
 
 // target is what to delete: one record, or all from an address.

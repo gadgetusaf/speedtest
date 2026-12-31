@@ -77,7 +77,7 @@ type alerts struct {
 func openAlerts(dir string, say func(string, ...any)) *alerts {
 	a := &alerts{dir: dir, say: say, visit: visit}
 	a.reload()
-	if !a.on {
+	if !a.on && a.problem == "" {
 		return a
 	}
 	b, err := readSmall(filepath.Join(dir, queueName))
@@ -247,8 +247,8 @@ func (a *alerts) reload() {
 		} else {
 			if problem == "" {
 				a.say("Outage alerts are off.")
-			}
-			a.q, a.saved = alertQueue{}, ""
+				a.q, a.saved = alertQueue{}, ""
+			} // or they may only be unreadable for a moment, and what waits is still to be sent
 		}
 	}
 	if !a.on && problem == "" {

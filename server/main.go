@@ -146,7 +146,7 @@ func main() {
 		Protocols:         protocols,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       60 * time.Second,
-		MaxHeaderBytes:    16 << 10,
+		MaxHeaderBytes:    8 << 10,
 	}
 
 	if private != nil {
@@ -168,7 +168,7 @@ func main() {
 	stop, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	failed := make(chan error, 1)
-	go func() { failed <- srv.Serve(public) }()
+	go func() { failed <- srv.Serve(newDoor(public, c)) }()
 	log.Printf("listening on %s", siteAt(public.Addr(), ""))
 	select {
 	case err := <-failed:
@@ -185,13 +185,14 @@ func main() {
 		log.Print("stopped with requests still running")
 	}
 	<-ended // Shutdown doesn't wait for it, and the log needs the tests it cut off
-	c.Log.close(time.Second)
-	c.Homes.close()
+	// The log comes last, as it can take seconds, and Docker is about to lose patience.
 	close(keeping)
 	select {
 	case <-kept:
-	case <-time.After(500 * time.Millisecond): // Docker is about to lose patience
+	case <-time.After(500 * time.Millisecond):
 	}
+	c.Homes.close()
+	c.Log.close(time.Second)
 }
 
 // listen reads an empty address as port 80, as Go's own server does.
@@ -290,6 +291,7 @@ func (c *Config) sweepData(now time.Time) {
 	c.Links.sweep(now)
 	if c.Log != nil && c.Names != nil {
 		c.Names.sweep(c.Log.oldest(now))
+		c.Names.dropDamaged(now, max(1, c.Log.days))
 	}
 }
 

@@ -94,6 +94,7 @@ type testLog struct {
 	saidAt  atomic.Int64 // when trouble was last reported, in Unix seconds
 
 	files sync.Mutex // held while files change; reading needs no lock
+	ahead time.Time  // since when there are days that are still to come; held like the files
 
 	mu           sync.Mutex
 	closed       bool
@@ -447,8 +448,20 @@ func (l *testLog) expire(now time.Time) {
 	l.files.Lock()
 	defer l.files.Unlock()
 	l.dropCopies()
-	for _, f := range l.list() {
-		if f.day < l.oldest(now) {
+	days := l.list()
+	// Days still to come were written by a clock that was wrong. Or it is wrong now, as after
+	// starting without a battery, so they get a day.
+	latest, future := now.UTC().AddDate(0, 0, 1).Format(time.DateOnly), false
+	for _, f := range days {
+		future = future || f.day > latest
+	}
+	if !future {
+		l.ahead = time.Time{}
+	} else if l.ahead.IsZero() {
+		l.ahead = now
+	}
+	for _, f := range days {
+		if f.day < l.oldest(now) || f.day > latest && now.Sub(l.ahead) > 24*time.Hour {
 			if err := os.Remove(l.path(f.day)); err != nil {
 				log.Printf("a day of the test log couldn't be deleted: %v", err)
 			}
@@ -460,10 +473,12 @@ func (l *testLog) expire(now time.Time) {
 func (l *testLog) makeRoom(now time.Time) {
 	fs := l.list()
 	total := int64(0)
-	for _, f := range fs {
-		total += f.size
-	}
 	today := now.UTC().Format(time.DateOnly)
+	for _, f := range fs {
+		if f.day <= today { // the others go anyway
+			total += f.size
+		}
+	}
 	for _, f := range fs {
 		if total <= l.maxBytes || f.day >= today {
 			return
@@ -553,7 +568,7 @@ func removeFrom(path string, match func(record) bool) (removed int, err error) {
 	hit := false
 	if err := readLines(path, func(line []byte) (bool, error) {
 		var r record
-		hit = json.Unmarshal(line, &r) == nil && match(r)
+		hit = json.Unmarshal(line, &r) != nil || match(r)
 		return !hit, nil
 	}); err != nil || !hit {
 		return 0, err
@@ -580,7 +595,7 @@ func removeFrom(path string, match func(record) bool) (removed int, err error) {
 	err = cmp.Or(err, f.Sync())
 	err = cmp.Or(err, f.Close())
 	if err == nil {
-		err = os.Rename(path+".new", path)
+		err = moveOver(path)
 	}
 	if err != nil {
 		return 0, err

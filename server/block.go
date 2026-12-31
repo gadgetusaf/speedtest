@@ -63,6 +63,7 @@ func (b *blocks) remove(p string) error {
 func (b *blocks) sweep(now time.Time) {
 	if b != nil {
 		b.drop(func(_ string, x block) bool { return !now.Before(x.Until) })
+		b.dropDamaged(now, maxBlockDays)
 	}
 }
 

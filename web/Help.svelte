@@ -170,7 +170,7 @@
   }));
   onDestroy(() => line?.leave());
 
-  const conditions = (s: Seen) => [s.vpnOff && "VPN off", s.paused && "other downloads paused", s.crowded && "other tests ran on this server, so it may read low"].filter(Boolean).join(", ");
+  const conditions = (s: Seen) => [s.vpnOff && "VPN off", s.paused && "other downloads paused", s.crowded && "other tests ran on this server, so it may read low", s.hidden && "their page was in the background, so it may read low", s.shared && "all on one connection, so it may read low"].filter(Boolean).join(", ");
 </script>
 
 <div bind:this={box} tabindex="-1">

@@ -28,8 +28,18 @@ Built December 30, 2026. The owner gave a free hand to make the page better. No 
   data for more than 35 seconds is cut off once a daily limit is used up; ours need 32 at most.
 - **`TRUSTED_PROXIES`** says whose `X-Forwarded-For` counts. Without it, whoever connects is believed, as before.
 - **Tests in a background tab or over one connection** are remembered, and no longer count against anyone if there
-  are better ones. The Wi-Fi check, the device comparison and the guide give no blame from them alone.
+  are better ones. The Wi-Fi check, the device comparison and the guide give no blame from them alone. Times of day
+  and months are only compared among tests of one kind, and a helper hears of it too.
 - **The finder** waits 3 seconds, not 1, before it calls silence an outage, so a full upload isn't one.
+
+A second, deeper look found these:
+
+- **Messages to phones** never left the Docker image, which had no root certificates. The failure also hid a silent home.
+- **Open connections** have a limit: 3,000, and 500 from one visitor's own address. One computer could fill the memory.
+- **Deleting** now reaches damaged files, half-written log lines and days dated in the future.
+- **The finder** no longer counts sleep as part of an outage, nor splits one when the disk is slow. It keeps its results
+  when the clock starts years ahead. A full line no longer counts as lost pings, as trouble with names or as a site
+  that is down, unless answers take over 3 seconds.
 
 ## What stays true
 

@@ -63,10 +63,10 @@ type speedTest struct {
 	// seems to have company.
 	sent, received atomic.Int64
 	sockets        atomic.Bool
-	moved          atomic.Int64  // when data last moved: nanoseconds since start
-	second         atomic.Int64  // the last one in which data moved, from 1
-	seconds        atomic.Int64  // how many there were
-	used           *atomic.Int64 // what its client moved today; nil without that limit
+	moved          atomic.Int64                 // when data last moved: nanoseconds since start
+	second         atomic.Int64                 // the last one in which data moved, from 1
+	seconds        atomic.Int64                 // how many there were
+	used           atomic.Pointer[atomic.Int64] // what its client moved today; nil without that limit
 	// The server's totals when it began.
 	sentBefore, receivedBefore int64
 	// Guarded by registry.mu.
@@ -156,7 +156,8 @@ func (g *registry) beginFor(who visitor, now time.Time) (string, *refusal) {
 	rand.Read(raw)
 	id := hex.EncodeToString(raw)
 	over, end := context.WithCancel(context.Background())
-	g.tests[id] = &speedTest{client: client, who: who, start: now, over: over, end: end, seen: now, used: used, sentBefore: g.sent.Load(), receivedBefore: g.received.Load()}
+	g.tests[id] = &speedTest{client: client, who: who, start: now, over: over, end: end, seen: now, sentBefore: g.sent.Load(), receivedBefore: g.received.Load()}
+	g.tests[id].used.Store(used)
 	g.started.Add(1)
 	return id, nil
 }
@@ -225,8 +226,8 @@ func (g *registry) moving(t *speedTest, n int64) {
 	}
 	at := time.Since(t.start)
 	t.moved.Store(int64(at))
-	if t.used != nil {
-		t.used.Add(n)
+	if used := t.used.Load(); used != nil {
+		used.Add(n)
 	}
 	// Several transfers get here at once, but each second counts for one of them.
 	last, second := t.second.Load(), int64(at/time.Second)+1
@@ -240,8 +241,17 @@ func (g *registry) moving(t *speedTest, n int64) {
 func (g *registry) endLong(t *speedTest, now time.Time) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	all := g.limits.DailyBytes > 0 && g.today(now) >= g.limits.DailyBytes
-	if !all && (t.used == nil || t.used.Load() < g.limits.VisitorBytes) {
+	today := g.today(now)
+	all := g.limits.DailyBytes > 0 && today >= g.limits.DailyBytes
+	used := t.used.Load()
+	if used != nil && g.used[t.client] != used { // a new day began, or another test of theirs began it
+		if used = g.used[t.client]; used == nil {
+			used = new(atomic.Int64)
+			g.used[t.client] = used
+		}
+		t.used.Store(used)
+	}
+	if !all && (used == nil || used.Load() < g.limits.VisitorBytes) {
 		return
 	}
 	maps.DeleteFunc(g.tests, func(_ string, other *speedTest) bool { return other == t })
@@ -436,7 +446,11 @@ func (a *api) trusts(r *http.Request) bool {
 		return a.trustProxy
 	}
 	from, _ := clientAddress(r, false)
-	return slices.ContainsFunc(a.proxies, func(p netip.Prefix) bool { return p.Contains(from) })
+	return trusted(a.proxies, from)
+}
+
+func trusted(list []netip.Prefix, ip netip.Addr) bool {
+	return slices.ContainsFunc(list, func(p netip.Prefix) bool { return p.Contains(ip) })
 }
 
 // readProxies reads addresses and ranges with commas or spaces between them.

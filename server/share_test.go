@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bytes"
+	"log"
 	"net/http/httptest"
 	"net/netip"
+	"os"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -166,6 +169,59 @@ func TestBlockingOneIPv6AddressOffersItsHome(t *testing.T) {
 	} {
 		if got := wholeHome(given); got != want {
 			t.Errorf("%q: got %q, want %q", given, got, want)
+		}
+	}
+}
+
+func TestANewDayIsANewShare(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		time.Sleep(24*time.Hour - 20*time.Second)
+		g := newRegistry(Limits{VisitorBytes: 1000})
+		id, _ := g.begin("a", time.Now())
+		x := g.find(id, time.Now())
+		g.countSent(x, 1000)
+		cut := 0
+		for i := 1; i <= 60 && cut == 0; i++ {
+			time.Sleep(time.Second)
+			if g.countSent(x, 1); x.over.Err() != nil {
+				cut = i
+			}
+		}
+		if cut != 0 {
+			t.Errorf("cut after %d seconds for yesterday's data", cut)
+		}
+		if used := g.used["a"]; used == nil || used.Load() < 20 {
+			t.Error("the new day's data isn't counted")
+		}
+		g.countSent(x, 1000)
+		time.Sleep(time.Second)
+		g.countSent(x, 1)
+		if x.over.Err() == nil {
+			t.Error("not cut for today's data")
+		}
+	})
+}
+
+func TestAMappedRangeIsTheSameRange(t *testing.T) {
+	for given, want := range map[string]string{"::ffff:172.20.0.0/112": "172.20.0.0/16", "::ffff:172.20.0.5": "172.20.0.5/32", "2001:db8::1/64": "2001:db8::/64"} {
+		if got := readNetwork(given).String(); got != want {
+			t.Errorf("%s: got %s, want %s", given, got, want)
+		}
+	}
+}
+
+func TestATrustedProxyWithoutTheHeaderIsReported(t *testing.T) {
+	var b bytes.Buffer
+	log.SetOutput(&b)
+	defer log.SetOutput(os.Stderr)
+	proxies, _ := readProxies("172.20.0.5")
+	a := &api{trustProxy: true, proxies: proxies, registry: newRegistry(Limits{PerHour: 1})}
+	r := httptest.NewRequest("POST", "/api/test", nil)
+	for _, from := range []string{"203.0.113.7:1", "172.20.0.5:1"} {
+		r.RemoteAddr = from
+		a.checkProxy(r)
+		if told := strings.Contains(b.String(), "without X-Forwarded-For"); told != (from == "172.20.0.5:1") {
+			t.Errorf("%s: %q", from, b.String())
 		}
 	}
 }

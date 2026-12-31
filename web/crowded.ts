@@ -21,6 +21,9 @@ export function surest(es: Entry[], u: Unsure = SURE): Entry[] {
   return sure.length ? sure : es;
 }
 
+/** Both kinds apart, the sure ones first. To compare times, only tests of one kind will do. */
+export const kinds = (es: Entry[], u: Unsure = SURE): Entry[][] => [es.filter((e) => !isUnsure(e.at, u)), es.filter((e) => isUnsure(e.at, u))];
+
 export type MarkName = "crowded" | keyof Unsure;
 const KEY = (name: MarkName) => `speedtest.${name}`;
 type Store = Pick<Storage, "getItem" | "setItem">;

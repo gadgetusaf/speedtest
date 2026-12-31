@@ -47,10 +47,20 @@ func writeBytes(path string, b []byte) error {
 	err = cmp.Or(err, f.Sync())
 	err = cmp.Or(err, f.Close())
 	if err == nil {
-		err = os.Rename(path+".new", path)
+		err = moveOver(path)
 	}
 	if err != nil {
 		os.Remove(path + ".new")
+	}
+	return err
+}
+
+// moveOver puts the new file in the old one's place, also for a power cut that comes next.
+func moveOver(path string) error {
+	err := os.Rename(path+".new", path)
+	if d, e := os.Open(filepath.Dir(path)); err == nil && e == nil {
+		d.Sync() // Windows can't, and the file is there anyway
+		d.Close()
 	}
 	return err
 }
@@ -127,6 +137,15 @@ func (s *saved[V]) drop(over func(string, V) bool) {
 	}
 	if any {
 		s.change(func(m map[string]V) error { maps.DeleteFunc(m, over); return nil })
+	}
+}
+
+// dropDamaged deletes a file that was set aside, once all in it is over. It was last written
+// before that, so then it counts from there.
+func (s *saved[V]) dropDamaged(now time.Time, days int) {
+	damaged := s.path + ".damaged"
+	if f, err := os.Stat(damaged); err == nil && !now.UTC().Before(f.ModTime().UTC().AddDate(0, 0, days)) {
+		os.Remove(damaged)
 	}
 }
 

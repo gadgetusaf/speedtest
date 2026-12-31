@@ -352,6 +352,11 @@ func (a *api) deleteHome(w http.ResponseWriter, r *http.Request) {
 	known := h.all[id] != nil
 	h.mu.Unlock()
 	if homeNumber.MatchString(id) && !known {
+		// Its file may have been damaged. Nobody else knows the number.
+		if err := h.removeLeft(id); err != nil {
+			notSaved(w)
+			return
+		}
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}

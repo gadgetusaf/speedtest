@@ -11,8 +11,12 @@ import (
 
 // A disk that takes long to save isn't a computer that sleeps, which would end the outage.
 func TestASlowDiskDoesntSplitAnOutage(t *testing.T) {
-	was := settle
-	t.Cleanup(func() { settle = was })
+	was, watch := settle, stopwatch
+	t.Cleanup(func() { settle, stopwatch = was, watch })
+	stopwatch = func() func() time.Duration { // Windows' own doesn't know the time in here
+		begun := time.Now()
+		return func() time.Duration { return time.Since(begun) }
+	}
 	synctest.Test(t, func(t *testing.T) {
 		begun, stalls := time.Now(), 0
 		settle = func(*os.File) error {

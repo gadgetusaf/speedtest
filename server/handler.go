@@ -150,10 +150,14 @@ func (a *api) checkProxy(r *http.Request) {
 			log.Print("warning: requests come through a proxy but -trust-proxy is off, so the test log and the block list only see the proxy's address, and one block could keep everyone out")
 		})
 	// With a list of proxies, whoever comes past them can't fake anything.
-	case a.trustProxy && len(a.proxies) == 0 && !forwarded && (a.limits.PerHour > 0 || a.limits.VisitorBytes > 0 || a.blocks != nil || a.log != nil):
+	case a.trustProxy && a.trusts(r) && !forwarded && (a.limits.PerHour > 0 || a.limits.VisitorBytes > 0 || a.blocks != nil || a.log != nil):
 		// Someone trying it out on the same computer is no reason to worry.
 		if ip, _ := clientAddress(r, false); ip.IsValid() && !ip.IsLoopback() {
 			a.warnProxy.Do(func() {
+				if len(a.proxies) > 0 {
+					log.Print("warning: an address in -trusted-proxies sent a request without X-Forwarded-For, so all its visitors may share one limit. If it is your proxy, it must add that header")
+					return
+				}
 				log.Print("warning: a visitor came without X-Forwarded-For but -trust-proxy is on, so visitors may be able to fake their address. If there is no proxy, set -trust-proxy=false; if there is one, it must add that header")
 			})
 		}

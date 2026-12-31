@@ -97,7 +97,7 @@ func end() error {
 		return err
 	}
 	// It has no window to close. At most a minute of results is lost.
-	exec.Command("taskkill", "/F", "/IM", filepath.Base(program)).Run()
+	exec.Command("taskkill", "/F", "/IM", filepath.Base(program), "/FI", fmt.Sprintf("PID ne %d", os.Getpid())).Run()
 	if err := free(program); err != nil || !elevated() {
 		return err
 	}
