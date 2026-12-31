@@ -555,6 +555,7 @@
   const failText = (e: unknown) =>
     e instanceof RefusedError ? refusalText(e.refusal)
     : e instanceof LoadError ? "The test couldn't start. The site may have been updated since you opened it, so reload the page and try again."
+    : e instanceof TypeError ? "The test couldn't finish. Check your connection and try again." // the browser's own words help nobody
     : `The test couldn't finish (${(e as Error).message}). Check your connection and try again.`;
 
   /** Compares one download with several, and shows it below the results. */

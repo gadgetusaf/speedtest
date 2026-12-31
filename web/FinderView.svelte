@@ -98,28 +98,28 @@
   <p class="note">Gray lines show when it was watching.{#if bad.length}{" "}Position and color show where: {#each SIDES as s (s.side)}<span class="key">{@render mark(s.side)}{s.name}{s.side === "home" ? " (upper half)" : s.side === "provider" ? " (lower half)" : " (thin, in the middle)"}</span>{" "}{/each}{/if}</p>
 {/if}
 {#if events.length}
-  <table>
+  <div class="scroll"><table>
     <thead><tr><th scope="col">Started</th><th scope="col">Where the problem was</th><th scope="col">Lasted</th></tr></thead>
     <tbody>
       {#each all ? events : events.slice(0, FIRST) as o (o.start + o.fault)}
         <tr><th scope="row">{dateTime(o.start)}</th><td>{@render mark(sideOf(o))}{faultText(o)}</td><td>{lasted(o.end - o.start)}</td></tr>
       {/each}
     </tbody>
-  </table>
+  </table></div>
   {#if events.length > FIRST}<button class="quiet" onclick={() => (all = !all)}>{all ? `Show latest ${FIRST}` : `Show all ${events.length}`}</button>{/if}
 {/if}
 {#each slow as line (line)}<p class="line">{line}</p>{/each}
 {#if bad.length}
   <details>
     <summary>Hours with lost or slow pings</summary>
-    <table>
+    <div class="scroll"><table>
       <thead><tr><th scope="col">Hour from</th><th scope="col">Where the problem was</th><th scope="col">Pings</th></tr></thead>
       <tbody>
         {#each bad.slice(0, LISTED) as h (h.at + h.what)}
           <tr><th scope="row">{dateTime(h.at)}</th><td>{@render mark(h.side)}{placeText(h.place).replace(/^./, (c) => c.toUpperCase())}</td><td>{pct(h.share)} {h.what.split(" ").at(-1)}</td></tr>
         {/each}
       </tbody>
-    </table>
+    </table></div>
     {#if bad.length > LISTED}<p class="note">These are the latest {LISTED} of {bad.length}.</p>{/if}
   </details>
 {/if}
@@ -128,14 +128,14 @@
   <p class="line">{testsText(shown)}</p>
   <details>
     <summary>Speed tests by the finder</summary>
-    <table>
+    <div class="scroll"><table>
       <thead><tr><th scope="col">Started</th><th scope="col" class="num">Down Mbps</th><th scope="col" class="num">Up Mbps</th><th scope="col" class="num">Ping ms</th><th scope="col">Notes</th></tr></thead>
       <tbody>
         {#each tests.slice(0, LISTED) as t (t.at)}
           <tr><th scope="row">{dateTime(t.at)}</th><td class="num">{speed(t.down)}</td><td class="num">{speed(t.up)}</td><td class="num">{ms(t.ping)}</td><td class="why">{testNote(t)}</td></tr>
         {/each}
       </tbody>
-    </table>
+    </table></div>
     {#if tests.length > LISTED}<p class="note">These are the latest {LISTED} of {tests.length}.</p>{/if}
   </details>
 {/if}
@@ -149,7 +149,7 @@
   .sides li { display: flex; flex-direction: column; min-width: 0; padding: 0.625rem 0.75rem; border: 1px solid var(--grid); border-radius: 0.875rem; }
   .sides span { font-size: 0.8125rem; line-height: 1.4; color: var(--ink-2); }
   .sides b { font-size: 1.25rem; font-weight: 600; line-height: 1.4; font-variant-numeric: tabular-nums; }
-  table + button, .plot + .note { margin-bottom: 0.75rem; }
+  .scroll + button, .plot + .note { margin-bottom: 0.75rem; }
   .plot { margin-top: 0.75rem; min-width: 0; }
   svg { display: block; max-width: 100%; }
   text { fill: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
@@ -160,10 +160,11 @@
   rect.other { fill: var(--ink-2); }
   .mark { display: inline-block; height: 1.25em; margin-right: 0.5rem; vertical-align: -0.3em; }
   .line { margin-block: 0.4rem; max-width: 46rem; }
-  .key { white-space: nowrap; margin-right: 0.5rem; }
+  .key { display: inline-block; margin-right: 0.5rem; }
   .key .mark { margin-right: 0.3rem; }
   summary { cursor: pointer; padding-block: 0.625rem; font-size: 0.875rem; }
   table { width: 100%; max-width: 46rem; margin-block: 0.75rem; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  tbody th { overflow-wrap: anywhere; }
   th, td { padding: 0.35rem 0.4rem; text-align: left; font-weight: 400; border-bottom: 1px solid var(--grid); }
   th:first-child { padding-left: 0; }
   th:last-child, td:last-child { text-align: right; white-space: nowrap; }

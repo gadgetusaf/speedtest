@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { once } from "./twice.ts";
   import { download, drawCard } from "./card.ts";
   import { dateTime, fileStamp } from "./format.ts";
   import { deleteLink, linkFor, LINKS_KEY, makeLink } from "./links.ts";
@@ -126,7 +127,7 @@
   <button class="quiet" onclick={saveImage}>{@render icon(ICONS.image)}Save image</button>
   <!-- One button that is never off, so that the keyboard doesn't lose its place. -->
   {#if short || site.linkDays}
-    <button class="quiet" aria-disabled={busy} onclick={() => { if (!busy) void (short ? drop() : shorten()); }}>{@render icon(short ? ICONS.drop : ICONS.short)}{short ? "Delete short link" : "Make a short link"}</button>
+    <button class="quiet" aria-disabled={busy} onclick={once(() => { if (!busy) void (short ? drop() : shorten()); })}>{@render icon(short ? ICONS.drop : ICONS.short)}{short ? "Delete short link" : "Make a short link"}</button>
   {/if}
 </div>
 {#if showLink}

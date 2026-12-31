@@ -98,7 +98,7 @@
 <style>
   .note { font-size: 0.875rem; color: var(--ink-2); max-width: 46rem; }
   .row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin-block: 0.75rem; }
-  label { display: inline-flex; align-items: center; gap: 0.6rem; font-size: 0.875rem; color: var(--ink-2); }
+  label { display: inline-flex; flex-wrap: wrap; max-width: 100%; align-items: center; gap: 0.6rem; font-size: 0.875rem; color: var(--ink-2); }
   select { min-height: 2.5rem; padding: 0.4rem 0.6rem; font: inherit; font-size: 1rem; color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 0.5rem; }
   .undo { min-height: 2.5rem; padding: 0.2rem 0.4rem; border: 0; background: none; font: inherit; color: var(--ink); text-decoration: underline; cursor: pointer; }
 </style>

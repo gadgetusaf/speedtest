@@ -115,7 +115,7 @@
 
   <details>
     <summary>Show as a table</summary>
-    <table>
+    <div class="scroll"><table>
       <thead><tr><th scope="col">Second</th><th scope="col">Download (Mbps)</th><th scope="col">Upload (Mbps)</th></tr></thead>
       <tbody>
         {#each seconds.slice(1) as s (s)}
@@ -127,11 +127,11 @@
           </tr>
         {/each}
       </tbody>
-    </table>
+    </table></div>
   </details>
 
 <style>
-  .legend { display: flex; gap: 1.25rem; font-size: 0.875rem; color: var(--ink-2); }
+  .legend { display: flex; flex-wrap: wrap; gap: 1.25rem; font-size: 0.875rem; color: var(--ink-2); }
   .legend span, .tip span { display: flex; align-items: center; gap: 0.4rem; }
   i { width: 24px; height: 3px; border-radius: 2px; }
   i.download { background: var(--download); }

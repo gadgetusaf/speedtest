@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -122,12 +123,13 @@ func TestAWaitingAlertSurvivesOneBadRead(t *testing.T) {
 		path, good := filepath.Join(dir, alertName), []byte(`{"address":"https://ntfy.example/x","after":120000}`)
 		os.WriteFile(path, good, 0o600)
 		a := openAlerts(dir, func(string, ...any) {})
-		down, sent := true, 0
+		var up atomic.Bool
+		var sent atomic.Int64
 		a.visit = func(context.Context, string, string) error {
-			if down {
+			if !up.Load() {
 				return errNotHome
 			}
-			sent++
+			sent.Add(1)
 			return nil
 		}
 		ctx, cancel := context.WithCancel(t.Context())
@@ -140,10 +142,10 @@ func TestAWaitingAlertSurvivesOneBadRead(t *testing.T) {
 		time.Sleep(35 * time.Second)
 		os.Remove(path)
 		os.WriteFile(path, good, 0o600)
-		down = false
+		up.Store(true)
 		time.Sleep(time.Hour)
-		if sent != 1 {
-			t.Errorf("sent %d", sent)
+		if n := sent.Load(); n != 1 {
+			t.Errorf("sent %d", n)
 		}
 		cancel()
 		synctest.Wait()

@@ -226,7 +226,7 @@
   fieldset { display: flex; flex-wrap: wrap; gap: 0 1.25rem; margin: 0; padding: 0; border: 0; }
   fieldset:disabled label { color: var(--ink-2); }
   legend { padding: 0; margin-bottom: 0.25rem; }
-  label { display: inline-flex; align-items: center; gap: 0.5rem; min-height: 2.5rem; }
+  label { display: inline-flex; flex-wrap: wrap; max-width: 100%; align-items: center; gap: 0.5rem; min-height: 2.5rem; }
   input[type="radio"] { width: 1.1rem; height: 1.1rem; margin: 0; flex: none; accent-color: var(--accent); }
   .room { flex-wrap: wrap; font-size: 0.875rem; color: var(--ink-2); }
   .room input { width: 13rem; max-width: 100%; min-height: 2.5rem; padding: 0.4rem 0.6rem; font: inherit; font-size: 1rem; color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 0.5rem; }

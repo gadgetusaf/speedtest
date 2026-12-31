@@ -214,10 +214,15 @@
       if (kept) quit(); // one helper at a time
       if (!works) view = { at: "over", text: "This needs the site's secure address, starting with https://.", again: null };
       else if (code) view = { at: "asking", code };
-      else view = { at: "over", text: "That link's code is damaged. Ask for the link again, or type the code under “Help someone”.", again: null };
+      else view = { at: "over", text: "That link's code is damaged. Ask for the link again, or open Tools, then “Help someone”, and type the code there.", again: null };
       void focus(true);
     });
   });
+  /** This card goes, so the focus moves to the main button. */
+  function close() {
+    view = { at: "off" };
+    document.querySelector<HTMLElement>(".meter > button")?.focus();
+  }
   function quit() {
     const old = line;
     finish(ENDED.helped.stopped);
@@ -248,7 +253,7 @@
       <p class="care"><b>Go on only if you know this person and asked for their help.</b> If someone called you out of the blue, press “No”.</p>
       <div class="row">
         <button class="main" onclick={agree}>Let them watch</button>
-        <button class="quiet" onclick={() => (view = { at: "off" })}>No, don't</button>
+        <button class="quiet" onclick={close}>No, don't</button>
       </div>
     {:else if view.at === "on"}
       <div role="status">
@@ -280,7 +285,7 @@
       <p role="status">{view.text}</p>
       <div class="row">
         {#if view.again}<button class="main" onclick={retry}>Try again</button>{/if}
-        <button class="quiet" onclick={() => (view = { at: "off" })}>Close</button>
+        <button class="quiet" onclick={close}>Close</button>
       </div>
     {/if}
   </section>

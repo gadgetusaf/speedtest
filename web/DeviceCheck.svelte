@@ -133,6 +133,10 @@
     }
   }
 
+  // After a reload, what is still to do here mustn't be hidden in a closed row.
+  onMount(() => {
+    if (kept.other && isFresh(kept.other, Date.now()) && !verdict) show();
+  });
   $effect(() => {
     if (incoming === undefined || step) return; // after the tests under way
     const d = incoming;
@@ -192,7 +196,7 @@
   div:focus { outline: none; }
   p { max-width: 46rem; overflow-wrap: anywhere; }
   .note, label { font-size: 0.875rem; color: var(--ink-2); }
-  label { display: grid; gap: 0.4rem; max-width: 16rem; margin-top: 0.75rem; }
+  label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.4rem; max-width: min(16rem, 100%); margin-top: 0.75rem; }
   input { min-height: 2.5rem; padding: 0.4rem 0.6rem; font: inherit; font-size: 1rem; color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 0.5rem; }
   .link { width: 100%; max-width: 30rem; margin-bottom: 0.75rem; }
   .row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; margin-block: 0.75rem; }

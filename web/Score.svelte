@@ -66,7 +66,7 @@
   .upload { --c: var(--upload); }
   .now { border-color: var(--c); box-shadow: inset 0 0 0 1px var(--c); }
   .name { display: flex; align-items: center; gap: 0.4rem; font-size: 0.875rem; color: var(--ink-2); }
-  i { width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--c); }
+  i { flex: none; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--c); }
   .value { font-size: 0.875rem; line-height: 1.35; color: var(--ink-2); }
   b { font-size: 1.75rem; line-height: 1.3; font-weight: 650; letter-spacing: -0.02em; color: var(--ink); font-variant-numeric: tabular-nums; }
   .value:not(:has(+ .range)) { margin-bottom: 0.375rem; }

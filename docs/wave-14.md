@@ -40,6 +40,8 @@ A second, deeper look found these:
 - **The finder** no longer counts sleep as part of an outage, nor splits one when the disk is slow. It keeps its results
   when the clock starts years ahead. A full line no longer counts as lost pings, as trouble with names or as a site
   that is down, unless answers take over 3 seconds.
+- **A double tap** counts once where the second tap would hit something else, as with × in the list of tests.
+- **Text twice as large** fits a phone; only wide tables scroll sideways. The Wi-Fi walk pauses for tests in other tabs.
 
 ## What stays true
 

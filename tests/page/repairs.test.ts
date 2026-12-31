@@ -121,4 +121,40 @@ test("an exported list starts with the mark that Excel needs to read accents", (
   assert.deepEqual(bytes.slice(0, 3), [0xef, 0xbb, 0xbf]);
   assert.match(Buffer.from(bytes).toString(), /"Büro"/);
 }));
+
+const twice = (p: Page, sel: string) => p.eval((sel) => {
+  const at = (n: number) => { // whatever is under the finger by then
+    const r = first.getBoundingClientRect();
+    (document.elementFromPoint(x || (x = r.x + r.width / 2), y || (y = r.y + r.height / 2)) as HTMLElement).dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: n }));
+  };
+  let [x, y] = [0, 0];
+  const first = document.querySelector<HTMLElement>(sel)!;
+  first.scrollIntoView({ block: "center" });
+  at(1);
+  return new Promise<void>((done) => setTimeout(() => { at(2); done(); }, 120));
+}, sel);
+
+test("a double tap on × deletes one test, and Undo brings it back", () => on({ storage: { "speedtest.history": three } }, async (p) => {
+  await twice(p, "button.delete");
+  assert.equal((await p.saved<string[]>("speedtest.history")).length, 2);
+  await p.click("Undo");
+  assert.equal((await p.saved<string[]>("speedtest.history")).length, 3);
+}));
+
+test("a double click starts repeating, and doesn't stop it", () => on({ storage: { "speedtest.history": three } }, async (p) => {
+  await twice(p, "section[aria-labelledby=repeat] .row button");
+  assert.match(await p.text("section[aria-labelledby=repeat]"), /Stop repeating/);
+}));
+
+test("text twice as large still fits a phone", () => on({ width: 390, storage: { "speedtest.history": three } } as PageOptions, async (p) => {
+  await p.eval(() => { document.documentElement.style.fontSize = "200%"; });
+  await sleep(300);
+  const wide = await p.eval(() => {
+    const most = document.documentElement.clientWidth + 1;
+    const over = (e: Element) => e.getBoundingClientRect().right > most;
+    return document.documentElement.scrollWidth < most ? [] : [...document.querySelectorAll("main *")].filter((e) => over(e) && !e.closest(".scroll *") && ![...e.children].some(over)).map((e) => `${e.closest("section")?.getAttribute("aria-labelledby")}: ${e.outerHTML.slice(0, 120)}`);
+  });
+  assert.deepEqual(wide, []);
+  assert.deepEqual(await p.eval(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]), [390, 390]);
+}));
 });

@@ -32,6 +32,11 @@
   const kept = $derived(alone(picked, crowded));
   const left = $derived(picked.length - kept.length);
   const months = $derived(trend(picked, crowded, unsure));
+  /** If no other name has as many tests. */
+  const mostly = $derived.by(() => {
+    const n = (x: string) => kept.filter((e) => (e.name ?? "") === x).length;
+    return ["", ...names].every((x) => x === months.name || n(x) < n(months.name));
+  });
   const inReport = $derived(made ? within(picked, days, made) : []);
   /** The names, if there is more than one kind of test. */
   function mixedNames(es: Entry[]): string[] {
@@ -78,10 +83,10 @@
     {#if afterRouter}<p>{afterRouter}</p>{/if}
     {#if homeUse}<p>{homeUse}</p>{/if}
     {#if outages.longest.length}
-      <table>
+      <div class="scroll"><table>
         <thead><tr><th scope="col">Longest outages</th><th scope="col">Where</th><th scope="col">Lasted</th></tr></thead>
         <tbody>{#each outages.longest as o (o.start)}<tr><th scope="row">{dateTime(o.start)}</th><td>{faultText(o)}</td><td>{lasted(o.end - o.start)}</td></tr>{/each}</tbody>
-      </table>
+      </table></div>
     {/if}
   {/if}
   {#if tested && finderTests.length}
@@ -89,17 +94,17 @@
     <p>{testsText(tested)}</p>
     {@render speeds(summarizeFinder(finderTests, plan), finderTests.length)}
     {#if lowTests(tested).length}
-      <table>
+      <div class="scroll"><table>
         <thead><tr><th scope="col">Low twice in 10 minutes</th><th scope="col">Down Mbps</th><th scope="col">Up Mbps</th><th scope="col">Notes</th></tr></thead>
         <tbody>{#each lowTests(tested).slice(-5).toReversed() as t (t.at)}<tr><th scope="row">{dateTime(t.at)}</th><td>{speed(t.down)}</td><td>{speed(t.up)}</td><td>{testNote({ ...t, low: false, again: false })}</td></tr>{/each}</tbody>
-      </table>
+      </table></div>
     {/if}
     <p class="note">Measured by a program on a computer at home, with the same steps as the tests in the browser.</p>
   {/if}
 {/snippet}
 
 {#snippet speeds(lines: Line[], n: number)}
-  <table>
+  <div class="scroll"><table>
     <thead><tr><th scope="col">Mbps</th><th scope="col">Plan</th><th scope="col">Typical</th><th scope="col">Slowest</th><th scope="col">Under {pct(LOW_SHARE)} of plan</th></tr></thead>
     <tbody>
       {#each lines as l (l.name)}
@@ -110,7 +115,7 @@
         </tr>
       {/each}
     </tbody>
-  </table>
+  </table></div>
 {/snippet}
 
 <div class="screen">
@@ -126,7 +131,7 @@
   {#if kept.length}<HoursChart entries={kept} />{/if}
   <p class="note">This site's server can have slow times too.{left ? ` ${left} ${left === 1 ? "test" : "tests"} made while others were testing ${left === 1 ? "is" : "are"} left out here.` : ""}{mixedNames(picked).length ? " Tests with different names are mixed here; pick one name for a fairer comparison." : ""}</p>
   <h3 class="part">Month by month</h3>
-  <p>{months.text}{months.name && !name && names.length ? ` For tests named “${months.name}”, as you have most of those.` : ""}</p>
+  <p>{months.text}{months.name && !name && names.length ? ` For tests named “${months.name}”, as ${mostly ? "you have most of those" : "names aren't mixed here"}.` : ""}</p>
   {#if months.months.length > 1}<MonthsChart months={months.months} />{/if}
   {:else}
   <p class="note">Run some tests to see when your connection is slow.</p>
@@ -164,22 +169,22 @@
         <h4>Dropouts</h4>
         <p>{watchText(watched)}{#if own.length}{" "}{own.length} more {own.length === 1 ? "is" : "are"} left out ({lasted(own.reduce((t, d) => t + d.end - d.start, 0))} in total), as this device itself had no network then.{/if}</p>
         {#if longest.length}
-          <table>
+          <div class="scroll"><table>
             <thead><tr><th scope="col">Longest dropouts</th><th scope="col">Lasted</th></tr></thead>
             <tbody>{#each longest as d}<tr><th scope="row">{dateTime(d.start)}</th><td>{lasted(d.end - d.start)}</td></tr>{/each}</tbody>
-          </table>
+          </table></div>
         {/if}
       {/if}
       {@render finderOutages()}
       <h4>Slowest downloads</h4>
-      <table>
+      <div class="scroll"><table>
         <thead><tr><th scope="col">Time</th><th scope="col">Down Mbps</th><th scope="col">Up Mbps</th><th scope="col">Ping ms</th></tr></thead>
         <tbody>
           {#each slowest(inReport, longest.length ? 5 : 10) as e (e.at)}
             <tr><th scope="row">{dateTime(e.at)}{#if crowded.has(e.at)}{" "}<span class="beside">Others were testing</span>{:else if isUnsure(e.at, unsure)}{" "}<span class="beside">May read low</span>{/if}</th><td>{speed(e.result.download)}</td><td>{speed(e.result.upload)}</td><td>{ms(e.result.ping.median)}</td></tr>
           {/each}
         </tbody>
-      </table>
+      </table></div>
       <p class="note">Measured in a web browser at {site.name === "Speed test" ? "" : `${site.name}, `}{location.host}, 3 to 8 seconds each way over {shared ? (shared === inReport.length ? "one connection" : "5 connections, or one where noted") : "5 connections"}. Typical means the median. Wi-Fi, other devices and the test server can lower results; tests on a cable are the strongest evidence.</p>
     {:else if outages || finderTests.length}
       <p>No speed tests in this period. Times are in {zone}.</p>
