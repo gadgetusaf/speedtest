@@ -55,6 +55,7 @@ var endings = map[string]string{
 	endStopped:  "The visitor stopped it.",
 	endLost:     "The visitor's browser went away without a word.",
 	endRestart:  "The server restarted during it.",
+	endLimit:    "It was cut off: a data limit was used up, and it went on for longer than a test takes.",
 }
 
 // mood is the color of the mark beside that word.
@@ -191,7 +192,7 @@ type filter struct {
 }
 
 // ends are all the ways a test can end.
-var ends = []string{endFinished, endNoResult, endCompared, endStopped, endFailed, endLost, endRestart}
+var ends = []string{endFinished, endNoResult, endCompared, endStopped, endFailed, endLost, endRestart, endLimit}
 
 // decimal understands 12,5 as well: many phones offer no point. 1,000 stays an error,
 // as nobody can tell what was meant.

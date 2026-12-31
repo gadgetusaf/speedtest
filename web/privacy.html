@@ -24,7 +24,7 @@
 
       <h2>What we use when you run a test</h2>
       <p>Your browser and our server send each other random data and time how long it takes. The data has nothing to do with you or your files.</p>
-      <p>Like any website, our server sees your IP address, because it needs it to reply. {{if .PerHour}}We also use it to limit how many tests each network can run, which keeps the site working for everyone. For that, it stays in the server's memory for up to about an hour after your last test.{{else}}It stays in the server's memory for a few minutes at most.{{end}}</p>
+      <p>Like any website, our server sees your IP address, because it needs it to reply. {{if .PerHour}}We also use it to limit how many tests each network can run, which keeps the site working for everyone. For that, it stays in the server's memory for up to about an hour after your last test.{{else if not .PerVisitor}}It stays in the server's memory for a few minutes at most.{{end}}{{if .PerVisitor}} So that no single network uses up this site's data, we keep your address in the server's memory with how much data its tests moved that day, until shortly after midnight UTC.{{end}}</p>
       {{if .Proxied}}<p>You reach the speed test through a proxy, which passes your connection on. {{if .ProxyLogs}}It records your IP address, the time, the pages requested and how much data was sent. These records are kept for {{.ProxyLogs}}.{{else}}It may keep its own records of your IP address, the time, the pages requested and how much data was sent.{{end}}{{if not .LogDays}} The speed test itself never writes your address to disk or links it to a result{{if .Blocks}}, unless we block it (see below){{end}}.{{end}}</p>{{else if not .LogDays}}<p>We never write your address to disk or link it to a result{{if .Blocks}}, unless we block it (see below){{end}}.</p>{{end}}
       <p>We count totals for the whole site, such as the number of tests and the amount of data moved. These can't be traced to a person. If other people's tests may have slowed yours, the page tells you so, but never who they were or how many.</p>
 
@@ -38,7 +38,7 @@
       {{end}}<h2>What stays in your browser</h2>
       <p>So that you can compare your tests and find the page as you left it, your browser saves:</p>
       <ul>
-        <li>your past tests, any names you give them, and whether other people's tests may have slowed them</li>
+        <li>your past tests, any names you give them, and whether other people's tests, a page in the background or a shared connection may have slowed them</li>
         <li>the plan speeds you enter, the data your tests use and any monthly limit you set</li>
         <li>what the drop monitor finds, and when you press "It just froze"</li>
         <li>any problem finder results you open</li>

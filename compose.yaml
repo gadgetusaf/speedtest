@@ -7,16 +7,19 @@ services:
     restart: unless-stopped
     ports:
       # On all of this machine's addresses. Let a firewall keep others than the proxy out, or set
-      # BIND_IP=127.0.0.1: whoever gets past the proxy can fake their address.
+      # BIND_IP=127.0.0.1: whoever gets past the proxy can fake their address, unless
+      # TRUSTED_PROXIES says which address the proxy has.
       - "${BIND_IP:-0.0.0.0}:${PORT:-8080}:8080"
       # The owner's pages. Without STATUS_ADDR nothing answers on this port. 0.0.0.0:9191 is all
       # addresses, but there is no HTTPS, and the status page has no password.
       - "${STATUS_ADDR:-127.0.0.1:0}:9090"
     command:
       - "-daily-gb=${DAILY_GB:-0}"
+      - "-visitor-gb=${VISITOR_GB:-}"
       - "-max-tests=${MAX_TESTS:-10}"
       - "-tests-per-hour=${TESTS_PER_HOUR:-30}"
       - "-trust-proxy=${TRUST_PROXY:-true}"
+      - "-trusted-proxies=${TRUSTED_PROXIES:-}"
       - "-hide-busy-ping=${HIDE_BUSY_PING:-false}"
       - "-metrics-addr=${STATUS_ADDR:+:9090}"
       - "-max-download=${MAX_DOWNLOAD:-0}"

@@ -193,11 +193,12 @@ func TestRulesStatusPage_srvmonitor(t *testing.T) {
 	}
 	t.Run("each refusal beside its own reason", func(t *testing.T) {
 		g := newRegistry(Limits{})
-		g.refused = map[string]int64{"busy": 11, "client_busy": 22, "hourly": 33, "daily": 44}
+		g.refused = map[string]int64{"busy": 11, "client_busy": 22, "hourly": 33, "daily": 44, "client_daily": 55}
 		_, labels, rows := srvmonitorRulesRows(t, privateHandler(g, "x"))
 		srvmonitorRulesWant(t, rows, map[string]string{
 			"Refused: server full": "11", "Refused: too many at once from one visitor": "22",
 			"Refused: visitor's hourly limit": "33", "Refused: daily data limit": "44",
+			"Refused: visitor's daily data limit": "55",
 		})
 		n := 0
 		for _, l := range labels {
@@ -205,8 +206,8 @@ func TestRulesStatusPage_srvmonitor(t *testing.T) {
 				n++
 			}
 		}
-		if n != 4 {
-			t.Errorf("%d kinds of refusal in %q, want 4", n, labels)
+		if n != 5 {
+			t.Errorf("%d kinds of refusal in %q, want 5", n, labels)
 		}
 	})
 	t.Run("monitors, and data by direction", func(t *testing.T) {
@@ -289,7 +290,7 @@ func TestRulesMetrics_srvmonitor(t *testing.T) {
 			}
 			g.sent.Add(30)
 			g.received.Add(4)
-			g.refused = map[string]int64{"busy": 5, "client_busy": 6, "hourly": 7, "daily": 8}
+			g.refused = map[string]int64{"busy": 5, "client_busy": 6, "hourly": 7, "daily": 8, "client_daily": 9}
 			const want = `# HELP speedtest_tests_active Tests running now.
 # TYPE speedtest_tests_active gauge
 speedtest_tests_active 2
@@ -308,6 +309,7 @@ speedtest_tests_refused_total{reason="busy"} 5
 speedtest_tests_refused_total{reason="client_busy"} 6
 speedtest_tests_refused_total{reason="hourly"} 7
 speedtest_tests_refused_total{reason="daily"} 8
+speedtest_tests_refused_total{reason="client_daily"} 9
 # HELP speedtest_bytes_total Test data moved.
 # TYPE speedtest_bytes_total counter
 speedtest_bytes_total{direction="sent"} 1030
@@ -340,8 +342,8 @@ speedtest_bytes_daily_limit 130000000000
 				t.Errorf("not zero: %q", line)
 			}
 		}
-		if samples != 12 {
-			t.Errorf("%d samples, want 12:\n%s", samples, body)
+		if samples != 13 {
+			t.Errorf("%d samples, want 13:\n%s", samples, body)
 		}
 	})
 	t.Run("has every metric the README sets alerts on", func(t *testing.T) {

@@ -686,7 +686,7 @@ func TestRules_srvhandlerRulesRunning(t *testing.T) {
 		client.CloseIdleConnections()
 		got := stop()
 		for _, want := range []string{
-			"limits: 10 tests at once, 30 per visitor per hour, 1.5 GB per day (0 = no limit)\n",
+			"limits: 10 tests at once, 30 per visitor per hour, 1.5 GB per day, 0.375 GB of it per visitor (0 = no limit)\n",
 			"the privacy policy doesn't say who runs this site: set -operator and -contact before going public\n",
 			"listening on " + public + "\n",
 			"metrics on " + private + "/metrics\n",

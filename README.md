@@ -95,9 +95,12 @@ server doesn't start, and `docker compose logs` says why.
 | `MAX_TESTS` | `-max-tests` | 10 | Tests at the same time. More than the server's connection can carry gives everyone low results. |
 | `TESTS_PER_HOUR` | `-tests-per-hour` | 30 | Tests per visitor (IPv4 address or IPv6 /64) per hour. Also allows only 3 at once each. |
 | `DAILY_GB` | `-daily-gb` | 0 | Stops starting tests after this much data in a UTC day. Without `-data-dir`, restarting resets the count. |
+| `VISITOR_GB` | `-visitor-gb` | a quarter of `DAILY_GB` | The same for each visitor, so that one can't use up everyone's. `0` lifts it. Restarting resets it. |
 | `TRUST_PROXY` | `-trust-proxy` | true | Reads visitors' addresses from `X-Forwarded-For`. Use `false` if visitors connect without a proxy, or they can fake their address and dodge the limits. |
+| `TRUSTED_PROXIES` | `-trusted-proxies` | whoever connects | Believes `X-Forwarded-For` only from these addresses or ranges, with commas between. See [the proxy's address](#before-putting-it-on-the-internet). |
 
-`0` turns a limit off. Limits apply when a test starts, never halfway through.
+`0` turns a limit off. Limits apply when a test starts, and one under way may finish. Only a
+test that goes on for longer than any of this site's, once the data of the day is used up, is cut off.
 A test moves 10 to 20 seconds' worth of the visitor's connection: roughly
 130 to 260 MB at 100 Mbps each way, and 1.3 to 2.6 GB at a gigabit each way. Each direction
 ends once its speed and ping have held still for 3 seconds, and after 10 seconds at the latest.
@@ -168,6 +171,14 @@ running programs. With `docker run`, your pages need a port and a password:
   turn on the test log.
 - Let visitors reach the server only through the proxy. If it runs on the same machine, publish the port
   with `-p 127.0.0.1:8080:8080`, or `BIND_IP=127.0.0.1` in Compose.
+- If others can reach the port, set `TRUSTED_PROXIES` to the proxy's address, or they can pretend to be
+  anyone and dodge the limits and blocks. Use the proxy's own address, not its network's whole range: Docker
+  passes some direct visitors on from an address in it. With Compose that is its address on `PROXY_NETWORK`, which
+
+      docker network inspect artifacts_netbird
+
+  shows. Give the proxy a fixed address there, as Docker may otherwise change it at a restart. If the address
+  is wrong, all visitors count as one, and the server's log says so.
 
 **The proxy**
 

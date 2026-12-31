@@ -402,7 +402,7 @@ func (a *api) help(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "only for this site's own page", http.StatusForbidden)
 		return
 	}
-	client := clientKey(r, a.trustProxy)
+	client := clientKey(r, a.trusts(r))
 	release, ok := a.helps.open(client)
 	if !ok {
 		tooMany(w, http.StatusTooManyRequests, 60)

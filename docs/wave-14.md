@@ -20,6 +20,17 @@ Built December 30, 2026. The owner gave a free hand to make the page better. No 
 - **Every tool** was gone through: Wi-Fi check and walk, drop monitor, repeated tests, sharing, moving, help, My homes,
   the owner's pages, the finder and the server. `git log` has the details.
 
+## Fixed after an audit
+
+- **Lines with a long download queue** no longer fail with "it was interrupted, as when a device sleeps". The last
+  answer's own delay is taken off before a gap counts as sleep, on the page and in the finder.
+- **`VISITOR_GB`** limits what one visitor moves in a day: a quarter of `DAILY_GB` unless set. A test that moves
+  data for more than 35 seconds is cut off once a daily limit is used up; ours need 32 at most.
+- **`TRUSTED_PROXIES`** says whose `X-Forwarded-For` counts. Without it, whoever connects is believed, as before.
+- **Tests in a background tab or over one connection** are remembered, and no longer count against anyone if there
+  are better ones. The Wi-Fi check, the device comparison and the guide give no blame from them alone.
+- **The finder** waits 3 seconds, not 1, before it calls silence an outage, so a full upload isn't one.
+
 ## What stays true
 
 - A new visitor sees one button and two closed parts.

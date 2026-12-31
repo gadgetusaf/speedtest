@@ -84,7 +84,7 @@ func (a *api) refuseBlocked(w http.ResponseWriter, r *http.Request) bool {
 	if a.blocks == nil {
 		return false
 	}
-	ip, _ := clientAddress(r, a.trustProxy)
+	ip, _ := clientAddress(r, a.trusts(r))
 	now := time.Now()
 	end := a.blocks.until(ip, now)
 	if end.IsZero() {

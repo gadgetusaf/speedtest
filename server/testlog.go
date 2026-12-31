@@ -46,6 +46,7 @@ const (
 	endFailed   = "failed"
 	endLost     = "lost" // the visitor was gone without a word
 	endRestart  = "restart"
+	endLimit    = "limit" // it went on for too long after a data limit was used up
 )
 
 const (

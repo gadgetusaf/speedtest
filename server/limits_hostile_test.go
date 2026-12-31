@@ -164,7 +164,7 @@ func TestHostile_srvlimitsStrangeLimits(t *testing.T) {
 	}
 
 	t.Run("the largest limits still allow only a few at once each", func(t *testing.T) {
-		g := newRegistry(Limits{math.MaxInt, math.MaxInt, math.MaxInt64})
+		g := newRegistry(Limits{math.MaxInt, math.MaxInt, math.MaxInt64, math.MaxInt64})
 		g.sent.Add(1e18)
 		for range maxPerClient {
 			srvlimitsHostileStart(t, g, "a", srvlimitsHostileNoon)

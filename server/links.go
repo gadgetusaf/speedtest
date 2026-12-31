@@ -137,7 +137,7 @@ func (a *api) makeLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now()
-	if !a.links.allowed(clientKey(r, a.trustProxy), now) {
+	if !a.links.allowed(clientKey(r, a.trusts(r)), now) {
 		http.Error(w, "too many links in an hour", http.StatusTooManyRequests)
 		return
 	}

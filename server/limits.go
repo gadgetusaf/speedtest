@@ -4,12 +4,14 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"maps"
 	"math"
 	"net"
 	"net/http"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -22,13 +24,17 @@ const (
 	quietAfter   = 25 * time.Second // with open transfers but nothing moving, it was probably cut off; one that runs asks something every 20 s or so
 	maxTransfers = 11               // per test; a browser opens 5, and again if they break before we notice
 	maxPerClient = 3                // tests at once; more would only slow each other down
+	longTest     = 35               // seconds in which data moves; the longest, a comparison with a single download, needs 32
 )
 
-// Limits are checked when a test starts, never during one. Zero means no limit.
+// Limits are checked when a test starts. One under way may finish, but see endLong. Zero means
+// no limit.
 type Limits struct {
 	MaxTests   int   // at the same time, for the whole server
 	PerHour    int   // per client; zero also lifts maxPerClient
 	DailyBytes int64 // sent and received, per UTC day
+	// The same for each client, so that one can't use all of DailyBytes.
+	VisitorBytes int64
 }
 
 type refusal struct {
@@ -36,7 +42,7 @@ type refusal struct {
 	RetryAfter int    `json:"retryAfter"` // seconds
 }
 
-var refusalReasons = []string{"busy", "client_busy", "hourly", "daily"}
+var refusalReasons = []string{"busy", "client_busy", "hourly", "daily", "client_daily"}
 
 // reasons are the ones this server can give.
 func (g *registry) reasons() []string {
@@ -57,7 +63,10 @@ type speedTest struct {
 	// seems to have company.
 	sent, received atomic.Int64
 	sockets        atomic.Bool
-	moved          atomic.Int64 // when data last moved: nanoseconds since start
+	moved          atomic.Int64  // when data last moved: nanoseconds since start
+	second         atomic.Int64  // the last one in which data moved, from 1
+	seconds        atomic.Int64  // how many there were
+	used           *atomic.Int64 // what its client moved today; nil without that limit
 	// The server's totals when it began.
 	sentBefore, receivedBefore int64
 	// Guarded by registry.mu.
@@ -91,7 +100,8 @@ type registry struct {
 	mu       sync.Mutex
 	tests    map[string]*speedTest
 	buckets  map[string]bucket
-	refused  map[string]int64 // by reason
+	used     map[string]*atomic.Int64 // bytes that a client moved today, if that is limited
+	refused  map[string]int64         // by reason
 	day      string
 	dayStart int64 // total bytes when the day began
 	// Tests started before today, and open drop monitors.
@@ -101,7 +111,7 @@ type registry struct {
 }
 
 func newRegistry(l Limits) *registry {
-	return &registry{limits: l, moves: newMovers(), helps: newHelpers(), stopping: make(chan struct{}), tests: map[string]*speedTest{}, buckets: map[string]bucket{}, refused: map[string]int64{}, monitorsBy: map[string]int{}}
+	return &registry{limits: l, moves: newMovers(), helps: newHelpers(), stopping: make(chan struct{}), tests: map[string]*speedTest{}, buckets: map[string]bucket{}, used: map[string]*atomic.Int64{}, refused: map[string]int64{}, monitorsBy: map[string]int{}}
 }
 
 func (g *registry) begin(client string, now time.Time) (string, *refusal) {
@@ -118,8 +128,13 @@ func (g *registry) beginFor(who visitor, now time.Time) (string, *refusal) {
 		return "", &refusal{reason, max(1, int(math.Ceil(wait.Seconds())))}
 	}
 
+	midnight := now.UTC().Truncate(24 * time.Hour).Add(24 * time.Hour).Sub(now)
 	if today := g.today(now); g.limits.DailyBytes > 0 && today >= g.limits.DailyBytes {
-		return refuse("daily", now.UTC().Truncate(24*time.Hour).Add(24*time.Hour).Sub(now))
+		return refuse("daily", midnight)
+	}
+	used := g.used[client]
+	if used != nil && used.Load() >= g.limits.VisitorBytes {
+		return refuse("client_daily", midnight)
 	}
 	if reason := g.full(client, now); reason != "" {
 		return refuse(reason, 30*time.Second)
@@ -133,11 +148,15 @@ func (g *registry) beginFor(who visitor, now time.Time) (string, *refusal) {
 		g.buckets[client] = b
 	}
 
+	if used == nil && g.limits.VisitorBytes > 0 {
+		used = new(atomic.Int64)
+		g.used[client] = used
+	}
 	raw := make([]byte, 16)
 	rand.Read(raw)
 	id := hex.EncodeToString(raw)
 	over, end := context.WithCancel(context.Background())
-	g.tests[id] = &speedTest{client: client, who: who, start: now, over: over, end: end, seen: now, sentBefore: g.sent.Load(), receivedBefore: g.received.Load()}
+	g.tests[id] = &speedTest{client: client, who: who, start: now, over: over, end: end, seen: now, used: used, sentBefore: g.sent.Load(), receivedBefore: g.received.Load()}
 	g.started.Add(1)
 	return id, nil
 }
@@ -191,19 +210,43 @@ func (g *registry) endQuiet(now time.Time) {
 func (g *registry) countSent(t *speedTest, n int64) {
 	t.sent.Add(n)
 	g.sent.Add(n)
-	t.moving(n)
+	g.moving(t, n)
 }
 
 func (g *registry) countReceived(t *speedTest, n int64) {
 	t.received.Add(n)
 	g.received.Add(n)
-	t.moving(n)
+	g.moving(t, n)
 }
 
-func (t *speedTest) moving(n int64) {
-	if n > 0 {
-		t.moved.Store(int64(time.Since(t.start)))
+func (g *registry) moving(t *speedTest, n int64) {
+	if n <= 0 {
+		return
 	}
+	at := time.Since(t.start)
+	t.moved.Store(int64(at))
+	if t.used != nil {
+		t.used.Add(n)
+	}
+	// Several transfers get here at once, but each second counts for one of them.
+	last, second := t.second.Load(), int64(at/time.Second)+1
+	if second > last && t.second.CompareAndSwap(last, second) && t.seconds.Add(1) > longTest {
+		g.endLong(t, time.Now())
+	}
+}
+
+// endLong ends a test that goes on for longer than any of ours, once a data limit is used up.
+// Otherwise a few tests that run until testLife could go far past it.
+func (g *registry) endLong(t *speedTest, now time.Time) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	all := g.limits.DailyBytes > 0 && g.today(now) >= g.limits.DailyBytes
+	if !all && (t.used == nil || t.used.Load() < g.limits.VisitorBytes) {
+		return
+	}
+	maps.DeleteFunc(g.tests, func(_ string, other *speedTest) bool { return other == t })
+	t.end()
+	g.note(t, endLimit, nil, now)
 }
 
 // full says why there is no place for another of this client's tests, if so.
@@ -242,6 +285,7 @@ func (g *registry) today(now time.Time) int64 {
 			g.dayStart = total
 			g.dayStarted = g.started.Load()
 		}
+		clear(g.used)
 		g.day = day
 	}
 	return total - g.dayStart
@@ -338,7 +382,8 @@ func (g *registry) stop() {
 	close(g.stopping)
 }
 
-// sweep forgets finished tests, and clients whose allowance is full again.
+// sweep forgets finished tests, clients whose allowance is full again, and after midnight UTC
+// what each client moved.
 // The privacy policy relies on this: it is how addresses leave the memory. Those in
 // the test log, if there is one, are deleted by its expire.
 func (g *registry) sweep(now time.Time) {
@@ -376,12 +421,47 @@ func clientKey(r *http.Request, trustProxy bool) string {
 
 // visitor is who sent a request. Without a log, only the key is kept.
 func (a *api) visitor(r *http.Request) visitor {
-	v := visitor{key: clientKey(r, a.trustProxy)}
+	v := visitor{key: clientKey(r, a.trusts(r))}
 	if a.log != nil {
-		ip, _ := clientAddress(r, a.trustProxy)
+		ip, _ := clientAddress(r, a.trusts(r))
 		v.address, v.agent = addressForm(ip, a.log.form), tidyAgent(r.UserAgent())
 	}
 	return v
+}
+
+// trusts says if a request came from our own proxy, whose word on the visitor's address counts.
+// Without a list, whoever connects is taken for it.
+func (a *api) trusts(r *http.Request) bool {
+	if !a.trustProxy || len(a.proxies) == 0 {
+		return a.trustProxy
+	}
+	from, _ := clientAddress(r, false)
+	return slices.ContainsFunc(a.proxies, func(p netip.Prefix) bool { return p.Contains(from) })
+}
+
+// readProxies reads addresses and ranges with commas or spaces between them.
+func readProxies(text string) (list []netip.Prefix, err error) {
+	for _, s := range strings.FieldsFunc(text, func(r rune) bool { return r == ',' || r == ' ' }) {
+		p := readNetwork(s)
+		if !p.IsValid() {
+			return nil, fmt.Errorf("%q is no address or range, such as 172.20.0.5 or 172.20.0.0/16", s)
+		}
+		list = append(list, p)
+	}
+	return list, nil
+}
+
+// readShare is the data that each visitor may use in a day. If that isn't said, it is a quarter
+// of what everyone may.
+func readShare(gb string, daily int64) (int64, error) {
+	if gb == "" {
+		return (daily + 3) / 4, nil
+	}
+	n, err := strconv.ParseFloat(gb, 64)
+	if err != nil || !(n >= 0 && n < 9e9) {
+		return 0, fmt.Errorf("%q is no amount of data in GB", gb)
+	}
+	return int64(math.Ceil(n * 1e9)), nil
 }
 
 // clientAddress also returns the text it read, for when that is no address.

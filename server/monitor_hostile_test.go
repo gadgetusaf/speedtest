@@ -207,12 +207,13 @@ func TestHostileCounters_srvmonitor(t *testing.T) {
 		want := []string{
 			`speedtest_tests_refused_total{reason="busy"} 0`, `speedtest_tests_refused_total{reason="client_busy"} 2`,
 			`speedtest_tests_refused_total{reason="hourly"} 0`, `speedtest_tests_refused_total{reason="daily"} 0`,
+			`speedtest_tests_refused_total{reason="client_daily"} 0`,
 		}
 		if !slices.Equal(got, want) {
 			t.Errorf("got %q, want %q", got, want)
 		}
-		if n := strings.Count(srvmonitorHostileGet(t, h, "/"), "Refused: "); n != 4 {
-			t.Errorf("%d kinds of refusal on the status page, want 4", n)
+		if n := strings.Count(srvmonitorHostileGet(t, h, "/"), "Refused: "); n != 5 {
+			t.Errorf("%d kinds of refusal on the status page, want 5", n)
 		}
 	})
 }

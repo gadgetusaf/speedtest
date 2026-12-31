@@ -141,7 +141,7 @@ func (a *api) moveWait(w http.ResponseWriter, r *http.Request) {
 	if name == "" {
 		return
 	}
-	m, status, wait := a.moves.enter(name, clientKey(r, a.trustProxy), time.Now())
+	m, status, wait := a.moves.enter(name, clientKey(r, a.trusts(r)), time.Now())
 	switch {
 	case status == http.StatusGone:
 		http.Error(w, "this code is too old", status)
@@ -214,7 +214,7 @@ func (a *api) moveReceive(w http.ResponseWriter, r *http.Request) {
 	}
 	v, now := a.moves, time.Now()
 	v.mu.Lock()
-	if wait := v.allow(clientKey(r, a.trustProxy), now); wait > 0 {
+	if wait := v.allow(clientKey(r, a.trusts(r)), now); wait > 0 {
 		v.mu.Unlock()
 		tooMany(w, http.StatusTooManyRequests, wait)
 		return

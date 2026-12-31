@@ -31,7 +31,9 @@ func main() {
 	flag.IntVar(&c.MaxTests, "max-tests", 10, "tests at the same time; 0 for no limit")
 	flag.IntVar(&c.PerHour, "tests-per-hour", 30, "tests per visitor per hour; 0 for no limit")
 	dailyGB := flag.Float64("daily-gb", 0, "stop starting tests after this much data in a UTC day, in GB; 0 for no limit")
+	visitorGB := flag.String("visitor-gb", "", "the same for each visitor, in GB; 0 for no limit (default a quarter of -daily-gb)")
 	flag.BoolVar(&c.TrustProxy, "trust-proxy", true, "take visitors' addresses from X-Forwarded-For; turn off if visitors can connect without a proxy")
+	trustedProxies := flag.String("trusted-proxies", "", "believe X-Forwarded-For only from these addresses or ranges, such as 172.20.0.5 (default whoever connects)")
 	flag.BoolVar(&c.HideBusyPing, "hide-busy-ping", false, "leave out ping under load; for when a proxy in front adds delay of its own")
 	flag.Float64Var(&c.MaxDownload, "max-download", 0, "the most a visitor can download through this server, in Mbps; results near it read \"at least\" (default unknown)")
 	flag.Float64Var(&c.MaxUpload, "max-upload", 0, "the same for upload")
@@ -61,6 +63,16 @@ func main() {
 		log.Fatal("-daily-gb is too large, or not a number")
 	}
 	c.DailyBytes = int64(*dailyGB * 1e9)
+	var err error
+	if c.VisitorBytes, err = readShare(*visitorGB, c.DailyBytes); err != nil {
+		log.Fatalf("-visitor-gb: %v", err)
+	}
+	if c.Proxies, err = readProxies(*trustedProxies); err != nil {
+		log.Fatalf("-trusted-proxies: %v", err)
+	}
+	if len(c.Proxies) > 0 && !c.TrustProxy {
+		log.Fatal("-trusted-proxies needs -trust-proxy")
+	}
 
 	if err := c.tidyBrand(); err != nil {
 		log.Fatal(err)
@@ -143,7 +155,10 @@ func main() {
 		log.Printf("status page on %s", siteAt(private.Addr(), "/"))
 		log.Printf("metrics on %s", siteAt(private.Addr(), "/metrics"))
 	}
-	log.Printf("limits: %d tests at once, %d per visitor per hour, %g GB per day (0 = no limit)", c.MaxTests, c.PerHour, *dailyGB)
+	log.Printf("limits: %d tests at once, %d per visitor per hour, %g GB per day, %g GB of it per visitor (0 = no limit)", c.MaxTests, c.PerHour, *dailyGB, float64(c.VisitorBytes)/1e9)
+	if a, ok := public.Addr().(*net.TCPAddr); ok && !a.IP.IsLoopback() && c.TrustProxy && len(c.Proxies) == 0 {
+		log.Print("whoever can reach this port without the proxy can fake their address: set -trusted-proxies, or keep others out")
+	}
 	if c.Operator == "" || c.Contact == "" {
 		log.Print("the privacy policy doesn't say who runs this site: set -operator and -contact before going public")
 	}
