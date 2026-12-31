@@ -382,6 +382,9 @@ func TestRulesPlaces_fndinstallRules(t *testing.T) {
 			t.Setenv("LocalAppData", base)
 			want = filepath.Join(base, "Programs", "speedtest-finder", "speedtest-finder.exe")
 		}
+		if forAdmin() { // Windows has another place for programs that an administrator installs
+			want = filepath.Join(os.Getenv("ProgramFiles"), "speedtest-finder", "speedtest-finder.exe")
+		}
 		if got, err := programPath(); err != nil || got != want {
 			t.Errorf("got %q, %v; want %q", got, err, want)
 		}
@@ -725,3 +728,6 @@ func TestRulesMacService_fndinstallRules(t *testing.T) {
 		same(t, "the advice", after, "See what it found with: speedtest-finder report\nIts log: "+log)
 	})
 }
+
+// forAdmin says if this is Windows with admin rights.
+var forAdmin = func() bool { return false }

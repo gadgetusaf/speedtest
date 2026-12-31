@@ -11,7 +11,8 @@ import (
 // The installed copy must refuse before anything is changed. This only asks it whether it
 // may, and never installs.
 func TestInstalledCopyRefuses(t *testing.T) {
-	if os.Getenv("FINDER_MAY_INSTALL") != "" {
+	if programs := os.Getenv("FINDER_MAY_INSTALL"); programs != "" {
+		t.Setenv("ProgramFiles", programs) // Windows gives each new program its own value
 		if err := allowed(); err == nil || !strings.Contains(err.Error(), "this is the installed finder") {
 			t.Errorf("the installed copy: %v", err)
 		}
@@ -37,8 +38,10 @@ func TestInstalledCopyRefuses(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := exec.Command(program, "-test.run=^TestInstalledCopyRefuses$")
-	c.Env = append(os.Environ(), "FINDER_MAY_INSTALL=ask")
+	c.Env = append(os.Environ(), "FINDER_MAY_INSTALL="+os.Getenv("ProgramFiles"))
 	if out, err := c.CombinedOutput(); err != nil {
 		t.Errorf("%v\n%s", err, out)
 	}
 }
+
+func init() { forAdmin = elevated }
