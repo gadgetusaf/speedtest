@@ -161,6 +161,9 @@ func TestHelpCodeWorksForOnePairOnly(t *testing.T) {
 	helped.binary("still here")
 	helper.wants("bin:still here")
 
+	// The server lets go of closed connections a moment later, and one address can only have a few.
+	eventually(t, "only the pair is connected", c.helpState(func(v *helpers) bool { return v.conns == 2 }))
+
 	// Not while one of them is away, either.
 	helped.conn.Close()
 	helper.wants("gone")

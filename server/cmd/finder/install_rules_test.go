@@ -496,6 +496,7 @@ const logName, nowName, alertName, queueName, testsName, homeName, pairName, pai
 func lock(string) (func(), error)                { return nil, errors.ErrUnsupported }
 func replace(string, []byte, os.FileMode) error { return errors.ErrUnsupported }
 func patient(func() error) error                { return errors.ErrUnsupported }
+func savePrivately(string, string, []byte) error { return errors.ErrUnsupported }
 
 func main() {
 	var questions [][]string

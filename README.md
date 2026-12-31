@@ -138,9 +138,10 @@ All off at first.
 | `STATUS_ADDR` | `-metrics-addr` | off | Where your private pages and `/metrics` answer: `127.0.0.1:9090` in `.env`, `:9090` as an option. Never make that port public. See [Monitoring](#monitoring). |
 | `ADMIN_PASSWORD` | none, see below | none | For all of those but the status page and `/metrics`. At least 12 characters. |
 | `SECUREADMIN` | none, see below | off | `1` takes that password off. Only behind a proxy with a sign-in; [read this first](#monitoring). |
+| `ADMIN_HOSTS` | `-admin-hosts` | empty | The only names that pages without a password answer to, such as `status.example.com`, separated by commas. IP addresses and local names always work. See [Monitoring](#monitoring). |
 | `LOG_DAYS` | `-log-days` | 0, off | Keeps a record of each test for up to this many days, at most 400. See [Test log](#test-log). |
 | `LOG_ADDRESSES` | `-log-addresses` | full | What the records keep of visitors' addresses: `full`, `short` (the first part, a /24 or /48) or `none`. |
-| `LOG_MAX_MB` | `-log-max-mb` | 500 | The most room for the records. Then the oldest days are deleted first. |
+| `LOG_MAX_MB` | `-log-max-mb` | 500 | The most room for the records. Then the oldest days are deleted first. One visitor can fill a 200th of it a day, or 0.5 MB if that is more. |
 | `LINK_DAYS` | `-link-days` | 0, off | Lets visitors make [short links](#short-links) to their results, kept for this many days, at most 365. |
 | `HOMES` | `-homes` | 0, off | The most [homes](#my-homes) that can be watched here, up to 100. |
 
@@ -233,6 +234,12 @@ anyone through. `ADMIN_PASSWORD` is then not needed, and not used if it is set. 
 through the proxy: **whoever reaches the port directly can read every visitor's address, and delete or block at
 will.** So turn on the proxy's sign-in, and have a firewall keep everyone else off the port, before you set it.
 
+Another website can point a name of its own at your server and have your browser read pages that need no
+password: the status page and `/metrics`, and with `SECUREADMIN=1` all of them. So set `ADMIN_HOSTS` to the name
+you or your proxy use. IP addresses, `localhost`, names without a dot and those ending in `.local`, `.internal` or
+`.home.arpa` always work. Without `ADMIN_HOSTS`, other names only work in an address without a port: for
+`http://status.example.com:9191`, also in Prometheus, it must be set.
+
 A VPN address also works, but if the VPN isn't up when Docker starts, Docker can't
 use the address and **the whole site stays down**. Other containers on the proxy's
 network can reach the status page too.
@@ -305,7 +312,7 @@ move their history, make short links, help someone or use My homes. The privacy 
 With `LINK_DAYS` set, "Make a short link" under a result gives an address such as
 `https://speedtest.example.com/r/k7f3qw2m`. The server keeps that result, without a name or address, for
 that many days or until the visitor deletes it, and the policy says so. Nothing but results can be stored.
-Each visitor can make 20 an hour, and there can be 10,000 at a time. To delete one for someone, use `/links` on
+Each visitor can make 20 an hour and have 100, and there can be 10,000 at a time. A restart forgets who made which, so the 100 then start again. To delete one for someone, use `/links` on
 the status page's address. The long link still works for ever and stores nothing.
 
 ### My homes
@@ -399,6 +406,8 @@ On Windows, in PowerShell:
 
 For Windows on an Arm processor, it is `finder-windows-arm64.exe`.
 
+On Linux, `sudo ./finder install` takes along the results, alerts and pairing that you had without `sudo`, but stop that finder first.
+
 On Windows, open PowerShell with "Run as administrator" to install it for the computer. It then starts with Windows
 and runs while nobody is logged in, under an account with few rights. `report`, `alert` and the like need such a
 PowerShell too. Results from an earlier install are taken over. Installed without admin rights, it only runs while you are logged in.
@@ -464,7 +473,7 @@ and compare rooms. `-home` with `run` or `install` keeps the page open, and `-po
 To get a message after an outage, set up alerts. They work with [ntfy](https://ntfy.sh), Slack,
 Discord and Home Assistant; other addresses get plain text:
 
-    ./finder alert                             # on Linux with sudo
+    ./finder alert                             # on Linux with sudo once it is installed
     docker exec -it finder /finder alert       # with Docker
 
 It asks for the address, sends a test message, and a running finder uses it within a minute.

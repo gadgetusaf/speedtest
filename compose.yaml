@@ -22,6 +22,7 @@ services:
       - "-trusted-proxies=${TRUSTED_PROXIES:-}"
       - "-hide-busy-ping=${HIDE_BUSY_PING:-false}"
       - "-metrics-addr=${STATUS_ADDR:+:9090}"
+      - "-admin-hosts=${ADMIN_HOSTS:-}"
       - "-max-download=${MAX_DOWNLOAD:-0}"
       - "-max-upload=${MAX_UPLOAD:-0}"
       - "-site-name=${SITE_NAME:-}"

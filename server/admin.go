@@ -13,7 +13,9 @@ import (
 	"fmt"
 	"html/template"
 	"io"
+	"log"
 	"math"
+	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -157,6 +159,55 @@ func (a *admin) handler() http.Handler {
 			own.ServeHTTP(w, r)
 		}
 	})
+}
+
+// Endings of names that only exist inside a network.
+var localNames = []string{".localhost", ".local", ".internal", ".home.arpa"}
+
+// known says if pages without a password may be asked for under this name. Any site
+// can point a name of its own at an address in the owner's network, and then their browser lets
+// that site read whatever answers there. It can't do so with a bare address or a local name.
+// Without a list, a name also passes if it comes without a port, as from a proxy: the owner's
+// port is hardly ever the usual one, so a browser that asks it directly names it.
+func known(hosts []string, host string) bool {
+	name, port, err := net.SplitHostPort(host)
+	if err != nil {
+		name, port = strings.Trim(host, "[]"), ""
+	}
+	name = strings.ToLower(strings.TrimSuffix(name, "."))
+	if _, err := netip.ParseAddr(name); err == nil || name != "" && !strings.Contains(name, ".") {
+		return true
+	}
+	if slices.ContainsFunc(localNames, func(end string) bool { return strings.HasSuffix(name, end) }) || slices.Contains(hosts, name) {
+		return true
+	}
+	return len(hosts) == 0 && name != "" && port == ""
+}
+
+// onlyKnown lets requests through that use such a name.
+func onlyKnown(hosts []string, next http.Handler) http.Handler {
+	var once sync.Once
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if known(hosts, r.Host) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		once.Do(func() {
+			log.Printf("refused the owner's pages under the name %.100q. If that name is yours, add it to ADMIN_HOSTS (-admin-hosts)", r.Host)
+		})
+		http.Error(w, "This server doesn't know the name in this address. If it is yours, add it to ADMIN_HOSTS.", http.StatusMisdirectedRequest)
+	})
+}
+
+// readHosts reads names with commas or spaces between them.
+func readHosts(text string) (list []string, err error) {
+	for _, s := range strings.FieldsFunc(text, func(r rune) bool { return r == ',' || r == ' ' }) {
+		if strings.ContainsAny(s, "/:*@") {
+			return nil, fmt.Errorf("%q is no name, such as status.example.com", s)
+		}
+		list = append(list, strings.ToLower(strings.TrimSuffix(s, ".")))
+	}
+	return list, nil
 }
 
 // allowed checks the password, or answers the request itself.

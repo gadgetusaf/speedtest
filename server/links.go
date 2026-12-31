@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -20,7 +21,8 @@ import (
 
 const (
 	maxLinks     = 10_000
-	linksPerHour = 20 // per visitor
+	linksPerHour = 20  // per visitor
+	linksHeld    = 100 // per visitor at a time, or one could take all the room and leave none for others
 	maxLinkDays  = 365
 	linksFile    = "links.json"
 )
@@ -44,6 +46,7 @@ type links struct {
 	days    int
 	mu      sync.Mutex
 	buckets map[string]bucket // by visitor; in memory only
+	held    map[string]string // whose link a code is, scrambled; in memory only
 }
 
 func openLinks(dir string, days int) (*links, error) {
@@ -54,7 +57,7 @@ func openLinks(dir string, days int) (*links, error) {
 	if err != nil {
 		return nil, err
 	}
-	l := &links{saved: s, days: days, buckets: map[string]bucket{}}
+	l := &links{saved: s, days: days, buckets: map[string]bucket{}, held: map[string]string{}}
 	l.sweep(time.Now())
 	return l, nil
 }
@@ -85,6 +88,8 @@ func (l *links) sweep(now time.Time) {
 	l.dropDamaged(now, l.days)
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	kept := l.now()
+	maps.DeleteFunc(l.held, func(code, _ string) bool { _, ok := kept[code]; return !ok })
 	maps.DeleteFunc(l.buckets, func(c string, _ bucket) bool { return refill(l.buckets, c, linksPerHour, now).tokens >= linksPerHour })
 }
 
@@ -99,6 +104,29 @@ func (l *links) allowed(client string, now time.Time) bool {
 	}
 	l.buckets[client] = b
 	return ok
+}
+
+// holds says how many links a visitor made that are still there.
+func (l *links) holds(who string) (n int) {
+	kept := l.now()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for code, by := range l.held {
+		if _, ok := kept[code]; ok && by == who {
+			n++
+		}
+	}
+	return n
+}
+
+var scrambler = []byte(rand.Text())
+
+// scramble turns a visitor's key into something that only this running server can recognize,
+// so that who used up what can be remembered for longer than an address should be.
+func scramble(client string) string {
+	h := hmac.New(sha256.New, scrambler)
+	h.Write([]byte(client))
+	return string(h.Sum(nil)[:16])
 }
 
 func fingerprint(key string) string {
@@ -130,8 +158,13 @@ func (a *api) makeLink(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "that isn't a result", http.StatusBadRequest)
 		return
 	}
-	now := time.Now()
-	if !a.links.allowed(clientKey(r, a.trusts(r)), now) {
+	now, client := time.Now(), clientKey(r, a.trusts(r))
+	who := scramble(client)
+	if a.links.holds(who) >= linksHeld {
+		http.Error(w, "too many links; delete some first", http.StatusTooManyRequests)
+		return
+	}
+	if !a.links.allowed(client, now) {
 		http.Error(w, "too many links in an hour", http.StatusTooManyRequests)
 		return
 	}
@@ -140,6 +173,9 @@ func (a *api) makeLink(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "the link couldn't be saved", http.StatusServiceUnavailable)
 		return
 	}
+	a.links.mu.Lock()
+	a.links.held[code] = who
+	a.links.mu.Unlock()
 	writeJSON(w, http.StatusCreated, map[string]any{"code": code, "key": key, "until": until.UnixMilli()})
 }
 

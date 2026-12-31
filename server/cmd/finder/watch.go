@@ -205,6 +205,7 @@ type watcher struct {
 	discovering chan int
 	doubt       int // searches that may still fail before the step known from an earlier network is dropped
 	down        *open
+	long        *longPings // from a first ping without an answer until one is answered soon
 	slow        [3]*slowCheck
 	cur         hour
 	times       timings
@@ -279,6 +280,7 @@ func (w *watcher) run(ctx context.Context) {
 func (w *watcher) stop(t time.Time) {
 	w.cut = true
 	defer func() { w.cut = false }()
+	w.endLong()
 	w.endOutage(t)
 	w.endSlow(t)
 	w.endHour()
@@ -379,6 +381,7 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 		w.woke = start
 		w.saved = time.Time{}
 		w.moved()
+		w.endLong()
 		w.four = false
 		w.times = timings{} // it may be on another network now
 		w.names = naming{turn: w.names.turn}
@@ -394,6 +397,9 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 	one, first, asked := s, s.public, s.asked
 	if !first && w.down == nil {
 		slept := func() bool { return clock().Sub(start) > asleep }
+		if p, ok := w.p.(longer); ok && w.long == nil {
+			w.long = startLong(ctx, p)
+		}
 		// One lost ping is no outage. Give it a second, then ask everyone.
 		select {
 		case <-ctx.Done():
@@ -406,6 +412,10 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 		if s = w.look(true); slept() {
 			return
 		}
+	}
+	full := w.onlyFull(&s)
+	if first {
+		w.endLong()
 	}
 	other := s.public && s.net.six != w.six
 	if other || s.net.router.IsValid() && s.net.router != w.routerAddr {
@@ -449,7 +459,7 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 	// Our own speed test fills the line, so pings get slow or lost, and routers and lookups
 	// answer late. That is neither trouble nor a habit, so these rounds don't count for any.
 	ours := w.down == nil && w.beside != nil && w.beside.ours.during(start, clock())
-	if s.public && w.down == nil && !ours {
+	if s.public && w.down == nil && !ours && !full {
 		w.publics[asked].add(first)
 	}
 	w.count(start, max(0, gap), s, !ours && !late && !first && s.public && !w.publics[asked].silent())
@@ -471,6 +481,9 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 			w.endSlow(w.down.start)
 			w.names.forget()
 			w.saved = time.Time{}
+			if w.long != nil {
+				w.long.down = start
+			}
 		}
 		w.down.tried = start.Add(clock().Sub(begun) - pingWait) // a look takes seconds in an outage, and pings each second
 		f := w.blame(s)
@@ -488,16 +501,8 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 		w.down.vpn = w.down.vpn || s.net.vpn
 	} else {
 		if w.down != nil {
-			if w.down.offline > 0 {
-				w.moved()
-			}
 			back := later(start, start.Add(s.back.Sub(begun)))
-			end := middle(w.down.lost(start, back), back)
-			if o := w.down.close(end); w.beside != nil && !o.Offline && o.Fault != noFour && (o.End-o.Start).dur() >= longOutage {
-				w.beside.back.Store(int64(o.End))
-			}
-			w.endOutage(end)
-			w.discovered = time.Time{} // the way out may have changed
+			w.recovered(middle(w.down.lost(start, back), back))
 		}
 		w.lastOK = start
 		if first && !ours { // both were asked at the same moment
@@ -563,6 +568,18 @@ func (w *watcher) forgetDozing() {
 	}
 	w.down = nil
 	w.write(func() { w.j.now(w.summary()) }) // it may have been saved already
+}
+
+// recovered ends an outage because the internet is back.
+func (w *watcher) recovered(end time.Time) {
+	if w.down.offline > 0 {
+		w.moved()
+	}
+	if o := w.down.close(end); w.beside != nil && !o.Offline && o.Fault != noFour && (o.End-o.Start).dur() >= longOutage {
+		w.beside.back.Store(int64(o.End))
+	}
+	w.endOutage(end)
+	w.discovered = time.Time{} // the way out may have changed
 }
 
 func (w *watcher) endOutage(t time.Time) {

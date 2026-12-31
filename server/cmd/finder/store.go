@@ -88,10 +88,10 @@ func defaultDir() (string, error) {
 	return filepath.Join(base, "speedtest-finder"), err
 }
 
-// howToRun says what starts a finder that uses what `command` just saved.
-func howToRun(command string) string {
+// howToRun says what starts a finder that uses what was just saved.
+func howToRun() string {
 	if runtime.GOOS == "linux" && os.Geteuid() != 0 && os.Getenv("FINDER_DIR") == "" {
-		return fmt.Sprintf("use \"finder run\". An installed finder doesn't see your own settings: after \"sudo finder install\", do this again with \"sudo speedtest-%s\".", command)
+		return "use \"finder run\", or \"sudo finder install\", which takes your results and settings along."
 	}
 	return "use \"finder install\" or \"finder run\"."
 }

@@ -9,12 +9,22 @@ case $(uname -s) in
   *) finder=./finder.exe admin= ;;
 esac
 go build -o $finder ./cmd/finder
+own="$HOME/.config/speedtest-finder"
+if [ "$(uname -s)" = Linux ]; then # settings from before the install must come along
+  mkdir -p "$own"
+  echo '{"address":"http://127.0.0.1:9/x","after":120000}' > "$own/alert.json"
+fi
 $admin $finder install -site 'https://example.com/?a=1&b=%20'
 sleep 70 # it saves once a minute
 report() { if [ "$(uname -s)" = Linux ]; then sudo $finder report; else $finder report; fi; }
 report | tee report.txt
 grep -q 'Watched for' report.txt
 grep -q 'No outages' report.txt
+if [ "$(uname -s)" = Linux ]; then
+  echo "-- the installed finder must have those settings, and be able to read them"
+  sudo journalctl -u speedtest-finder | grep 'Outage alerts are on'
+  [ ! -e "$own/alert.json" ]
+fi
 
 echo "-- installing again must replace it, and keep the results"
 $admin $finder install | grep 'is running'

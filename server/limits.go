@@ -375,7 +375,7 @@ func (g *registry) note(t *speedTest, how string, found *result, now time.Time) 
 		now = t.start.Add(max(t.seen.Sub(t.start), time.Duration(t.moved.Load())))
 	}
 	g.log.add(record{
-		Kind: kindTest, Start: t.start, Seconds: now.Sub(t.start).Seconds(), Address: t.who.address, Agent: t.who.agent,
+		Kind: kindTest, Start: t.start, Seconds: now.Sub(t.start).Seconds(), Address: t.who.address, Agent: t.who.agent, who: scramble(t.who.key),
 		End: how, Sent: t.sent.Load(), Received: t.received.Load(), Sockets: t.sockets.Load(), Crowded: g.crowded(t), Result: found,
 	})
 }

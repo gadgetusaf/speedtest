@@ -289,7 +289,7 @@ Healthchecks.io does that when calls stop coming, also in a power cut.
 	if err := savePrivately(dir, alertName, append(b, '\n')); err != nil {
 		return err
 	}
-	starts := "Alerts begin once the finder runs: " + howToRun("finder alert")
+	starts := "Alerts begin once the finder runs: " + howToRun()
 	if running(dir) {
 		starts = "The running finder uses it within a minute."
 	}

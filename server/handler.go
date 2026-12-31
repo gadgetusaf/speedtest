@@ -50,6 +50,7 @@ type Config struct {
 	Homes                      *homes   // nil without homes
 	MaxHomes                   int      // see openData
 	OpenAdmin                  bool     // the owner's pages ask for no password, as a proxy does the signing in
+	AdminHosts                 []string // names under which pages without a password may be asked for; see known
 	// An iPhone shortcut that reads the Wi-Fi signal; "" if the owner has none.
 	SignalShortcut string
 }

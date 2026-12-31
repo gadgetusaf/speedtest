@@ -27,6 +27,7 @@ var staticFiles embed.FS
 func main() {
 	var c Config
 	addr := flag.String("addr", "127.0.0.1:8080", "address to listen on")
+	adminHosts := flag.String("admin-hosts", "", "the only names under which the status page, and with SECUREADMIN=1 all of the owner's pages, answer; separated by commas")
 	metricsAddr := flag.String("metrics-addr", "", "address for the status page and /metrics; keep it private (default off)")
 	flag.IntVar(&c.MaxTests, "max-tests", 10, "tests at the same time; 0 for no limit")
 	flag.IntVar(&c.PerHour, "tests-per-hour", 30, "tests per visitor per hour; 0 for no limit")
@@ -92,6 +93,9 @@ func main() {
 	password := os.Getenv("ADMIN_PASSWORD") // not an option, as those show in the list of running programs
 	if c.OpenAdmin, err = readSwitch("SECUREADMIN"); err != nil {
 		log.Fatal(err)
+	}
+	if c.AdminHosts, err = readHosts(*adminHosts); err != nil {
+		log.Fatalf("-admin-hosts: %v", err)
 	}
 	if c.OpenAdmin && *metricsAddr != "" {
 		log.Print("warning: SECUREADMIN is on, so the owner's pages ask for no password. Whoever reaches their port can read and change everything there: let only a proxy that asks for a sign-in reach it")
@@ -321,7 +325,7 @@ func readSwitch(name string) (bool, error) {
 
 // ownersPages are the status page and, behind a password, all the others.
 func ownersPages(tests *registry, c Config, password string) http.Handler {
-	status := privateHandler(tests, c.SiteName)
+	status := onlyKnown(c.AdminHosts, privateHandler(tests, c.SiteName))
 	if password == "" && !c.OpenAdmin || c.Log == nil && c.Blocks == nil && c.Links == nil && c.Homes == nil {
 		return status
 	}
@@ -338,5 +342,8 @@ func ownersPages(tests *registry, c Config, password string) http.Handler {
 		mux.Handle(path, pages)
 	}
 	mux.Handle("/", status)
+	if c.OpenAdmin {
+		return onlyKnown(c.AdminHosts, mux)
+	}
 	return mux
 }
