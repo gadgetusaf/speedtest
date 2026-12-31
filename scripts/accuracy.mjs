@@ -33,6 +33,7 @@ const SETS = {
   bloat: [
     { name: "Bloated DSL", down: 20, up: 2, rtt: 40, bloat: 300 },
     { name: "Bloated cable", down: 200, up: 20, rtt: 20, bloat: 100 },
+    { name: "Very bloated DSL", down: 10, up: 2, rtt: 40, bloat: 3000 },
     { name: "Unbloated cable", down: 200, up: 20, rtt: 20 },
   ],
   // Stalls are random, so one run proves little: average several.

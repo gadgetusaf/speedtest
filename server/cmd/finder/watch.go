@@ -122,6 +122,7 @@ func (h *habit) silent() bool { return h.past&(1<<10-1) == 0 }
 type open struct {
 	start   time.Time
 	last    time.Time // last failure
+	tried   time.Time // when its last ping left
 	votes   map[fault]int
 	offline int // checks in which this computer had no network
 	vpn     bool
@@ -150,6 +151,18 @@ func (o *open) vote(f fault, now time.Time) {
 // online. That isn't the provider's doing.
 func (o *open) restarting() bool {
 	return o.homeFirst >= restarted && !o.past.IsZero() && o.last.Sub(o.past) < restart
+}
+
+// lost is when the last ping without an answer left, before the one at `back` that got one.
+// A look during an outage takes seconds, and pings each second.
+func (o *open) lost(start, back time.Time) time.Time {
+	switch {
+	case back.Sub(start) > pingWait/2: // one before it, in the same look, wasn't answered
+		return later(start, back.Add(-pingWait))
+	case o.tried.After(o.last) && o.tried.Before(start): // not if the clock was set back since
+		return o.tried
+	}
+	return o.last
 }
 
 func (o *open) close(end time.Time) outage {
@@ -276,6 +289,7 @@ type seen struct {
 	public           bool
 	six              bool // IPv4 is gone or silent, and IPv6 works
 	routerRTT, rtt   time.Duration
+	back             time.Time // about when the public service got the ping that it answered
 	providerRTT      time.Duration
 }
 
@@ -325,6 +339,9 @@ func (w *watcher) look(second bool) seen {
 				if !s.public || rtt < s.rtt {
 					s.public, s.rtt = true, rtt
 				}
+				if back := clock().Add(-rtt); s.back.IsZero() || back.Before(s.back) {
+					s.back = back
+				}
 			}
 		})
 	}
@@ -337,6 +354,7 @@ func (w *watcher) look(second bool) seen {
 }
 
 func (w *watcher) round(ctx context.Context, start time.Time) {
+	begun := clock() // about start, but only what passes from here on matters
 	gap := start.Sub(w.lastRun)
 	if gap > asleep || gap < -asleep { // asleep, or the clock was changed
 		if gap > 0 {
@@ -430,6 +448,7 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 			w.names.forget()
 			w.saved = time.Time{}
 		}
+		w.down.tried = start.Add(clock().Sub(begun) - pingWait) // a look takes seconds in an outage, and pings each second
 		f := w.blame(s)
 		if w.down.vote(f, start); len(w.down.votes) == 1 && w.down.votes[f] == 1 {
 			if f == noFour {
@@ -447,7 +466,8 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 			if w.down.offline > 0 {
 				w.moved()
 			}
-			end := middle(w.down.last, start)
+			back := later(start, start.Add(s.back.Sub(begun)))
+			end := middle(w.down.lost(start, back), back)
 			if o := w.down.close(end); w.beside != nil && !o.Offline && o.Fault != noFour && (o.End-o.Start).dur() >= longOutage {
 				w.beside.back.Store(int64(o.End))
 			}

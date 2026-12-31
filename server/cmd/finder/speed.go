@@ -234,11 +234,12 @@ type refusedTest struct {
 }
 
 var refusals = map[string]string{
-	"busy":        "the site is busy with other tests",
-	"client_busy": "other tests from this home are running",
-	"hourly":      "the site allows no more tests from this home for now",
-	"daily":       "the site has used up its data for today",
-	"blocked":     "the site doesn't allow tests from here",
+	"busy":         "the site is busy with other tests",
+	"client_busy":  "other tests from this home are running",
+	"hourly":       "the site allows no more tests from this home for now",
+	"daily":        "the site has used up its data for today",
+	"client_daily": "this home has used up its data on the site for today",
+	"blocked":      "the site doesn't allow tests from here",
 }
 
 func (r refusedTest) Error() string {
@@ -715,7 +716,7 @@ func (t *siteTest) upload(ctx context.Context) (mbps float64, pings []float64, c
 	defer end()
 	fail := func(err error) (float64, []float64, bool, error) { return 0, nil, false, err }
 	moved := time.Now()
-	asked := clock()
+	asked, waited := clock(), first
 	// To a distant site the pieces would still be growing when the speed looks settled.
 	early := first < distant
 	for !enough(s, pings, early) {
@@ -732,12 +733,13 @@ func (t *siteTest) upload(ctx context.Context) (mbps float64, pings []float64, c
 		if next.T < last.T || next.Bytes < last.Bytes || next.Bytes > float64(t.up.Load()) {
 			return fail(errDamaged)
 		}
-		// Some clocks stop while a computer sleeps, but not the site's.
+		// Some clocks stop while a computer sleeps, but not the site's. The last answer may have
+		// waited behind what was still on its way here, so its own delay is no pause.
 		now := clock()
-		if next.T-last.T-float64(now.Sub(asked).Milliseconds()) > float64(frozen.Milliseconds()) {
+		if next.T-last.T-float64(now.Sub(asked).Milliseconds()) > float64(frozen.Milliseconds())+waited {
 			return fail(errFrozen)
 		}
-		asked, crowded = now, next.Crowded
+		asked, waited, crowded = now, rtt, next.Crowded
 		if warm {
 			pings = append(pings, rtt)
 		}

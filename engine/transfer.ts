@@ -201,6 +201,7 @@ export async function measureUpload(o: Session, onValue: OnValue): Promise<Trans
   const sampling = (async () => {
     let moved = performance.now();
     let asked = moved;
+    let waited = first.rtt;
     while (!enough(o, samples, rtts)) {
       const warm = elapsed(samples) >= o.warmup * 1000;
       const { rtt, body } = await report(o.test, stop.signal);
@@ -208,10 +209,12 @@ export async function measureUpload(o: Session, onValue: OnValue): Promise<Trans
       const sample = JSON.parse(body) as Count;
       if (!Number.isFinite(sample.t) || !Number.isFinite(sample.bytes) || sample.bytes < samples.at(-1)!.bytes)
         throw new Error("The server sent a damaged report");
-      // Some clocks stop while a computer sleeps, but not the server's.
+      // Some clocks stop while a computer sleeps, but not the server's. The last answer may have
+      // waited behind what was still on its way here, so its own delay is no pause.
       const now = performance.now();
-      if (sample.t - samples.at(-1)!.t - (now - asked) > FROZEN_MS) throw new Error(INTERRUPTED);
+      if (sample.t - samples.at(-1)!.t - (now - asked) > FROZEN_MS + waited) throw new Error(INTERRUPTED);
       asked = now;
+      waited = rtt;
       crowded = sample.crowded === true;
       if (warm) rtts.push(rtt);
       if (sample.bytes > samples.at(-1)!.bytes) moved = performance.now();

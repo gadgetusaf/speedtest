@@ -23,7 +23,7 @@ const session: Session = { server: "http://test", test: "http://test/api/test/1"
 function link(t: { after(f: () => void): void }) {
   const kept = [globalThis.fetch, performance.now, globalThis.location] as const;
   const real = performance.now.bind(performance);
-  const page = { ahead: 0, server: 0 };
+  const page = { ahead: 0, server: 0, late: 0 };
   performance.now = () => real() + page.ahead;
   globalThis.location = { href: "http://test/" } as Location;
   t.after(() => { [globalThis.fetch, performance.now, globalThis.location] = kept; });
@@ -39,6 +39,7 @@ function link(t: { after(f: () => void): void }) {
     }
     if (init.method === "POST") return new Promise((_, no) => signal.addEventListener("abort", () => no(signal.reason)));
     const at = real() + page.server;
+    if (page.late) await new Promise((ok) => setTimeout(ok, page.late));
     return Response.json({ t: at, bytes: Math.round(real() * 100) });
   }) as typeof fetch;
   return page;
@@ -59,6 +60,16 @@ test("upload: sleep is noticed even where the page's own clock stops for it", as
   const page = link(t);
   setTimeout(() => (page.server = 14_000), 400);
   await assert.rejects(measureUpload(session, () => {}), FROZEN);
+});
+test("upload: an answer that waited in a full download queue is no sleep", async (t) => {
+  const page = link(t);
+  const fetching = globalThis.fetch;
+  let asked = 0;
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    page.late = init.method === "POST" || ++asked !== 3 ? 0 : 3_000;
+    return fetching(url, init);
+  }) as typeof fetch;
+  assert.ok((await measureUpload({ ...session, duration: 4 }, () => {})).mbps > 0);
 });
 
 // ---- Browsers without the newest functions

@@ -340,6 +340,31 @@ func TestDamagedReports(t *testing.T) {
 	}
 }
 
+// Behind a full download queue an answer comes seconds after the site wrote it. The next one,
+// from an empty queue, then seems to be from the future.
+func TestALateAnswerIsNoSleep(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := &fakeSite{down: 10, up: 10}
+		var asked atomic.Int64
+		f.odd = func(w http.ResponseWriter, _ *http.Request, what string) bool {
+			if what != "GET /0123abcd" || f.busy.Load() == 0 || f.received.Load() == 0 || asked.Add(1) != 5 {
+				return false
+			}
+			text := fmt.Sprintf(`{"t":%d,"bytes":%d}`, f.since().Milliseconds(), f.received.Load())
+			time.Sleep(3 * time.Second)
+			io.WriteString(w, text)
+			return true
+		}
+		r, _, _, err := measure(t.Context(), "http://x.example", 0, f.dial(t))
+		if err != nil || r.Up < 9 || r.Up > 11 {
+			t.Errorf("got %+v, %v, want 10 Mbps", r, err)
+		}
+		if asked.Load() < 5 {
+			t.Error("no answer was late")
+		}
+	})
+}
+
 func TestStoppingATest(t *testing.T) {
 	for _, after := range []time.Duration{100 * time.Millisecond, 5 * time.Second, 11 * time.Second, 17 * time.Second} {
 		synctest.Test(t, func(t *testing.T) {
