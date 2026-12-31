@@ -443,13 +443,13 @@ test("upload: a test the server forgets halfway fails and stops every stream", a
   await assertQuiet(w, () => calls);
 });
 
-test("upload: a ping that hangs halfway times out after 10 seconds instead of forever", async (t) => {
+test("upload: a ping that hangs halfway times out after 25 seconds instead of forever", async (t) => {
   const w = world(t, (clock) => ({
     probe: (signal) => clock.now < 700 ? Response.json({ t: clock.now, bytes: clock.now * 125 }) : hang(signal),
   }));
   const { error, at } = await w.clock.finish(measureUpload(session(), () => {}));
   assert.equal(error?.name, "TimeoutError");
-  assert.equal(at, w.of("probe").at(-1)!.at + 10_000);
+  assert.equal(at, w.of("probe").at(-1)!.at + 25_000);
   assert.ok(w.of("upload").every((r) => !r.open), "a stream was left open");
 });
 

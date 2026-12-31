@@ -32,14 +32,14 @@ self.onmessage = async ({ data }: MessageEvent<Options>) => {
     const answers = distant ? socketsAnswer(test) : null;
     const download = await measureDownload(session, report("download", down));
     await settle();
-    const upload = await measureUpload({ ...session, distant, sockets: sockets || (await answers) === true }, report("upload", up));
+    const upload = await measureUpload({ ...session, distant, sockets: (sockets && !download.fell) || (await answers) === true }, report("upload", up));
     const result: Result = {
       ping,
       download: download.mbps,
       upload: upload.mbps,
       downloadPing: download.ping,
       uploadPing: upload.ping,
-      shared: shared && !sockets,
+      shared: shared && (!sockets || download.fell || upload.fell),
       crowded: upload.crowded,
     };
     await (data.log ? logTest(test, result, down, up) : closeTest(test));

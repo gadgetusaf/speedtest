@@ -270,6 +270,7 @@ func TestHostileSites(t *testing.T) {
 		"downloads are empty":     {get, says(200, ``), 0, nil},
 		"downloads lead off":      {get, func(w http.ResponseWriter) { w.Header().Set("Location", "http://evil.example/"); w.WriteHeader(302) }, 0, statusError(302)},
 		"downloads hang":          {get, hang, 0, errStalled},
+		"downloads are cut off":   {get, func(w http.ResponseWriter) { w.Write(make([]byte, 1<<20)); w.(http.Flusher).Flush(); hang(w) }, 0, errCutOff},
 		"uploads are refused":     {put, says(413, ``), 0, statusError(413)},
 		"uploads hang":            {put, hang, 0, errStalled},
 	} {
@@ -461,5 +462,20 @@ func TestOrigin(t *testing.T) {
 		if got, err := origin(in); got != want || (err != nil) != (want == "") {
 			t.Errorf("%s: %q, %v", in, got, err)
 		}
+	}
+}
+
+// In a queue of ten seconds, the second count comes later than the whole test should take.
+func TestOneCountAfterTheWarmUpIsNotEnough(t *testing.T) {
+	s := []sample{{T: 0}, {T: 100, Bytes: 1000}, {T: 13000, Bytes: 3e6}}
+	if enough(s, nil, false) {
+		t.Error("ended with nothing to compare")
+	}
+	s = append(s, sample{T: 25000, Bytes: 6e6})
+	if !enough(s, nil, false) {
+		t.Error("went on")
+	}
+	if mbps, err := throughput(s, warmup); err != nil || mbps != 2 {
+		t.Errorf("got %v, %v", mbps, err)
 	}
 }

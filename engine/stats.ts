@@ -17,6 +17,13 @@ export function elapsed(samples: Sample[]): number {
   return start < 0 ? 0 : samples.at(-1)!.t - samples[start]!.t;
 }
 
+/** Whether two samples lie after the warm-up, as a speed needs. In a very long queue,
+ * the first upload reports can take longer than the whole test should. */
+export function measured(samples: Sample[], warmupMs: number): boolean {
+  const start = startIndex(samples);
+  return start >= 0 && samples.length > 1 && samples.at(-2)!.t >= samples[start]!.t + warmupMs;
+}
+
 /** Average throughput after discarding the first `warmupMs` of transfer. */
 export function throughput(samples: Sample[], warmupMs: number): number {
   const start = startIndex(samples);

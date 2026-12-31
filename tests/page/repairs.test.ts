@@ -147,7 +147,7 @@ test("a double click starts repeating, and doesn't stop it", () => on({ storage:
 }));
 
 test("text twice as large still fits a phone", () => on({ width: 390, storage: { "speedtest.history": three } } as PageOptions, async (p) => {
-  await p.eval(() => { document.documentElement.style.fontSize = "200%"; });
+  await p.eval(() => { document.documentElement.style.fontSize = "200%"; document.documentElement.style.fontFamily = "'DejaVu Sans', Verdana, sans-serif"; }); // a wide font
   await sleep(300);
   const wide = await p.eval(() => {
     const most = document.documentElement.clientWidth + 1;
@@ -156,5 +156,23 @@ test("text twice as large still fits a phone", () => on({ width: 390, storage: {
   });
   assert.deepEqual(wide, []);
   assert.deepEqual(await p.eval(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]), [390, 390]);
+}));
+
+test("no test starts while another tab runs one, and one that was closed doesn't hold it up", () => on({}, async (p) => {
+  await p.eval(() => {
+    const w = window as any;
+    w.__tab = new BroadcastChannel("speedtest.testing");
+    w.__tab.onmessage = (e: MessageEvent) => { if (e.data.ask && w.__busy) w.__tab.postMessage({ from: 2, on: true }); };
+    w.__busy = true;
+    w.__tab.postMessage({ from: 2, on: true });
+  });
+  await sleep(100);
+  await p.click("Start test");
+  await p.until(() => /Another tab is running a speed test/.test(document.body.innerText));
+  assert.equal((await p.asked("engine")).length, 0);
+  await p.eval(() => { (window as any).__busy = false; }); // closed without a word
+  await p.eval(() => document.querySelector<HTMLElement>(".meter > button")!.click());
+  await sleep(600);
+  assert.equal((await p.asked("engine")).length, 1);
 }));
 });

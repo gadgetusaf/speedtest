@@ -69,6 +69,12 @@ export function slowTimes(entries: Entry[], crowded: Crowded, unsure?: Unsure): 
   const [sure, rest] = kinds(alone(entries, crowded), unsure).map(timesOf) as [Times, Times];
   return !sure.enough && rest.enough ? rest : sure;
 }
+/** The same for the name with the most tests that can tell. Another room is slower at any
+ * time of day, so tests of several names say nothing about the hours. */
+export function slowTimesHere(entries: Entry[], crowded: Crowded, unsure?: Unsure): Times {
+  const all = [...groupBy(entries, (e) => e.name ?? "").values()].sort((a, b) => b.length - a.length).map((es) => slowTimes(es, crowded, unsure));
+  return all.find((t) => t.enough) ?? all[0] ?? slowTimes([], crowded, unsure);
+}
 interface Times { enough: boolean; text: string; /** In a few words. */ brief: string }
 function timesOf(entries: Entry[]): Times {
   const groups = groupBy(entries, (e) => partOf(e.at));

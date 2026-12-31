@@ -42,6 +42,13 @@ A second, deeper look found these:
   that is down, unless answers take over 3 seconds.
 - **A double tap** counts once where the second tap would hit something else, as with × in the list of tests.
 - **Text twice as large** fits a phone; only wide tables scroll sideways. The Wi-Fi walk pauses for tests in other tabs.
+- **Lines with a very long queue** get a result: a test goes on until it can compare two counts. If no ping
+  came back during the download, its wait counts, so the page no longer calls such a line fine. The problem finder does the same.
+- **A download that is cut off** for 5 seconds is an error, and no longer passes for a slow line.
+- **Two tabs** no longer test at the same time.
+- **Proxies that break WebSockets** no longer end the test. It goes on with plain requests, and says it may read low.
+- **The answer and the guide** agree in more cases: a plan isn't the limit while one direction gets far less than it,
+  and tests in other rooms don't count as a slow time of day.
 
 ## What stays true
 

@@ -365,7 +365,7 @@ test("download pings only once the warm-up is over", async () => {
 
 test("a download whose pings all fail keeps its speed and has no ping", async () => {
   serve({ ping: () => new Response("busy", { status: 503 }) });
-  assert.deepEqual(await ok(measureDownload(quick, nothing)), { mbps: 1, ping: null });
+  assert.deepEqual(await ok(measureDownload(quick, nothing)), { mbps: 1, ping: null, fell: false });
 });
 
 // ---- Upload.

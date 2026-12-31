@@ -4,7 +4,7 @@ import { diagnose, distant, fair, heldUp, unsteady } from "./diagnose.ts";
 import { dropouts, lasted, type Watch } from "./drops.ts";
 import { type Found, foundText, namesText, realOutages, type Side, sideOf, since, troubles } from "./finder.ts";
 import { ms, speed } from "./format.ts";
-import { NO_SLOW, slowTimes } from "./hours.ts";
+import { NO_SLOW, slowTimesHere } from "./hours.ts";
 import { atLimit, least } from "./limit.ts";
 import { CLOSE_SHARE, DIRECTIONS, LOW_SHARE, type Plan } from "./plan.ts";
 import type { Entry } from "./record.ts";
@@ -129,12 +129,13 @@ export function guide(choice: Choice, k: Known): Answer {
       if (wifi?.kind === "same" && wifi.cable) return { says: "Likely your provider or the router, as Wi-Fi was as fast as the cable.", evidence, next: REPORT };
       return { says: "You get much less than you pay for. It isn't clear yet whether that's Wi-Fi or your provider.", evidence, next: { ...WIFI, text: "Do the Wi-Fi check, with a cable at the router if you can." } };
     }
-    const hours = slowTimes(within(k.entries, DAYS, k.now), k.crowded, k.unsure);
+    const hours = slowTimesHere(within(k.entries, DAYS, k.now), k.crowded, k.unsure);
     if (hours.enough && hours.brief !== NO_SLOW) return { says: "It's likely slow only at some times of day.", evidence: [...evidence, hours.text], next: { text: "Look at the hours.", button: "Open “When it's slow”", go: "times" } };
     const weak = DIRECTIONS.filter((key) => usual(key) < COMFORT[key] && !atLimit(usual(key), key));
     const lag = delay();
     const slowed = lag && { ...lag, evidence: [...evidence, ...lag.evidence] };
     if (slowed && !weak.some((key) => usual(key) < NEEDS[key])) return slowed;
+    if (weak.some((key) => !k.plan[key]) && wifi?.kind === "lost") return { says: "Your Wi-Fi is likely part of it.", evidence: [...evidence, ...checked], next: WALK };
     if (weak.some((key) => !k.plan[key])) return { says: `Your ${weak.join(" and ")} ${weak.length > 1 ? "are" : "is"} low, but that may be what you pay for.`, evidence, next: { text: "Enter your plan's speeds to compare.", button: "Enter my plan", go: "plan" } };
     const short = weak.filter((key) => usual(key) / k.plan[key] < CLOSE_SHARE);
     if (short.length && !(wifi?.kind === "same" && wifi.cable)) return {
@@ -191,6 +192,8 @@ export function guide(choice: Choice, k: Known): Answer {
     if (!recent.length) return { says: "There's no recent test to go by.", evidence: [], next: { ...RUN, text: "Run a test first. It takes 15 to 30 seconds." } };
     const lag = delay();
     if (lag) return lag;
+    const thin = DIRECTIONS.filter((key) => usual(key) < NEEDS[key] && !atLimit(usual(key), key));
+    if (thin.length) return { says: `Likely the speed: your ${thin.join(" and ")} ${thin.length > 1 ? "are" : "is"} too slow for video calls.`, evidence: [measured()], next: { ...RUN, text: "Choose “Everything is slow” above to see why, or test again now." } };
     const evidence = [`Ping was usually ${ms(median(recent.map((e) => e.result.ping.median)))} ms and steady in ${tests(recent.length)} from ${span(recent.map((e) => e.at))}.`];
     return site.busyPing || found
       ? { says: "Your tests show no reason for it.", evidence, next: MONITOR }
@@ -198,7 +201,7 @@ export function guide(choice: Choice, k: Known): Answer {
   }
 
   if (choice === "times") {
-    const hours = slowTimes(k.entries, k.crowded, k.unsure);
+    const hours = slowTimesHere(k.entries, k.crowded, k.unsure);
     const months = trend(k.entries, k.crowded, k.unsure).text;
     const changed = months.startsWith("Compared with") ? [months] : [];
     if (!hours.enough) return { says: "There aren't enough tests yet to compare times of day.", evidence: changed, next: { text: "Repeat the test for a few hours, on two days or more.", button: "Open “Repeat the test”", go: "repeat" } };

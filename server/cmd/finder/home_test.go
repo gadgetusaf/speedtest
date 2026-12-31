@@ -458,7 +458,7 @@ func TestARealTest(t *testing.T) {
 	if status, err := s.push(t.Context(), 4<<20); err != nil || status != 204 {
 		t.Error(status, err)
 	}
-	if _, got, err := s.ask(t.Context()); err != nil || got.Bytes != 4<<20 || got.T <= 0 {
+	if _, got, err := s.ask(t.Context(), stalled); err != nil || got.Bytes != 4<<20 || got.T <= 0 {
 		t.Errorf("%+v %v", got, err)
 	}
 	if status, _ := s.push(t.Context(), homePiece+1); status == 204 {
@@ -473,7 +473,7 @@ func TestARealTest(t *testing.T) {
 		res.Body.Close()
 	}
 	s.end("")
-	if _, _, err := s.ask(t.Context()); !errors.As(err, new(statusError)) {
+	if _, _, err := s.ask(t.Context(), stalled); !errors.As(err, new(statusError)) {
 		t.Error("it goes on", err)
 	}
 }

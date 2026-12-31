@@ -1,10 +1,15 @@
-import { elapsed, latency, recent, steadyPing, steadySpeed, throughput } from "./stats.ts";
+import { elapsed, latency, measured, recent, steadyPing, steadySpeed, throughput } from "./stats.ts";
 import { probe, sleep, watchPing } from "./ping.ts";
-import { gather, socketDownload, socketUpload } from "./sockets.ts";
+import { gather, SilentError, socketDownload, socketUpload } from "./sockets.ts";
 import type { Latency, Sample, Session } from "./types.ts";
 
 const SAMPLE_MS = 100;
 const STALL_MS = 10_000;
+/** A download that began and then brings nothing for this long was cut off. Averaged in,
+ * the gap would pass for a slow connection. */
+const CUT_MS = 5_000;
+/** How long an upload's count may take: it waits in the same queue as the upload. */
+const REPORT_MS = 25_000;
 /** A longer gap means the device slept or the browser froze the page. */
 const FROZEN_MS = 2_000;
 const DOWNLOAD_BYTES = 1 << 30;
@@ -35,13 +40,15 @@ const RETRY_MS = 250;
 
 /** Whether a direction has been measured for long enough. */
 const enough = (o: Session, samples: Sample[], rtts: number[]) =>
-  elapsed(samples) >= (o.warmup + o.duration) * 1000 || (o.early === true && steadyPing(rtts) && steadySpeed(samples, o.warmup * 1000));
+  (elapsed(samples) >= (o.warmup + o.duration) * 1000 && measured(samples, o.warmup * 1000)) || (o.early === true && steadyPing(rtts) && steadySpeed(samples, o.warmup * 1000));
 
 type OnValue = (mbps: number, elapsedMs: number) => void;
 
 export interface Transfer {
   mbps: number;
   ping: Latency | null;
+  /** WebSockets failed on the way, so some or all of it shared one connection. */
+  fell: boolean;
 }
 /** What the server says about a test so far. */
 type Count = Sample & { crowded?: boolean };
@@ -70,12 +77,32 @@ function runStreams(count: number, signal: AbortSignal, stream: () => () => Prom
 export async function report(test: string, signal: AbortSignal): Promise<{ rtt: number; body: string }> {
   for (let broken = 0; ; ) {
     try {
-      return await probe(test, signal);
+      return await probe(test, signal, REPORT_MS);
     } catch (e) {
       if (signal.aborted || !(e instanceof TypeError) || ++broken > RETRIES) throw e;
       await sleep(RETRY_MS * broken);
     }
   }
+}
+
+/** Plain requests take over from a stream's WebSocket that fails. One trial got through, but
+ * several at once, or this much data, may not. Where requests would all share one connection,
+ * a socket gets a second chance, as any connection can break once. */
+function fallback(o: Session, fell: () => void) {
+  let left = o.distant ? 1 : 2;
+  return {
+    get use() { return o.sockets && left > 0; },
+    async run(use: () => Promise<void>): Promise<void> {
+      try {
+        return await use();
+      } catch (e) {
+        // A silent one would be as silent again.
+        left = e instanceof SilentError ? 0 : left - 1;
+        if (left === 0) fell();
+        throw e;
+      }
+    },
+  };
 }
 
 /** Notices time in which nothing here ran. Data didn't flow either, so it would
@@ -94,19 +121,23 @@ const INTERRUPTED = "it was interrupted, as when a device sleeps";
 export async function measureDownload(o: Session, onValue: OnValue): Promise<Transfer> {
   const stop = new AbortController();
   let bytes = 0;
-  const streams = runStreams(o.streams, stop.signal, () => async () => {
-    if (o.sockets) return socketDownload(o.test, stop.signal, (n) => (bytes += n));
-    const res = await fetch(`${o.test}/download?bytes=${DOWNLOAD_BYTES}`, {
-      cache: "no-store",
-      signal: stop.signal,
-    });
-    if (!res.ok || !res.body) throw new StatusError(`Download failed: HTTP ${res.status}`);
-    const reader = res.body.getReader();
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) return;
-      bytes += value.byteLength;
-    }
+  let fell = false;
+  const streams = runStreams(o.streams, stop.signal, () => {
+    const socket = fallback(o, () => (fell = true));
+    return async () => {
+      if (socket.use) return socket.run(() => socketDownload(o.test, stop.signal, (n) => (bytes += n)));
+      const res = await fetch(`${o.test}/download?bytes=${DOWNLOAD_BYTES}`, {
+        cache: "no-store",
+        signal: stop.signal,
+      });
+      if (!res.ok || !res.body) throw new StatusError(`Download failed: HTTP ${res.status}`);
+      const reader = res.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return;
+        bytes += value.byteLength;
+      }
+    };
   });
 
   const samples: Sample[] = [];
@@ -116,15 +147,19 @@ export async function measureDownload(o: Session, onValue: OnValue): Promise<Tra
   const sampling = new Promise<void>((resolve, reject) => {
     const begun = performance.now();
     const pulse = new Pulse();
+    let moved = begun;
     timer = setInterval(() => {
       try {
         pulse.beat();
       } catch (e) {
         return reject(e);
       }
-      samples.push({ t: performance.now(), bytes });
+      const now = performance.now();
+      if (bytes > (samples.at(-1)?.bytes ?? 0)) moved = now;
+      samples.push({ t: now, bytes });
       onValue(recent(samples), elapsed(samples));
-      if (enough(o, samples, rtts)) resolve();
+      if (bytes > 0 && now - moved > CUT_MS) reject(new Error(`no data came for ${CUT_MS / 1000} seconds`));
+      else if (enough(o, samples, rtts)) resolve();
       else if (bytes === 0 && performance.now() - begun > STALL_MS) reject(new Error("Download stalled"));
     }, SAMPLE_MS);
   });
@@ -135,7 +170,7 @@ export async function measureDownload(o: Session, onValue: OnValue): Promise<Tra
     stop.abort();
     await Promise.allSettled(streams);
   }
-  return { mbps: throughput(samples, o.warmup * 1000), ping: ping() };
+  return { mbps: throughput(samples, o.warmup * 1000), ping: ping(), fell };
 }
 
 /**
@@ -144,6 +179,7 @@ export async function measureDownload(o: Session, onValue: OnValue): Promise<Tra
  */
 export async function measureUpload(o: Session, onValue: OnValue): Promise<Transfer & { crowded: boolean }> {
   const stop = new AbortController();
+  let fell = false;
   let crowded = false; // since the test began, so the last answer is the one that counts
   const all = randomBlob(UPLOAD_MOST);
   const pieces = new Map([[UPLOAD_MOST, all]]);
@@ -159,20 +195,12 @@ export async function measureUpload(o: Session, onValue: OnValue): Promise<Trans
 
   const streams = runStreams(o.streams, stop.signal, () => {
     let size = UPLOAD_BYTES;
-    let sockets = o.sockets;
+    const socket = fallback(o, () => (fell = true));
     // A stream counts once, however often it breaks, or the others would start too soon.
     let came: Promise<void> | undefined;
     const come = start && (() => (came ??= start.come()));
     return async () => {
-      if (sockets) {
-        try {
-          return await socketUpload(o.test, stop.signal, come, o.distant ? OPEN_MS : undefined);
-        } catch (e) {
-          // One trial got through, but several at once, or this much data, may not.
-          if (o.distant) sockets = false;
-          throw e;
-        }
-      }
+      if (socket.use) return socket.run(() => socketUpload(o.test, stop.signal, come, o.distant ? OPEN_MS : undefined));
       if (come) await come();
       size = Math.min(size, most);
       const begun = performance.now();
@@ -232,7 +260,7 @@ export async function measureUpload(o: Session, onValue: OnValue): Promise<Trans
     start?.end();
     await Promise.allSettled([sampling, ...streams]);
   }
-  return { mbps: throughput(samples, o.warmup * 1000), ping: rtts.length > 0 ? latency(rtts) : null, crowded };
+  return { mbps: throughput(samples, o.warmup * 1000), ping: rtts.length > 0 ? latency(rtts) : null, crowded, fell };
 }
 
 /** Random, so nothing on the path can compress it. */

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { hearTests, tellTest } from "./tabs.ts";
+  import { hearTests } from "./tabs.ts";
   import { onDestroy, tick } from "svelte";
   import { keepAwake } from "./awake.ts";
   import { dateTime, ms } from "./format.ts";
@@ -117,7 +117,6 @@
   });
   // A speed test in another tab fills the same connection, so tabs tell each other.
   $effect(() => (worker ? hearTests((on) => (elsewhere = on)) : undefined));
-  $effect(() => (testing ? tellTest() : undefined));
   /** The page may be closed because nothing loads any more. */
   function leave() {
     if (shown && since !== undefined) onchange([cutOff(shown), ...watches.slice(1)]);

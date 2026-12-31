@@ -46,7 +46,7 @@
   [open] > summary .news { display: none; } /* the open card says it itself */
   [open] > summary .arrow { transform: rotate(90deg); }
   [open] > summary .icon { grid-row: 1; }
-  h2 { margin: 0; font-size: 1rem; font-weight: 600; }
+  h2 { margin: 0; font-size: 1rem; font-weight: 600; overflow-wrap: anywhere; }
   .news { grid-column: 2 / 4; font-size: 0.875rem; line-height: 1.4; color: var(--ink-2); overflow-wrap: anywhere; }
   .on { min-width: 0; overflow-wrap: anywhere; display: inline-flex; align-items: center; gap: 0.35rem; justify-self: start; padding: 0 0.5rem; border: 1px solid var(--axis); border-radius: 1rem; font-size: 0.8125rem; }
   .on i { flex: none; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--good); }

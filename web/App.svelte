@@ -15,6 +15,7 @@
   import DataForm from "./DataForm.svelte";
   import Finder from "./Finder.svelte";
   import { type Found, loadFound, merge, packFound, saveFound } from "./finder.ts";
+  import { hearTests, tellTest, testsElsewhere } from "./tabs.ts";
   import { type Crowded, loadCrowded, type MarkName, saveCrowded, type Unsure } from "./crowded.ts";
   import Guide from "./Guide.svelte";
   import type { Go } from "./guide.ts";
@@ -152,6 +153,12 @@
   const running = $derived(phase !== null);
   /** Something fills the connection. */
   const filling = $derived(running || singleStep !== null);
+  /** Another tab tests. Both at once would share the line, and over plain HTTP a browser
+   * has too few connections for two, so neither would finish. */
+  let elsewhere = false;
+  $effect(() => hearTests((on) => (elsewhere = on)));
+  $effect(() => (filling ? tellTest() : undefined));
+  const ELSEWHERE = "Another tab is running a speed test. Wait until it's done, then try again.";
   const shown = $derived(running ? null : (linked ?? latest));
   const result = $derived(shown?.result ?? null);
   /** Opened from a link or the history, not just measured. */
@@ -497,6 +504,11 @@
 
   /** Runs a test and says whether it finished. */
   async function run(name?: string): Promise<boolean> {
+    if (elsewhere && (await testsElsewhere())) {
+      message = ELSEWHERE;
+      return false;
+    }
+    if (abort) return false; // begun while that was asked
     // A name still being typed is saved before its field goes away.
     if (document.activeElement instanceof HTMLInputElement && meter?.contains(document.activeElement)) document.activeElement.blur();
     const controller = (abort = new AbortController());
@@ -562,6 +574,8 @@
   async function runCompare() {
     const mine = latest;
     if (!mine || !(await allowed(1, singleGB(mine.result.download))) || abort || latest !== mine) return;
+    if (elsewhere && (await testsElsewhere())) return void (singleProblem = ELSEWHERE);
+    if (abort || latest !== mine) return;
     const controller = (abort = new AbortController());
     const moved: Point[][] = [[], [], []];
     single = undefined;

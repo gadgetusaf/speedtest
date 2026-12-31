@@ -30,7 +30,9 @@ const (
 	idlePings   = 20
 	sampleEvery = 100 * time.Millisecond
 	stalled     = 10 * time.Second
-	frozen      = 2 * time.Second // this computer slept, or did nothing else either
+	cutOff      = 5 * time.Second  // without data in a download that had begun; averaged in, it would pass for a slow line
+	reportMost  = 25 * time.Second // a count waits in the same queue as the upload it counts
+	frozen      = 2 * time.Second  // this computer slept, or did nothing else either
 	piece       = 1 << 30
 	uploadPiece = 4 << 20
 	uploadMost  = 16 << 20
@@ -85,6 +87,7 @@ type sample struct {
 
 var (
 	errNoData  = errors.New("no data was transferred")
+	errCutOff  = errors.New("no data came for 5 seconds")
 	errShort   = errors.New("the test ended before warm-up finished")
 	errFrozen  = errors.New("it was interrupted, as when a computer sleeps")
 	errStalled = errors.New("the data stopped arriving")
@@ -110,6 +113,13 @@ func elapsed(s []sample) float64 {
 		return 0
 	}
 	return s[len(s)-1].T - s[start].T
+}
+
+// counts tells whether two samples lie after the warm-up, as a speed needs. In a very
+// long queue, the first upload reports can take longer than the whole test should.
+func counts(s []sample) bool {
+	start := startIndex(s)
+	return start >= 0 && len(s) > 1 && s[len(s)-2].T >= s[start].T+warmup
 }
 
 // throughput is the average in Mbps after the first `warmup` ms of transfer.
@@ -189,7 +199,7 @@ func steadyPing(rtts []float64) bool {
 
 // enough says if a direction has been measured for long enough.
 func enough(s []sample, rtts []float64, early bool) bool {
-	return elapsed(s) >= warmup+counted || early && steadyPing(rtts) && steadySpeed(s, warmup)
+	return elapsed(s) >= warmup+counted && counts(s) || early && steadyPing(rtts) && steadySpeed(s, warmup)
 }
 
 // middling is the median as the page counts it, which `median` doesn't for even numbers.
@@ -343,7 +353,7 @@ func plain(ctx context.Context, err error) error {
 	case errors.As(err, &u):
 		return why(err)
 	}
-	for _, own := range []error{errNoData, errShort, errFrozen, errStalled, errTooMuch, errTooSlow, errDamaged, errNotSite} {
+	for _, own := range []error{errNoData, errShort, errFrozen, errStalled, errCutOff, errTooMuch, errTooSlow, errDamaged, errNotSite} {
 		if errors.Is(err, own) {
 			return own
 		}
@@ -418,7 +428,7 @@ func (t *siteTest) tooMuch() bool { return t.most > 0 && t.down.Load()+t.up.Load
 func (t *siteTest) run(ctx context.Context) (r speedTest, err error) {
 	var rtts []float64
 	for i := range 1 + idlePings {
-		rtt, _, err := t.ask(ctx)
+		rtt, _, err := t.ask(ctx, stalled)
 		if err != nil {
 			return r, err
 		}
@@ -460,8 +470,8 @@ func rest(ctx context.Context, d time.Duration) {
 }
 
 // ask is the ping. The site also answers how much of an upload has arrived.
-func (t *siteTest) ask(ctx context.Context) (rtt float64, s sample, err error) {
-	ctx, cancel := context.WithTimeout(ctx, stalled)
+func (t *siteTest) ask(ctx context.Context, patience time.Duration) (rtt float64, s sample, err error) {
+	ctx, cancel := context.WithTimeout(ctx, patience)
 	defer cancel()
 	var mu sync.Mutex
 	var sent, back time.Time // of the request alone, without opening the connection
@@ -502,7 +512,7 @@ func (t *siteTest) ask(ctx context.Context) (rtt float64, s sample, err error) {
 // report is ask, trying again if the connection breaks.
 func (t *siteTest) report(ctx context.Context) (rtt float64, s sample, err error) {
 	for broken := 1; ; broken++ {
-		rtt, s, err = t.ask(ctx)
+		rtt, s, err = t.ask(ctx, reportMost)
 		if err == nil || ctx.Err() != nil || errors.As(err, new(statusError)) || errors.Is(err, errDamaged) || broken > retries {
 			return rtt, s, err
 		}
@@ -572,11 +582,12 @@ func (t *siteTest) download(ctx context.Context) (mbps float64, pings []float64,
 		for ctx.Err() == nil {
 			if warm.Load() {
 				asked := time.Now()
-				rtt, _, err := t.ask(ctx)
+				rtt, _, err := t.ask(ctx, stalled)
 				if ctx.Err() != nil {
 					// The slowest is the likeliest to be still under way at the end. It took at
-					// least this long, and leaving it out would flatter the line.
-					if waited := float64(time.Since(asked).Milliseconds()); len(pings) > 0 && waited > middling(pings) {
+					// least this long, and leaving it out would flatter the line. With no answer at all,
+					// it is the only number there is.
+					if waited := float64(time.Since(asked).Milliseconds()); waited > middling(pings) && (len(pings) > 0 || waited >= 1000) {
 						add(waited)
 					}
 					return
@@ -589,6 +600,7 @@ func (t *siteTest) download(ctx context.Context) (mbps float64, pings []float64,
 		}
 	}()
 	begun := time.Now()
+	moved := begun
 	var s []sample
 	tick := time.NewTicker(sampleEvery)
 	defer tick.Stop()
@@ -603,6 +615,13 @@ func (t *siteTest) download(ctx context.Context) (mbps float64, pings []float64,
 		}
 		s = append(s, sample{T: float64(time.Since(begun).Microseconds()) / 1000, Bytes: float64(t.down.Load() - before)})
 		warm.Store(elapsed(s) >= warmup)
+		if n := len(s); n > 1 && s[n-1].Bytes > s[n-2].Bytes {
+			moved = time.Now()
+		} else if s[n-1].Bytes > 0 && time.Since(moved) > cutOff {
+			end()
+			<-pinged
+			return 0, nil, errCutOff
+		}
 		if s[len(s)-1].Bytes == 0 && time.Since(begun) > stalled {
 			end()
 			<-pinged
@@ -681,7 +700,7 @@ func (t *siteTest) push(ctx context.Context, size int) (status int, err error) {
 // upload is measured by the site: what has left here may still be in a buffer on the way.
 // Each ping brings back how much has arrived.
 func (t *siteTest) upload(ctx context.Context) (mbps float64, pings []float64, crowded bool, err error) {
-	first, start, err := t.ask(ctx)
+	first, start, err := t.ask(ctx, stalled)
 	if err != nil {
 		return 0, nil, false, err
 	}

@@ -114,10 +114,14 @@ function slow(e: Entry, keys: Key[], k: Evidence, home: FromHome | null, wifi: K
     reasons: [`${usually(alike)} Something else may have been using the connection.`],
     next: { text: "Pause other downloads and streams, then test again.", ...AGAIN },
   };
-  const low = keys.filter((key) => (share(r, k.plan, key) ?? 1) < LOW_SHARE);
+  const less = (keys: Key[]) => keys.filter((key) => !atLimit(r[key], key) && (share(r, k.plan, key) ?? 1) < LOW_SHARE);
+  // The other direction can be far below the plan too, and then the plan isn't the limit.
+  const own = less(keys);
+  const low = own.length ? own : less([...DIRECTIONS]);
   const paid = low.length ? [`You got ${parts(r, k.plan, low)} you pay for.`] : [];
   const by = culprit(r, home, wifi, low[0] ?? keys[0]!);
-  if (by?.who === "wifi") return { kind, says: "Your Wi-Fi is likely what slows you down.", reasons: [...paid, by.why], next: WALK };
+  const paidFor = keys.every((key) => (share(r, k.plan, key) ?? 0) >= CLOSE_SHARE); // better Wi-Fi wouldn't give more
+  if (by?.who === "wifi" && !paidFor) return { kind, says: "Your Wi-Fi is likely what slows you down.", reasons: [...paid, by.why], next: WALK };
   const known = keys.every((key) => k.plan[key] > 0);
   if (low.length) return by
     ? { kind, says: by.who === "line" ? "It's likely your internet line, not your Wi-Fi." : "It's likely your provider or the router, not your Wi-Fi.", reasons: [...paid, by.why], next: REPORT }
