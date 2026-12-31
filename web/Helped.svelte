@@ -4,6 +4,7 @@
   import type { Crowded } from "./crowded.ts";
   import { add, ENDED, type Kept, loadKept, MOST, type Msg, NAMES, type Place, placeAfter, saveKept, type Seen, stepOf, toMsg } from "./help.ts";
   import { LIFE, Line, type Link, newMe, stayAwake } from "./helpline.ts";
+  import { ms, speed } from "./format.ts";
   import type { Entry } from "./record.ts";
 
   interface Props {
@@ -25,7 +26,8 @@
   }
   let { incoming = $bindable(), phase, live, latest, message, entries, crowded, busy, test, stop }: Props = $props();
 
-  type View = { at: "off" } | { at: "asking"; code: string } | { at: "on" } | { at: "over"; text: string };
+  /** `again` is the code, if it is worth another try. */
+  type View = { at: "off" } | { at: "asking"; code: string } | { at: "on" } | { at: "over"; text: string; again: string | null };
   let view = $state.raw<View>({ at: "off" });
   let kept = $state.raw<Kept | null>(null);
   let link = $state<Link>("connecting");
@@ -48,6 +50,12 @@
   const EVERY = 600;
   const works = typeof crypto.subtle === "object";
 
+  const RUN: { phase: Phase; name: string; unit: string }[] = [
+    { phase: "ping", name: "Ping", unit: "ms" }, { phase: "download", name: "Download", unit: "Mbps" }, { phase: "upload", name: "Upload", unit: "Mbps" },
+  ];
+  /** Which part of the test runs; -1 before the first. */
+  const part = $derived(RUN.findIndex((r) => r.phase === phase));
+
   const step = $derived(kept?.step && kept.n > kept.did ? stepOf(kept.step) : null);
   const news = $derived({
     connecting: "Connecting…",
@@ -69,13 +77,14 @@
     await tick();
     if (!ours || (card?.contains(document.activeElement) && document.activeElement !== card)) return;
     card?.focus({ preventScroll: true });
-    card?.scrollIntoView({ block: "center" });
+    // On a small phone the middle of a tall card would hide how it starts.
+    card?.scrollIntoView({ block: card.offsetHeight > innerHeight * 0.8 ? "start" : "center" });
   }
-  function finish(text: string) {
+  function finish(text: string, again: string | null = null) {
     line = null;
     kept = null;
     saveKept("helped", null);
-    view = { at: "over", text };
+    view = { at: "over", text, again };
     void focus(true);
   }
 
@@ -83,7 +92,13 @@
     if (view.at !== "asking") return;
     begin({ code: view.code, ...newMe(), peer: null, until: Date.now() + LIFE, n: 0, step: null, did: 0, place: "here", vpnOff: false, paused: false, tests: [] });
   }
-  function begin(k: Kept) {
+  /** They got no place with the code, so it is still good. It asks for their consent again. */
+  function retry() {
+    if (view.at !== "over" || view.again === null) return;
+    view = { at: "asking", code: view.again };
+    void focus(true);
+  }
+  function begin(k: Kept, back = false) {
     kept = k;
     saveKept("helped", k);
     view = { at: "on" };
@@ -93,9 +108,9 @@
     earlier = phase !== null;
     known = new Set([...(latest ? [latest.at] : []), ...k.tests.map((t) => t.at)]);
     const mine = (line = new Line({
-      role: "helped", code: k.code, me: k, peer: k.peer, until: k.until,
+      role: "helped", code: k.code, me: k, peer: k.peer, back, until: k.until,
       onlink: (l) => (link = l),
-      onend: (why) => { if (line === mine) finish(ENDED.helped[why]); },
+      onend: (why) => { if (line === mine) finish(ENDED.helped[why], !kept?.peer && (why === "refused" || why === "busy") ? k.code : null); },
       onpeer: (peer) => set({ peer }),
       greet: () => [...seen().map(toMsg), now(), ...(kept?.did ? [{ t: "did" as const, n: kept.did }] : [])],
       hear,
@@ -188,7 +203,7 @@
 
   // Phones drop pages from memory; what they agreed to goes on until Stop.
   const before = works ? loadKept("helped", Date.now(), LIFE) : null;
-  if (before) begin(before);
+  if (before) begin(before, true);
   $effect(() => {
     if (incoming === undefined) return;
     const code = incoming;
@@ -196,9 +211,9 @@
     untrack(() => {
       if (kept && code === kept.code) return;
       if (kept) quit(); // one helper at a time
-      if (!works) view = { at: "over", text: "This needs the site's secure address, starting with https://." };
+      if (!works) view = { at: "over", text: "This needs the site's secure address, starting with https://.", again: null };
       else if (code) view = { at: "asking", code };
-      else view = { at: "over", text: "That link's code is damaged. Ask for the link again, or type the code under “Help someone”." };
+      else view = { at: "over", text: "That link's code is damaged. Ask for the link again, or type the code under “Help someone”.", again: null };
       void focus(true);
     });
   });
@@ -215,7 +230,7 @@
 
 {#if view.at === "on"}
   <div class="bar" role="region" aria-label="Someone is helping">
-    <p><i></i><b>They can see your tests</b></p>
+    <p><i class={{ off: link !== "connected" }}></i><b>They can see your tests</b></p>
     <button class="quiet" onclick={quit}>Stop</button>
   </div>
 {/if}
@@ -223,9 +238,13 @@
   <section class="card" aria-label="Help from someone else" tabindex="-1" bind:this={card}>
     {#if view.at === "asking"}
       <h2>Someone wants to help with your internet</h2>
-      <p>They will see the speed tests you run from now on, the results, and what you press here. They see nothing else: not your screen, your files or your earlier tests.</p>
-      <p>They can't do anything on this device. Each test starts only when you press its button.</p>
-      <p><b>Go on only if you know this person and asked for their help.</b> If someone called you out of the blue, press “No”.</p>
+      <ul>
+        <li><b>They see</b> the speed tests you run from now on, the results, and what you press here.</li>
+        <li><b>They don't see</b> anything else: not your screen, your files or your earlier tests.</li>
+        <li><b>They can't do anything</b> on this device. Each test starts only when you press its button.</li>
+        <li><b>It ends</b> when you press Stop, or after an hour.</li>
+      </ul>
+      <p class="care"><b>Go on only if you know this person and asked for their help.</b> If someone called you out of the blue, press “No”.</p>
       <div class="row">
         <button class="main" onclick={agree}>Let them watch</button>
         <button class="quiet" onclick={() => (view = { at: "off" })}>No, don't</button>
@@ -241,6 +260,14 @@
         {#if testing}<p>Testing. Stay where you are.</p>
         {:else if failed}<p>{failed}</p>{/if}
       </div>
+      {#if testing}
+        <!-- Said in words above; numbers that change all the time would talk over the call. -->
+        <ol aria-hidden="true">
+          {#each RUN as r, i (r.phase)}
+            <li class={{ runs: part === i, past: part > i }}>{r.name}<b>{part >= i && live[r.phase] > 0 ? (r.phase === "ping" ? ms(live.ping) : speed(live[r.phase])) : "–"}</b>{r.unit}</li>
+          {/each}
+        </ol>
+      {/if}
       {#if step}
         <div class="row">
           <!-- One button for both, so that it keeps the focus. -->
@@ -250,7 +277,10 @@
       {/if}
     {:else}
       <p role="status">{view.text}</p>
-      <div class="row"><button class="quiet" onclick={() => (view = { at: "off" })}>Close</button></div>
+      <div class="row">
+        {#if view.again}<button class="main" onclick={retry}>Try again</button>{/if}
+        <button class="quiet" onclick={() => (view = { at: "off" })}>Close</button>
+      </div>
     {/if}
   </section>
 {/if}
@@ -261,12 +291,20 @@
     padding: 0.4rem 1.25rem; background: var(--surface); border-bottom: 1px solid var(--axis);
   }
   .bar p { display: flex; align-items: center; gap: 0.5rem; }
-  i { flex: none; width: 0.6rem; height: 0.6rem; border-radius: 50%; background: var(--good); }
-  .card { max-width: 40rem; margin: 1.25rem auto 0; padding: 1.25rem; background: var(--surface); border: 1px solid var(--axis); border-radius: 0.75rem; overflow-wrap: anywhere; }
+  i { flex: none; width: 0.6rem; height: 0.6rem; border: 2px solid var(--good); border-radius: 50%; background: var(--good); }
+  i.off { border-color: var(--ink-2); background: none; }
+  .card { max-width: 40rem; margin: 1.25rem auto 0; padding: 1.25rem; background: var(--surface); border: 1px solid var(--axis); border-radius: 0.875rem; overflow-wrap: anywhere; scroll-margin-top: 4.5rem; }
   .card:focus { outline: none; }
   h2 { margin-bottom: 0.75rem; font-size: 1.25rem; font-weight: 600; }
   p + p { margin-top: 0.75rem; }
   .note { font-size: 0.875rem; color: var(--ink-2); }
+  ul { display: grid; gap: 0.5rem; margin: 0 0 1rem; padding-left: 1.1rem; }
+  .care { padding: 0.6rem 0.875rem; border-left: 4px solid var(--fair); background: var(--page); border-radius: 0.25rem; }
+  ol { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5rem; margin: 1rem 0 0; padding: 0; list-style: none; }
+  ol li { padding-top: 0.4rem; border-top: 4px solid var(--grid); font-size: 0.8125rem; color: var(--ink-2); }
+  ol b { display: block; font-size: 1.25rem; font-weight: 600; line-height: 1.3; color: var(--ink); font-variant-numeric: tabular-nums; }
+  .past { border-color: var(--axis); }
+  .runs { border-color: var(--accent); }
   .ask { font-size: 1.5rem; line-height: 1.35; font-weight: 600; }
   .row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin-top: 1rem; }
   .main {

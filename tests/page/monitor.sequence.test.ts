@@ -114,7 +114,7 @@ test("it watches for 12 hours and not longer, and stops once", async () => {
   assert.equal(await p.text(STATUS), "Watching.", "at 12 hours");
   // As after a night's sleep: the next message is far too late.
   await p.tell("monitor", { watch: watch(T, 15 * HOUR, { paused: 3 * HOUR }) });
-  assert.equal(await p.text(STATUS), "", "after 15 hours");
+  assert.equal(await p.text(STATUS), "Finished after 12 hours.", "after 15 hours");
   await p.tell("monitor", { watch: watch(T, 15 * HOUR + 1, { paused: 3 * HOUR }) }); // last words
   assert.equal((await p.asked("monitor")).filter((m) => m === "stop").length, 1, "times told to stop");
   assert.equal(await has(p, "Start watching"), true);

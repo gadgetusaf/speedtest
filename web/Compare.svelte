@@ -11,6 +11,8 @@
   // A picked test may have been deleted, so fall back to the two newest.
   const after = $derived(entries.find((e) => e.at === second) ?? entries.find((e) => e.at !== first)!);
   const before = $derived(entries.find((e) => e.at === first) ?? entries.find((e) => e !== after)!);
+  /** Both lists show the same, and writing thousands of dates takes a while. */
+  const options = $derived(entries.map((e) => ({ at: e.at, text: optionText(e) })));
   const rows = $derived(changes(before.result, after.result));
 </script>
 
@@ -18,8 +20,8 @@
   <summary>Compare two tests</summary>
   {#if open}
   <div class="pick">
-    <label>Before <select bind:value={() => before.at, (v) => (first = v)}>{#each entries as e (e.at)}<option value={e.at}>{optionText(e)}</option>{/each}</select></label>
-    <label>After <select bind:value={() => after.at, (v) => (second = v)}>{#each entries as e (e.at)}<option value={e.at}>{optionText(e)}</option>{/each}</select></label>
+    <label>Before <select bind:value={() => before.at, (v) => (first = v)}>{#each options as o (o.at)}<option value={o.at}>{o.text}</option>{/each}</select></label>
+    <label>After <select bind:value={() => after.at, (v) => (second = v)}>{#each options as o (o.at)}<option value={o.at}>{o.text}</option>{/each}</select></label>
   </div>
   <div role="status">
     {#if before === after}
@@ -42,7 +44,7 @@
 
 <style>
   details { margin-top: 1rem; }
-  summary { cursor: pointer; padding-block: 0.4rem; font-size: 0.9375rem; }
+  summary { cursor: pointer; padding-block: 0.6rem; font-size: 0.9375rem; }
   .pick { display: grid; gap: 0.75rem; margin-block: 0.5rem; max-width: 46rem; }
   label { display: grid; gap: 0.25rem; font-size: 0.875rem; color: var(--ink-2); }
   select { width: 100%; min-height: 2.5rem; padding: 0.4rem 0.6rem; font: inherit; font-size: 1rem; color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 0.5rem; }

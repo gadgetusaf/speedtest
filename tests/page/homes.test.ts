@@ -15,7 +15,7 @@ const dir = mkdtempSync(join(tmpdir(), "speedtest-homes-"));
 const PASSWORD = "page tests only";
 const OPEN = { "speedtest.open": '["homes"]' };
 let on: Awaited<ReturnType<typeof browser>>;
-let off: typeof on;
+let off: Awaited<ReturnType<typeof on.also>>;
 let owner = "";
 before(async () => {
   const port = await new Promise<number>((ok) => { const s = createServer().listen(0, "127.0.0.1", () => { const { port } = s.address() as { port: number }; s.close(() => ok(port)); }); });
@@ -23,10 +23,10 @@ before(async () => {
   process.env.ADMIN_PASSWORD = PASSWORD;
   on = await browser("-homes=10", `-data-dir=${dir}`, "-contact=ann@example.com", `-metrics-addr=127.0.0.1:${port}`);
   delete process.env.ADMIN_PASSWORD;
-  off = await browser();
+  off = await on.also();
 });
 after(async () => {
-  await Promise.all([on?.close(), off?.close()]);
+  await on?.close();
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -174,7 +174,7 @@ test("messages are asked for with a press, and an empty one is shown", async () 
     PushManager.prototype.subscribe = async function (o) { fake.options.applicationServerKey = o.applicationServerKey.buffer; sessionStorage.push = "on"; sessionStorage.keySize = o.applicationServerKey.length; return fake; };
     PushManager.prototype.getSubscription = async () => (sessionStorage.push ? fake : null);`;
   const p = await on.page({ path: f.link, before });
-  await p.send("Browser.grantPermissions", { origin: on.base, browserContextId: (await p.send("Target.getTargetInfo")).targetInfo.browserContextId, permissions: ["notifications"] });
+  await p.send("Browser.grantPermissions", { origin: on.base, browserContextId: p.context, permissions: ["notifications"] });
   await says(p, "Add Boat");
   await p.click("Add this home");
   await says(p, "Home added.");
@@ -187,13 +187,29 @@ test("messages are asked for with a press, and an empty one is shown", async () 
   assert.deepEqual(file.push, ["https://fcm.googleapis.com/fcm/send/made-up"]);
   assert.equal(await p.eval(() => JSON.stringify(localStorage).includes("made-up")), true);
 
-  await p.send("ServiceWorker.enable");
-  const titles = () => p.eval(() => navigator.serviceWorker.getRegistration().then((r) => r!.getNotifications()).then((all) => all.map((n) => n.title)));
-  for (let id = 0; id < 12 && !(await titles()).length; id++) {
-    await p.send("ServiceWorker.deliverPushMessage", { origin: `${on.base}/`, registrationId: String(id), data: "" }).catch(() => {});
-    await sleep(150);
+  // What the worker shows is noted there. A Mac that doesn't let this Chrome show messages takes
+  // them off the list that the page can ask for, so only other systems are asked for that too.
+  const [registrationId] = await Promise.all([
+    p.next<string>("ServiceWorker.workerRegistrationUpdated", (e) => e.registrations.find((r: any) => r.scopeURL === `${on.base}/` && !r.isDeleted)?.registrationId),
+    p.send("ServiceWorker.enable"),
+  ]);
+  await p.send("ServiceWorker.startWorker", { scopeURL: `${on.base}/` }); // it may have gone to sleep
+  const worker = await on.worker(p);
+  await worker.eval(() => {
+    const shown: string[] = ((self as any).__shown = []);
+    const show = ServiceWorkerRegistration.prototype.showNotification;
+    ServiceWorkerRegistration.prototype.showNotification = async function (title, options) {
+      await show.call(this, title, options).catch((e) => { shown.push(`refused: ${e}`); throw e; });
+      shown.push(`${title} / ${options?.body}`);
+    };
+  });
+  await p.send("ServiceWorker.deliverPushMessage", { origin: `${on.base}/`, registrationId, data: "" });
+  const shown = () => worker.eval<string[]>("self.__shown");
+  for (let i = 0; i < 250 && !(await shown()).length; i++) await sleep(20);
+  assert.deepEqual(await shown(), ["News from one of your homes / Open the page to see how they are."]);
+  if (process.platform !== "darwin") {
+    assert.deepEqual(await p.eval(() => navigator.serviceWorker.getRegistration().then((r) => r!.getNotifications()).then((all) => all.map((n) => n.title))), ["News from one of your homes"]);
   }
-  assert.deepEqual(await titles(), ["News from one of your homes"]);
 
   await p.click("Messages when this home goes silent: on", ".tool:has(#homes)");
   await says(p, "No more messages about Boat.");
@@ -223,6 +239,31 @@ test("a broken link, a small dark screen and the keyboard", async () => {
   }
   if (process.env.SHOTS) await p.screenshot(join(process.env.SHOTS, "homes.png"));
   assert.equal(await p.count(".tool:has(#homes) [role=status]"), 1);
+  await p.close();
+});
+
+test("a search that was given up doesn't come back with a question", async () => {
+  const f = await pair("Barn");
+  await f.state();
+  const before = `
+    const real = window.fetch;
+    window.fetch = async (url, o) => {
+      if (url !== "/api/home") return real(url, o);
+      await new Promise((ok) => setTimeout(ok, 1000));
+      const answer = await real(url, o);
+      window.answered = true;
+      return answer;
+    };`;
+  const p = await on.page({ storage: OPEN, before });
+  await p.click("Add a home");
+  await p.fill(".tool:has(#homes) form input", f.key);
+  await p.click("Find the home");
+  await says(p, "Looking for this home");
+  await p.click("Cancel", ".tool:has(#homes)");
+  await p.until(() => (window as unknown as { answered?: boolean }).answered === true);
+  await sleep(300);
+  assert.equal(await p.count(".tool:has(#homes) .ask"), 0);
+  assert.equal(await saved(p), null);
   await p.close();
 });
 

@@ -2,6 +2,7 @@
   import { type Snippet, tick, untrack } from "svelte";
   import { answer, loadHome, saveHome } from "./answer.ts";
   import Answer from "./Answer.svelte";
+  import { keepAwake } from "./awake.ts";
   import { fromHash as fromHomeTest, type FromHome, toHash as homeTestHash } from "./home/back.ts";
   import { numbers as homeNumbers, verdict as homeVerdict } from "./home/verdict.ts";
   import Layer from "./Layer.svelte";
@@ -18,10 +19,12 @@
   import Guide from "./Guide.svelte";
   import type { Go } from "./guide.ts";
   import Gauge from "./Gauge.svelte";
+  import Score from "./Score.svelte";
+  import Everyday from "./Everyday.svelte";
   import SpeedChart, { type Point } from "./SpeedChart.svelte";
   import Diagnosis from "./Diagnosis.svelte";
   import { diagnose, fair } from "./diagnose.ts";
-  import { atLimit, LIMITED } from "./limit.ts";
+  import { atLimit, least, LIMITED } from "./limit.ts";
   import { dateTime, ms, refusalText, speed } from "./format.ts";
   import Help from "./Help.svelte";
   import { fromLink as helpFrom } from "./help.ts";
@@ -37,7 +40,7 @@
   import NameTest from "./NameTest.svelte";
   import { cleanPlan, loadPlan, NO_PLAN, type Plan, planText, savePlan } from "./plan.ts";
   import PlanForm from "./PlanForm.svelte";
-  import { compare, encode, type Entry, fromHash, load, rebase, save, settle, tidyName } from "./record.ts";
+  import { compare, encode, type Entry, fromHash, load, rebase, save, settle, tidyName, toHash } from "./record.ts";
   import { testGB } from "./repeat.ts";
   import Repeat from "./Repeat.svelte";
   import { logNotice, site } from "./site.ts";
@@ -55,6 +58,7 @@
   const WARMUP = 2;
   const DURATION = 8;
   const UNSAVED = "This browser won't let the page save anything, so these will be gone when you close it.";
+  const STOPPED = "Test stopped.";
   const CROWDED = "Other tests were running on this server, so this may read low.";
 
   /** Some browsers block storage altogether, and even looking at it throws. */
@@ -70,7 +74,9 @@
   const readPlan = () => stored(() => loadPlan(localStorage), NO_PLAN);
   const readWatches = () => stored(() => loadWatches(localStorage), []);
   const readFound = () => stored(() => loadFound(localStorage), null);
-  const readData = (or: DataUse) => stored(() => loadData(localStorage), or);
+  /** Set while the count and the limit couldn't be saved, as when storage is full: what is saved is then out of date. */
+  let dataUnsaved = false;
+  const readData = (or: DataUse) => stored(() => loadData(dataUnsaved ? { getItem: () => JSON.stringify(or) } : localStorage), or);
   /** What was last read or saved, to tell what changed here from what another tab changed. */
   const disk = { history: readHistory(), crowded: [] as number[], plan: readPlan(), watches: readWatches(), found: readFound() };
   disk.crowded = [...readCrowded(disk.history)];
@@ -101,6 +107,7 @@
   let live = $state({ ping: 0, download: 0, upload: 0 });
   let download = $state.raw<Point[]>([]);
   let upload = $state.raw<Point[]>([]);
+  let pings = $state.raw<number[]>([]);
   let wasHidden = $state(false);
   let shared = $state(false);
   /** One download against several, after the last test here. It isn't kept. */
@@ -117,6 +124,8 @@
   /** Why repeated tests stopped by themselves. */
   let heldBack = $state("");
   let kept = $state.raw(stored(() => loadKept(localStorage), null));
+  /** Likewise for the Wi-Fi check's answer. */
+  let keptUnsaved = false;
   let watches = $state.raw(disk.watches);
   let found = $state.raw(disk.found);
   let open = $state(stored(() => loadOpen(localStorage), loadOpen(null)));
@@ -149,20 +158,32 @@
   const planFor = $derived(opened && !mine ? NO_PLAN : plan);
   const diagnosis = $derived(result && diagnose(result, planFor));
   /** Only for one's own new result: others say nothing about this connection now. */
-  const verdict = $derived(shown && !opened ? answer(shown, { entries: history, crowded, plan, watches, found, wifi: kept, home: inside ?? homeTest }, Date.now()) : null);
+  const verdict = $derived(shown && !opened ? answer(shown, { entries: history, crowded, plan, watches, found, wifi: kept, home: inside ?? homeTest, hidden: wasHidden }, Date.now()) : null);
   const insideSays = $derived(inside ? homeVerdict(inside) : null);
   const active = $derived((Object.keys(TOOLS) as Tool[]).filter((t) => states[t]?.on));
   const reached = $derived(result && planText(result, planFor));
   const names = $derived([...new Set(history.flatMap((e) => e.name ?? []))]);
   const speeds = $derived(result ?? live);
+  /** The dial keeps its scale while a speed goes up and down. */
+  const top = $derived(result ? Math.max(result.download, result.upload) : Math.max(0, ...download.map((p) => p.mbps), ...upload.map((p) => p.mbps)));
+  /** The readings here are those of the result on screen. */
+  const drawn = $derived(shown !== null && (shown === latest || same(shown, latest)));
+  const idle = $derived(!filling && !result);
+  /** For whoever comes back, or whose new test didn't finish: the dial is empty. */
+  const last = $derived(!running && !shown && linked === undefined ? history[0] : undefined);
+  /** The status line says why there is no result, which shouldn't look like the usual small talk. */
+  const trouble = $derived(idle && (linked === null || !online || (message !== "" && message !== STOPPED)));
+  const broken = $derived(
+    linked !== null ? ""
+    : location.hash === "#r=gone" ? "That short link has expired or was deleted."
+    : "That link doesn't contain a readable result. It may have been cut off.",
+  );
   const status = $derived(
     phase === "ping" ? "Measuring ping…"
     : phase === "download" ? "Testing download…"
     : phase === "upload" ? "Testing upload…"
     : diagnosis ? diagnosis.headline
-    : linked === null && location.hash === "#r=gone" ? "That short link has expired or was deleted."
-    : linked === null ? "That link doesn't contain a readable result. It may have been cut off."
-    : message || (online ? "Takes about 25 seconds." : "You're offline, so tests can't run. Your saved tests are below."),
+    : broken || message || (online ? "Takes 15 to 25 seconds." : `You're offline, so tests can't run.${history.length ? " Your saved tests are below." : ""}`),
   );
   const gauge = $derived(
     phase === "ping" ? { label: "Ping", value: live.ping ? ms(live.ping) : "–", unit: "ms" }
@@ -232,7 +253,7 @@
     linked = fromHash(hash); // the address follows only after the click
     await tick();
     heading?.focus({ preventScroll: true }); // not there if this is the test just done
-    meter?.scrollIntoView();
+    (heading?.closest("section") ?? meter)?.scrollIntoView();
   }
 
   /** Opens a row, and what it is in. */
@@ -265,7 +286,7 @@
   }
   function keepCheck(k: KeptCheck) {
     kept = k;
-    stored(() => saveKept(localStorage, k), undefined);
+    keptUnsaved = !stored(() => (saveKept(localStorage, k), true), false);
   }
 
   function hear(tool: Tool, s: State) {
@@ -348,18 +369,25 @@
     if (kept) disk.found = found;
     return kept;
   }
-  function catchUp() {
-    setHistory(history, false);
-    setPlan(plan, false);
+  /** Reads what another tab saved under this key, or everything. A tab that watches for
+   * dropouts saves every 2 seconds, and thousands of tests needn't be read again for that. */
+  function catchUp(key: string | null = null) {
+    const has = (name: string) => key === null || key === `speedtest.${name}`;
+    if (has("history") || has("crowded")) setHistory(history, false);
+    if (has("plan")) setPlan(plan, false);
     // While watching here, this happens at each ping, and the session on show stays.
-    if (!states.monitor?.on) setWatches(watches, false);
-    setFound(found, false);
-    data = readData(data);
-    kept = stored(() => loadKept(localStorage), kept);
+    if (has("watches") && !states.monitor?.on) setWatches(watches, false);
+    if (has("finder")) setFound(found, false);
+    if (has("data")) data = readData(data);
+    if (has("wifi-result") && !keptUnsaved) kept = stored(() => loadKept(localStorage), kept);
+    if (has("home-result")) {
+      const h = stored(() => loadHome(localStorage), null);
+      if (h && h.at > (homeTest?.at ?? 0)) homeTest = h; // the finder's link opens in a new tab
+    }
   }
   function setData(d: DataUse) {
     data = d;
-    stored(() => saveData(localStorage, d), undefined);
+    dataUnsaved = !stored(() => (saveData(localStorage, d), true), false);
   }
   /** What the next test will use, in GB, if it goes like the last one. */
   const each = $derived(history[0] ? testGB(history[0].result) : null);
@@ -392,24 +420,26 @@
     setHistory(s.entries);
     setPlan(s.plan);
     if (s.watches !== watches) setWatches(s.watches);
-    return s.found === found || setFound(s.found) ? "" : " This browser couldn't save the problem finder results, so they'll be gone when you close the page.";
+    const foundKept = s.found === found || setFound(s.found);
+    if (saveFailed) return " This browser couldn't save them, so they'll be gone when you close the page.";
+    return foundKept ? "" : " This browser couldn't save the problem finder results, so they'll be gone when you close the page.";
   }
   /** Says what a backup would add, without adding it. */
   function lookAt(text: string): { text: string; news: boolean } | null {
     const have = everything();
     const r = restore(text, have.entries);
     if (!r) return null;
-    const { news } = combine(have, r);
-    return { text: restoredText(r, news, false), news: news.length > 0 };
+    const { news, left } = combine(have, r);
+    return { text: restoredText(r, news, false, left), news: news.length > 0 };
   }
   /** Adds a backup; `undo` takes it back. */
   function addBackup(text: string): { text: string; undo: () => void } | null {
     const before = everything();
     const r = restore(text, before.entries);
     if (!r) return null;
-    const { next, news } = combine(before, r);
+    const { next, news, left } = combine(before, r);
     const warning = keep(next);
-    return { text: restoredText(r, news) + warning, undo: () => void keep(takeBack(everything(), before, next)) };
+    return { text: restoredText(r, news, true, left) + warning, undo: () => void keep(takeBack(everything(), before, next)) };
   }
   function clearLink() {
     if (linked === undefined) return;
@@ -417,14 +447,28 @@
     linked = undefined;
   }
 
+  /** The second click of a double click would stop the test that the first one started. */
+  const press = (e: MouseEvent) => { if (e.detail < 2) toggle(); };
+  /** So would holding Enter, which presses a button again and again. */
+  const held = (e: KeyboardEvent) => { if (e.repeat && e.key === "Enter") e.preventDefault(); };
   function toggle() {
-    if (!abort) return void allowed(1).then((yes) => yes && !abort && run());
+    if (!abort) return void allowed(1).then((yes) => {
+      if (!yes || abort) return;
+      const above = opened;
+      void run();
+      // The card above the dial is gone, which may have pulled the dial out of view.
+      if (above) void tick().then(() => meter?.scrollIntoView({ block: "nearest" }));
+    });
     repeating = false;
     abort.abort();
   }
   const runCheck = async (name: string) => ((await run(name)) ? latest : null);
   /** A test that someone who helps asked for. It starts only with a tap here. */
-  const runAsked = async (name?: string) => ((await allowed(1)) && !abort && !repeating && (await run(name)) ? latest : null);
+  async function runAsked(name?: string): Promise<Entry | null> {
+    if ((await allowed(1)) && !abort && !repeating) return (await run(name)) ? latest : null;
+    message = ""; // why an earlier test failed isn't why this one didn't run
+    return null;
+  }
   /** Repeated tests carry on the name given to the one before. */
   async function repeat(): Promise<Entry | null> {
     data = readData(data);
@@ -443,6 +487,8 @@
 
   /** Runs a test and says whether it finished. */
   async function run(name?: string): Promise<boolean> {
+    // A name still being typed is saved before its field goes away.
+    if (document.activeElement instanceof HTMLInputElement && meter?.contains(document.activeElement)) document.activeElement.blur();
     const controller = (abort = new AbortController());
     clearLink();
     phase = "ping";
@@ -453,17 +499,20 @@
     live = { ping: 0, download: 0, upload: 0 };
     download = [];
     upload = [];
+    pings = [];
     wasHidden = document.hidden;
     shared = false;
     try {
       const r = await runSpeedTest({
         warmup: WARMUP,
         duration: DURATION,
+        early: true,
         signal: controller.signal,
         log: site.log !== "",
         onProgress: (p) => {
           phase = p.phase;
           live[p.phase] = p.value;
+          if (p.phase === "ping") pings = [...pings, p.value];
           const point = { s: p.t / 1000, mbps: p.value };
           if (p.phase === "download" && p.t > 0) download = [...download, point];
           if (p.phase === "upload" && p.t > 0) upload = [...upload, point];
@@ -477,11 +526,11 @@
       return true;
     } catch (e) {
       live = { ping: 0, download: 0, upload: 0 };
-      message = controller.signal.aborted ? "Test stopped." : failText(e);
+      message = controller.signal.aborted ? STOPPED : failText(e);
       return false;
     } finally {
       // One that was stopped moved data too.
-      count(latest ? testGB((latest as Entry).result) : movedGB(download) + movedGB(upload));
+      count(movedGB(download) + movedGB(upload) || (latest ? testGB((latest as Entry).result) : 0));
       phase = null;
       abort = null;
     }
@@ -526,6 +575,14 @@
   // Another result on screen would hide it while it uses data.
   $effect(() => { if (opened && untrack(() => singleStep) !== null) abort?.abort(); });
 
+  // A phone that locks itself in the middle would spoil a test. Not from the start, so
+  // that a test stopped at once asks for nothing.
+  const moving = $derived(phase === "download" || phase === "upload" || singleStep !== null);
+  $effect(() => {
+    if (!moving) return;
+    return keepAwake(() => {});
+  });
+
   const pingText = (p: Latency | null | undefined) => (p ? `${ms(p.median)} ms` : "–");
   const speedRow = (name: string, key: "download" | "upload", note: string) => {
     const held = result !== null && atLimit(result[key], key);
@@ -551,29 +608,54 @@
 <svelte:window
   bind:online
   {onhashchange}
-  onstorage={(e) => { if (e.key !== WALK_KEY && e.key !== HOMES_KEY) catchUp(); }}
+  onstorage={(e) => { if (e.key !== WALK_KEY && e.key !== HOMES_KEY) catchUp(e.key); }}
+  onpagehide={() => abort?.abort() /* or the data it used would never be counted */}
+  onpageshow={(e) => { if (e.persisted) catchUp(); /* a page that Back brings back heard nothing meanwhile */ }}
 />
 <svelte:document onvisibilitychange={() => { if (running && document.hidden) wasHidden = true; }} />
 
 <Helped bind:incoming={watcher} {phase} {live} {latest} {message} entries={history} {crowded} busy={filling || repeating} test={runAsked} stop={() => abort?.abort()} />
 <main>
   <h1>{site.name}</h1>
-  <section bind:this={meter} class="meter" aria-label="Test">
-    <Gauge download={speeds.download} upload={speeds.upload} {...gauge} />
-    <button bind:this={main} class={{ running: filling }} onclick={toggle}>{filling ? "Stop" : opened ? "Test my connection" : result || message ? "Run again" : "Start test"}</button>
+  <!-- Before the dial, as they say whose numbers those are. -->
+  {#if opened && shown}
+    <section class="card" aria-labelledby="opened">
+      <h2 id="opened" tabindex="-1" bind:this={heading}>{mine ? "Saved result" : "Shared result"}</h2>
+      <p>{dateTime(shown.at)}</p>
+      <p class="fine">
+        {mine
+          ? [comparison ?? "This is one of your earlier tests.", crowded.has(shown.at) && CROWDED].filter(Boolean).join(" ")
+          : "Someone sent you this result. It describes their connection, not yours, and links can be edited, so it isn't proof."}
+      </p>
+      <button class="quiet" onclick={() => { clearLink(); main?.focus(); }}>Close this result</button>
+    </section>
+  {/if}
+  {#if broken && result}
+    <section class="card" aria-label="Broken link">
+      <p role="status">{broken} Below is the last test you ran here.</p>
+      <button class="quiet" onclick={() => { clearLink(); main?.focus(); }}>Close</button>
+    </section>
+  {/if}
+  {#if inside !== undefined}
+    <section class="card" aria-labelledby="inside">
+      <h2 id="inside">Test inside your home</h2>
+      <div role="status">
+        <p>{insideSays ? insideSays.headline : "That link from the problem finder can't be read. It may have been cut off."}</p>
+        {#if inside && insideSays}{#each [...homeNumbers(inside), ...insideSays.notes] as n (n)}<p class="fine">{n}</p>{/each}{/if}
+      </div>
+      <button class="quiet" onclick={() => { homeTest = inside ?? homeTest; inside = undefined; main?.focus(); }}>Close</button>
+    </section>
+  {/if}
+  <section bind:this={meter} class={{ meter: true, idle }} aria-label="Test">
+    <Gauge download={speeds.download} upload={speeds.upload} {top} {idle} {...gauge} />
+    <button bind:this={main} class={{ running: filling }} onclick={press} onkeydown={held}>{filling ? "Stop" : opened ? "Test my connection" : result || message ? "Run again" : "Start test"}</button>
     <!-- The answer below says it in fewer words. Screen readers get both. -->
-    <p class={{ status: true, sr: verdict !== null }} role="status">{status}</p>
-    {#if result && diagnosis}
-      <ul class="uses" aria-label="Speeds">
-        <li><i class="download"></i><b>{speed(result.download)}</b> Mbps down</li>
-        <li><i class="upload"></i><b>{speed(result.upload)}</b> Mbps up</li>
-        <li><b>{ms(result.ping.median)}</b> ms ping</li>
-      </ul>
-      <ul class="uses" aria-label="Good enough for">
-        {#each diagnosis.ratings as r (r.name)}<li><Mark level={r.level} />{r.name}: {r.level.toLowerCase()}</li>{/each}
-      </ul>
+    <p class={{ status: true, trouble, sr: verdict !== null }} role="status">{status}</p>
+    {#if phase}<Score {phase} values={live} {download} {upload} {pings} length={WARMUP + DURATION} />
+    {:else if result && shown}
+      <Score phase={null} values={{ download: result.download, upload: result.upload, ping: result.ping.median }}
+        download={drawn ? download : []} upload={drawn ? upload : []} pings={drawn ? pings : []} length={WARMUP + DURATION} />
     {/if}
-    {#if verdict}<Answer {...verdict} busy={filling || repeating} ongo={follow} />{/if}
     <p class="fine">
       {#if result && !opened}
         {#if shown && crowded.has(shown.at)}{CROWDED}{/if}
@@ -583,34 +665,22 @@
         Fast connections can use several GB of data per test.
       {/if}
     </p>
+    {#if verdict}<Answer {...verdict} busy={filling || repeating} ongo={follow} />{/if}
+    {#if result && diagnosis}
+      <ul class="uses" aria-label="Good enough for">
+        {#each diagnosis.ratings as r (r.name)}<li><Mark level={r.level} />{r.name}: {r.level.toLowerCase()}</li>{/each}
+      </ul>
+    {/if}
+    {#if result}<Everyday {result} mine={!opened || mine} />{/if}
+    {#if last}<a class="last" href={toHash(last)} onclick={(e) => { if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) void showPicked(toHash(last)); }}>
+      <span>Last test</span> <span><b>{least(last.result.download, "download")}</b> Mbps down, <b>{least(last.result.upload, "upload")}</b> up</span> <span>{dateTime(last.at)}</span>
+    </a>{/if}
     {#if saveFailed && !layers.tools}<p class="fine">{UNSAVED.replace("these", "your tests")}</p>{/if}
     {#if site.log}<p class="fine">{logNotice(site.log)} <a href="/privacy">Privacy policy</a></p>{/if}
     {#if !running && (each !== null || data.used || data.limit)}<DataForm {data} {each} onchange={setData} />{/if}
     {#if shown}{#key shown}<Share entry={shown} />{#if saved}<NameTest name={saved.name ?? ""} known={names} onchange={(name) => rename(saved.at, name)} />{/if}{/key}{/if}
   </section>
   <div class="first">
-    {#if opened && shown}
-      <section class="card" aria-labelledby="opened">
-        <h2 id="opened" tabindex="-1" bind:this={heading}>{mine ? "Saved result" : "Shared result"}</h2>
-        <p>{dateTime(shown.at)}</p>
-        <p class="fine">
-          {mine
-            ? [comparison ?? "This is one of your earlier tests.", crowded.has(shown.at) && CROWDED].filter(Boolean).join(" ")
-            : "Someone sent you this result. It describes their connection, not yours, and links can be edited, so it isn't proof."}
-        </p>
-        <button class="quiet" onclick={() => { clearLink(); main?.focus(); }}>Close this result</button>
-      </section>
-    {/if}
-    {#if inside !== undefined}
-      <section class="card" aria-labelledby="inside">
-        <h2 id="inside">Test inside your home</h2>
-        <div role="status">
-          <p>{insideSays ? insideSays.headline : "That link from the problem finder can't be read. It may have been cut off."}</p>
-          {#if inside && insideSays}{#each [...homeNumbers(inside), ...insideSays.notes] as n (n)}<p class="fine">{n}</p>{/each}{/if}
-        </div>
-        <button class="quiet" onclick={() => { homeTest = inside ?? homeTest; inside = undefined; main?.focus(); }}>Close</button>
-      </section>
-    {/if}
     {#if active.length && !layers.tools}
       <ul class="active" aria-label="Running">
         {#each active as t (t)}<li><button class="quiet" onclick={() => openTool(t)}><i></i>{TOOLS[t]}: {states[t]!.on}</button></li>{/each}
@@ -627,7 +697,7 @@
     {#if !opened}
     <section class="chart" aria-labelledby="over-time">
       <h2 id="over-time">Speed over time (Mbps)</h2>
-      <SpeedChart {download} {upload} warmup={WARMUP} length={WARMUP + DURATION} />
+      <SpeedChart {download} {upload} warmup={WARMUP} length={WARMUP + DURATION} ended={!running} />
     </section>
     {/if}
   <section class="results" aria-labelledby="results">
@@ -667,18 +737,33 @@
     {#snippet repeated()}<Repeat recent={history} {crowded} {plan} running={filling} blocked={filling} run={repeat} bind:stopped={heldBack} bind:active={repeating} report={reports.repeat} />{/snippet}
     {#snippet move()}<Move bind:incoming any={history.length > 0 || watches.length > 0 || found !== null} testing={filling} backup={() => toBackup(everything())} look={lookAt} add={addBackup} report={reports.move} show={() => show("move")} />{/snippet}
     {#snippet help()}<Help onwatched={(code) => (watcher = code)} report={reports.help} />{/snippet}
-    {@render tool("guide", { news: "Not sure where to start? Pick what bothers you" }, guided)}
-    {@render tool("history", { news: historyNews(history) }, tests)}
-    {#if history.length > 0 || found}{@render tool("times", { news: timesNews(history, crowded) }, times)}{/if}
-    {@render tool("wifi", states.wifi, wifi)}
-    {@render tool("walk", states.walk, walk)}
-    {@render tool("device", states.device, device)}
-    {@render tool("monitor", states.monitor, monitor)}
-    {@render tool("finder", { news: finderNews(found) }, finder)}
-    {#if site.homes}{@render tool("homes", states.homes, lookAfter)}{/if}
-    {@render tool("repeat", states.repeat, repeated)}
-    {@render tool("move", states.move, move)}
-    {@render tool("help", states.help, help)}
+    <div class="group" role="group" aria-labelledby="group-find">
+      <p id="group-find">Find the problem</p>
+      <div class="cards">
+        {@render tool("guide", { news: "Not sure where to start? Pick what bothers you" }, guided)}
+        {@render tool("wifi", states.wifi, wifi)}
+        {@render tool("walk", states.walk, walk)}
+        {@render tool("device", states.device, device)}
+        {@render tool("help", states.help, help)}
+      </div>
+    </div>
+    <div class="group" role="group" aria-labelledby="group-watch">
+      <p id="group-watch">Keep watch</p>
+      <div class="cards">
+        {@render tool("monitor", states.monitor, monitor)}
+        {@render tool("finder", { news: finderNews(found) }, finder)}
+        {#if site.homes}{@render tool("homes", states.homes, lookAfter)}{/if}
+        {@render tool("repeat", states.repeat, repeated)}
+      </div>
+    </div>
+    <div class="group" role="group" aria-labelledby="group-tests">
+      <p id="group-tests">Look back</p>
+      <div class="cards">
+        {@render tool("history", { news: historyNews(history) }, tests)}
+        {#if history.length > 0 || found}{@render tool("times", { news: timesNews(history, crowded) }, times)}{/if}
+        {@render tool("move", states.move, move)}
+      </div>
+    </div>
   </div>
   </Layer>
   <div><p class="sr" role="status">{said}</p></div>
@@ -698,40 +783,75 @@
   /* What the page scrolls to stays clear of the bars that float over it in Safari on an iPhone. */
   :global(html) { scroll-padding-block: 4rem 6rem; }
   main {
-    display: grid; gap: 1.25rem; max-width: 66rem; margin: 0 auto; padding: 1.25rem 1.25rem 3rem;
+    display: grid; --side: 1.25rem; gap: 1.25rem; max-width: 66rem; margin: 0 auto; padding: 1.25rem var(--side) 3rem;
     grid-template-columns: minmax(0, 1fr);
   }
-  h1 { font-size: 1.125rem; font-weight: 600; overflow-wrap: anywhere; }
+  @media (max-width: 30rem) { main { --side: 1rem; } }
+  h1 { display: flex; align-items: center; gap: 0.6rem; font-size: 1.125rem; font-weight: 600; overflow-wrap: anywhere; }
+  h1::before { content: ""; flex: none; width: 1.75rem; height: 1.75rem; border-radius: 0.4rem; background: url("/icon.svg") center / cover; }
   h2 { font-size: 0.9375rem; font-weight: 600; margin-bottom: 0.5rem; }
   h2:focus { outline: none; }
-  .tools { border-bottom: 1px solid var(--grid); }
+  .tools { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.75rem; }
+  .group > p { margin-bottom: 0.625rem; font-size: 0.875rem; font-weight: 600; color: var(--ink-2); }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr)); gap: 0.625rem; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  dialog { max-width: 26rem; padding: 1.25rem; border: 1px solid var(--axis); border-radius: 0.75rem; color: var(--ink); background: var(--surface); }
+  dialog { max-width: min(26rem, 100% - 2rem); padding: 1.25rem; border: 1px solid var(--axis); border-radius: 0.875rem; color: var(--ink); background: var(--surface); }
   dialog::backdrop { background: rgb(0 0 0 / 0.5); }
   dialog div { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 1rem; }
   footer { font-size: 0.875rem; color: var(--ink-2); }
-  .meter { text-align: center; }
+  /* On a phone held sideways the dial leaves room for the button and the speeds. */
+  .meter { --dial: min(26rem, 100vw - 2 * var(--side), max(16rem, 100svh - 6rem)); width: 100%; max-width: 46rem; margin: 0 auto; text-align: center; }
+  .meter > :global(svg) { max-width: var(--dial); }
+  /* Before a test, the button sits in the middle of the dial. */
+  .meter.idle { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; }
+  .meter.idle > :global(svg), .idle > button:not(.quiet) { grid-area: 1 / 1; }
+  .idle > button:not(.quiet) {
+    width: calc(var(--dial) * 0.45); height: calc(var(--dial) * 0.45); min-width: 0; margin-top: calc(var(--dial) * 0.25); padding: 0.75rem;
+    align-self: start; border-radius: 50%; font-size: 1.375rem; line-height: 1.25; animation: ripple 2.4s ease-out 2; /* it invites, and then lets the page and the battery rest */
+  }
+  @keyframes ripple {
+    from { box-shadow: inset 0 0 0 1px var(--accent-edge), 0 0 0 0 color-mix(in srgb, var(--accent) 45%, transparent); }
+    70%, to { box-shadow: inset 0 0 0 1px var(--accent-edge), 0 0 0 1.1rem transparent; }
+  }
+  @media (prefers-reduced-motion: reduce) { .idle > button:not(.quiet) { animation: none; } }
   button:not(.quiet) {
     min-width: 11rem; min-height: 3rem; padding: 0.6rem 1.5rem; border: 0; border-radius: 0.5rem;
     font: inherit; font-weight: 600; cursor: pointer; color: var(--accent-ink); background: var(--accent); box-shadow: inset 0 0 0 1px var(--accent-edge);
   }
-  button:not(.quiet):hover { opacity: 0.88; }
+  @media (hover: hover) { button:not(.quiet):hover { opacity: 0.88; } }
+  button:not(.quiet):active { opacity: 0.75; }
+  /* Contrast themes drop shadows and backgrounds, and with them the button's edge. */
+  @media (forced-colors: active) { button:not(.quiet), button.running:not(.quiet) { border: 2px solid ButtonText; } }
   button.running:not(.quiet) { color: var(--ink); background: transparent; box-shadow: inset 0 0 0 2px var(--axis); }
-  .status { margin: 1rem auto 0; max-width: 30rem; min-height: 3em; text-wrap: balance; }
+  .status { margin: 0.75rem auto; max-width: 30rem; min-height: 2.25em; text-wrap: balance; }
+  .idle .status { margin-top: 0.25rem; min-height: 0; font-size: 1.0625rem; }
+  .idle .trouble { margin: 0.5rem 0; padding: 0.75rem 1rem; font-size: 1rem; background: color-mix(in srgb, var(--fair) 12%, var(--surface)); border: 1px solid color-mix(in srgb, var(--fair) 55%, var(--grid)); border-radius: 0.875rem; overflow-wrap: anywhere; }
+  .status.sr { margin: 0; min-height: 0; }
+  .meter > .fine { margin-top: 0.5rem; }
+  .meter > .fine:empty { display: none; }
+  .meter:not(.idle) > button { margin-bottom: 1rem; }
   .fine { font-size: 0.875rem; color: var(--ink-2); }
+  .last {
+    display: flex; flex-wrap: wrap; justify-content: center; align-items: baseline; gap: 0 0.75rem; min-height: 2.5rem; margin-top: 1rem; padding: 0.5rem 1rem;
+    font-size: 0.875rem; text-decoration: none; color: var(--ink-2); background: var(--surface); border: 1px solid var(--grid); border-radius: 0.875rem; font-variant-numeric: tabular-nums;
+  }
+  .last:hover { border-color: var(--axis); }
+  .last span:first-child { text-decoration: underline; }
+  .last b { font-weight: 600; color: var(--ink); }
   .first { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; width: 100%; max-width: 40rem; margin: 0 auto 1rem; }
   .first:empty { display: none; }
-  .meter > :global(.answer) { max-width: 40rem; margin: 1.25rem auto; text-align: left; }
+  .meter > :global(.answer) { margin: 1.25rem 0 0; text-align: left; }
   .meter .uses { margin-top: 1rem; }
-  .uses i { width: 10px; height: 10px; border-radius: 50%; }
-  .uses b { font-weight: 600; font-variant-numeric: tabular-nums; }
   .uses, .active { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5rem 1.25rem; margin: 0; padding: 0; list-style: none; }
   .uses li { display: flex; align-items: center; gap: 0.4rem; }
   .active i { display: inline-block; width: 0.5rem; height: 0.5rem; margin-right: 0.5rem; border-radius: 50%; background: var(--good); }
-  .card { padding: 1.25rem; background: var(--surface); border-radius: 0.75rem; }
-  .card .quiet { margin-top: 1rem; }
+  .card { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 0.75rem; width: 100%; max-width: 46rem; margin: 0 auto; padding: 0.875rem; background: var(--surface); border: 1px solid var(--grid); border-radius: 0.875rem; overflow-wrap: anywhere; }
+  .card h2 { margin: 0; font-size: 1rem; }
+  .card > p:not(.fine) { font-size: 0.875rem; }
+  .card > .fine, .card > div { flex-basis: 100%; min-width: 0; }
+  .card .quiet { margin-top: 0.5rem; }
   .compare { margin-bottom: 0.75rem; }
-  .chart { background: var(--surface); padding: 1rem; border-radius: 0.75rem; align-self: start; }
+  .chart { background: var(--surface); padding: 1rem; border: 1px solid var(--grid); border-radius: 0.875rem; align-self: start; }
   dl > div { display: grid; align-content: start; grid-template-columns: 1fr auto; column-gap: 1rem; padding-block: 0.7rem; border-top: 1px solid var(--grid); }
   dt { display: flex; align-items: center; gap: 0.5rem; }
   dt i { width: 10px; height: 10px; border-radius: 50%; }

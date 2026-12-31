@@ -59,6 +59,7 @@ export class DropLog {
   private ticked = 0;
   private offline = false;
   private woke = 0; // when the device woke, until the first reply after it
+  private excused = false; // a question is asked anew only once
 
   constructor(now: number) {
     this.watch = { start: now, end: now, pings: 0, usual: 0, paused: 0, drops: [] };
@@ -68,9 +69,18 @@ export class DropLog {
   ping(now: number): void {
     if (!this.sent) this.sent = now;
   }
+  /** Call first when this code itself was held up for a while, but not as long as in sleep.
+   * An answer may have been waiting all that time, so the wait starts again. Only once
+   * for each question, or timers that are always late would hide every dropout. */
+  heldUp(now: number): void {
+    if (!this.sent || this.excused || this.ticked - this.sent >= LOST) return;
+    this.excused = true;
+    this.sent = now;
+  }
   /** Any reply proves the connection works, unless it waited while the device slept: then
-   * this returns true, like tick(). `rtt` is of the ping that was answered. */
-  reply(now: number, rtt: number): boolean {
+   * this returns true, like tick(). `rtt` is of the ping that was answered,
+   * or null if nobody knows. */
+  reply(now: number, rtt: number | null): boolean {
     const w = this.watch;
     if (!this.sent) return false;
     if (this.slept(now)) return true;
@@ -84,7 +94,7 @@ export class DropLog {
     w.pings++;
     if (waited >= LOST) {
       w.drops.push({ kind: "dropout", start: this.began(), end: now, ...(this.offline && { offline: true }) });
-    } else {
+    } else if (rtt !== null) {
       const last = w.drops.at(-1);
       if (this.recent.length >= 5 && rtt > w.usual + SPIKE) {
         if (last?.kind === "spike" && now - last.end < JOIN) {
@@ -96,6 +106,7 @@ export class DropLog {
       w.usual = median(this.recent);
     }
     this.sent = 0;
+    this.excused = false;
     this.heard = now;
     this.offline = false;
     delete w.since;
@@ -132,6 +143,10 @@ export class DropLog {
   get waiting(): number {
     return this.sent;
   }
+  /** Awake again, but nothing has answered since, which doesn't count yet. */
+  get waking(): boolean {
+    return this.woke > 0;
+  }
   /** Time that wasn't watched. An open dropout ends where it was last seen. */
   skip(ms: number): void {
     const w = this.watch;
@@ -141,7 +156,7 @@ export class DropLog {
     if (this.woke) w.paused += Math.max(0, w.end - ms - this.woke);
     this.woke = 0;
     this.sent = this.heard = 0;
-    this.offline = false;
+    this.excused = this.offline = false;
   }
   /** Back from a pause, during which nothing ticked. */
   resume(now: number): void {
@@ -157,6 +172,12 @@ export class DropLog {
   private began(): number {
     return this.heard ? Math.round((this.heard + this.sent) / 2) : this.sent;
   }
+}
+
+/** With the dropout that is still going on as one that ended here, for when watching
+ * is cut off. Left out, those hours would look like good ones. */
+export function cutOff({ since, ...w }: Watch): Watch {
+  return since === undefined ? w : { ...w, drops: [...w.drops, { kind: "dropout", start: since, end: Math.max(since, w.end) }] };
 }
 
 /** A freeze is matched with trouble up to this long before it. */

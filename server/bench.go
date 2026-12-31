@@ -27,10 +27,13 @@ const button = document.getElementById("run");
 button.onclick = async () => {
   button.disabled = true;
   const live = { ping: [], download: [], upload: [] };
+  const took = {};
   const report = { tag: params.get("tag") ?? "", hidden: document.hidden };
   try {
     report.result = await runSpeedTest({
-      onProgress: ({ phase, value }) => {
+      early: params.has("early"),
+      onProgress: ({ phase, value, t }) => {
+        took[phase] = t;
         live[phase].push(+value.toFixed(2));
         out.textContent = phase + " " + value.toFixed(1);
       },
@@ -39,6 +42,7 @@ button.onclick = async () => {
     report.error = String(e?.message ?? e);
   }
   report.live = live;
+  report.took = took;
   out.textContent = JSON.stringify(report.result ?? report.error, null, 2);
   const res = await fetch("/api/report", { method: "POST", body: JSON.stringify(report) }).catch(() => null);
   out.textContent += res?.ok ? "\n\nSent. Thank you!" : "\n\nCould not send the report.";

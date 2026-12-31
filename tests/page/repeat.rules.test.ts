@@ -120,6 +120,23 @@ test("stops after 12 hours and not before, then can start afresh", async () => {
   await p.close();
 });
 
+test("a series shows its slowest and fastest test once there are two", async () => {
+  const p = await visit();
+  const drawn = () => p.count(`${REPEAT} svg.bars rect`);
+  await p.click("Start repeating");
+  await repeated(p, 480);
+  assert.equal(await drawn(), 0);
+  await p.skew(30 * MINUTE);
+  await repeated(p, 90);
+  assert.equal(await drawn(), 2);
+  assert.ok(await has(p, REPEAT, "Slowest download 90.0 Mbps at 09:30, fastest 480 Mbps at 09:00."), await p.text(REPEAT));
+  await p.click("Stop repeating");
+  assert.equal(await drawn(), 2, "still there to read after stopping");
+  await p.click("Start repeating");
+  assert.equal(await drawn(), 0, "cleared by a new start");
+  await p.close();
+});
+
 test("a test that can't run is counted apart and tried again at the usual time", async () => {
   const p = await visit();
   await p.click("Start repeating");
@@ -159,9 +176,9 @@ test("says how much data the chosen interval will use, before it starts", async 
   const p = await visit({ storage: { "speedtest.history": history([entry(NINE - HOUR)]) } });
   for (const [minutes, total] of [["15", "33 GB"], ["30", "16 GB"], ["60", "8.2 GB"]] as const) {
     await p.fill(`${REPEAT} select`, minutes);
-    assert.ok(await has(p, REPEAT, `At your last speeds, that's about 680 MB a test, or ${total} over 12 hours.`), `${minutes}: ${await p.text(REPEAT)}`);
+    assert.ok(await has(p, REPEAT, `At your last speeds, that's up to 680 MB a test, or ${total} over 12 hours.`), `${minutes}: ${await p.text(REPEAT)}`);
   }
-  assert.ok(await has(p, WIFI, "At your last speeds, all of it uses about 2.7 GB."), "four tests for the Wi-Fi check");
+  assert.ok(await has(p, WIFI, "At your last speeds, all of it uses up to 2.7 GB."), "four tests for the Wi-Fi check");
   await p.close();
 });
 
@@ -284,7 +301,7 @@ async function checked(cable = false, plan = { download: 0, upload: 0 }) {
 }
 const both = (download: number, upload = 50): Speeds => [[download, upload], [download, upload]];
 const LOSES = "Your Wi-Fi loses speed on the way to “Attic”.";
-const NO_PLAN = "Enter your plan's speeds under Results to see whether your provider delivers them.";
+const NO_PLAN = "Enter your plan's speeds under “All the numbers” to see whether your provider delivers them.";
 
 test("blames Wi-Fi for a clear loss, the larger one first, and not for a small one", async () => {
   const { p, says } = await checked();

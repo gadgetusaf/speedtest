@@ -244,7 +244,7 @@ describe("the monitor and the chart, given bad data", { concurrency: 6 }, () => 
       assert.equal((await read(p)).text, "Watched for 3 min: no dropouts and no lag spikes. Usual ping 15 ms.");
       await p.click("Delete monitor history", MONITOR);
       const m = await read(p);
-      assert.deepEqual([m.text, m.timeline, m.buttons], ["", 0, ["Start watching"]]);
+      assert.deepEqual([m.text, m.timeline, m.buttons], ["", 0, ["Start watching", "Undo"]]);
     });
   });
 

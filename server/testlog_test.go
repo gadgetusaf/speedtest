@@ -472,3 +472,28 @@ func TestLogIsTold(t *testing.T) {
 		}
 	}
 }
+
+func TestDoubtfulKnowsShortTests(t *testing.T) {
+	const mbps = 1000.0
+	for _, tc := range []struct {
+		name   string
+		points int
+		moved  int64
+		want   bool
+	}{
+		{"whole test, enough data", 21, 1_000_000_000, false},
+		{"whole test, too little", 21, 625_000_000, true},
+		{"settled after 5 seconds, enough data", 11, 625_000_000, false},
+		{"settled after 5 seconds, too little", 11, 300_000_000, true},
+		{"a curve too short to be true counts as 3 seconds", 1, 300_000_000, true},
+		{"no curve counts as a whole test", 0, 625_000_000, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			speed, curve := mbps, make([]float64, tc.points)
+			r := record{Result: &result{Download: &speed, Upload: &speed, DownloadCurve: curve, UploadCurve: curve}, Sent: tc.moved, Received: tc.moved}
+			if got := r.Doubtful(); got != tc.want {
+				t.Errorf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

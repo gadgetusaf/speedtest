@@ -12,7 +12,7 @@ const result = (download: number, upload = 20): Result => ({ ping, download, upl
 const attic: Check = { ...NEW_CHECK, room: "Attic" };
 
 const MOVE = "Try moving the router closer or into the open, or add a mesh unit or access point near that room.";
-const ENTER = "Enter your plan's speeds under Results to see whether your provider delivers them.";
+const ENTER = "Enter your plan's speeds under “All the numbers” to see whether your provider delivers them.";
 const DISTANCE = "Distance from the router isn't what's slowing you down there.";
 const LOSES = "Your Wi-Fi loses speed on the way to “Attic”.";
 const SAME = "“Attic” is about as fast as beside the router.";
@@ -330,7 +330,7 @@ test("verdict: 1,000 random rooms at least as fast as the router are never said 
 
 test("data use: upload counts even when no download got through", () => {
   // 1,600 Mbps for 10.5 s is 2.1 GB, and 12 hours hold 12 hourly tests.
-  assert.equal(dataText(result(0, 1600), 60), "At your last speeds, that's about 2.1 GB a test, or 25 GB over 12 hours.");
+  assert.equal(dataText(result(0, 1600), 60), "At your last speeds, that's up to 2.1 GB a test, or 25 GB over 12 hours.");
 });
 
 test("data use: 20,000 sizes from nothing to 2 TB are all shown to within 5%, or 5 MB", () => {

@@ -113,6 +113,11 @@ function gaming(r: Result, busy: number): Rating {
   return { name, level: "Good", why: `Ping is low${r.downloadPing || r.uploadPing ? " and stays low when the connection is busy" : " when idle"}.` };
 }
 
+/** Load holds up everything else. On a link that is far away to begin with, such as a
+ * satellite's, a little more on top isn't what people feel, and no router setting helps. */
+export const heldUp = (r: Result, busy: NonNullable<Diagnosis["busy"]>): boolean =>
+  busy.added >= 60 && (r.ping.median <= GAME_PING.fair || busy.added >= r.ping.median / 2);
+
 /** High ping that is mostly there when idle too, even if it takes some load to pass the limit. */
 export const distant = (r: Result, busy: Diagnosis["busy"]) =>
   r.ping.median > GAME_PING.fair || (busy !== null && busy.added < 60 && busy.ping > GAME_PING.fair);
@@ -129,7 +134,7 @@ export function unsteady(r: Result): { spikes: number; count: number; max: numbe
 
 function advise(r: Result, busy: Diagnosis["busy"], plan: Plan): Advice[] {
   const advice: Advice[] = [];
-  if (busy && busy.added >= 60) {
+  if (busy && heldUp(r, busy)) {
     advice.push({
       title: "Look for “Smart Queue” or “QoS” in your router's settings",
       detail: `It stops big transfers from holding up everything else. If it asks for speeds, start at about ${speed(r.download * 0.9)} Mbps down and ${speed(r.upload * 0.9)} up, then test again.`,
@@ -195,7 +200,7 @@ function headline(r: Result, busy: Diagnosis["busy"]): string {
   const weak = r.upload < CALL.fair;
   const use = weak ? `${speeds}. Upload is too slow for video calls` : speeds;
   const jumps = unsteady(r);
-  if (busy && busy.added >= 60)
+  if (busy && heldUp(r, busy))
     return `${use}. When the connection is busy, ping climbs from ${ms(r.ping.median)} to ${ms(busy.ping)} ms, so calls and games may stutter.`;
   if (distant(r, busy))
     return `${use}. But ping is ${ms(r.ping.median)} ms even when idle, so calls and games will feel delayed.`;

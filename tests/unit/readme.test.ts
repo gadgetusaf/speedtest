@@ -1,0 +1,43 @@
+// The README is where owners look settings up, so its tables must keep up with the code.
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { test } from "node:test";
+
+const file = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
+const [readme, compose, main] = [file("README.md"), file("compose.yaml"), file("server/main.go")];
+const rows = readme.split("\n").filter((l) => l.startsWith("| ")).map((l) => l.split("|").slice(1, -1).map((cell) => cell.trim()));
+const names = (cell = "") => [...cell.matchAll(/`([^`]+)`/g)].map((m) => m[1]!);
+/** The settings' tables have four columns, and no others do. */
+const settings = rows.filter((r) => r.length === 4 && r[0] !== "In `.env`");
+
+test("every setting of compose.yaml is in the README, beside its option", () => {
+  const used = new Set([...compose.matchAll(/\$\{([A-Z_]+)/g)].map((m) => m[1]!));
+  assert.ok(used.size > 20);
+  for (const name of used) assert.equal(settings.filter((r) => names(r[0]).includes(name)).length, 1, name);
+  for (const [, option, name] of compose.matchAll(/"-([a-z-]+)=\$\{([A-Z_]+)/g)) {
+    const row = settings.find((r) => names(r[0]).includes(name!))!;
+    assert.equal(names(row[1])[names(row[0]).indexOf(name!)], `-${option}`, name);
+  }
+});
+
+test("the README's tables name no setting that isn't there, and every option an owner needs", () => {
+  const options = new Set([...main.matchAll(/flag\.\w+\([^"\n]*"([a-z-]+)"/g)].map((m) => m[1]!));
+  const told = new Set(settings.flatMap((r) => names(r[1])).map((o) => o.slice(1)));
+  for (const o of told) assert.ok(options.has(o), `-${o} isn't an option`);
+  for (const o of options) if (o !== "bench" && o !== "health") assert.ok(told.has(o), `-${o} isn't in the README`);
+  for (const name of settings.flatMap((r) => names(r[0]))) assert.ok(compose.includes(`\${${name}`), `${name} isn't in compose.yaml`);
+});
+
+test("links to parts of the README lead somewhere, also those from the site", () => {
+  const parts = new Set([...readme.matchAll(/^#+ (.+)$/gm)].map((m) => m[1]!.toLowerCase().replace(/[^\w -]/g, "").replaceAll(" ", "-")));
+  const site = ["web/Finder.svelte", "web/Homes.svelte"].map(file).join("\n");
+  const links = [...readme.matchAll(/\]\(#([^)]+)\)/g), ...site.matchAll(/github\.com\/gadgetusaf\/speedtest#([\w-]+)/g)].map((m) => m[1]!);
+  assert.ok(links.includes("problem-finder") && links.length > 20);
+  for (const l of links) assert.ok(parts.has(l), `#${l}`);
+  for (const [, path] of readme.matchAll(/\]\((?!#|https?:)([^)]+)\)/g)) assert.ok(existsSync(new URL(`../../${path}`, import.meta.url)), path);
+});
+
+test("what a server keeps in its own folder never gets into an image", () => {
+  const ignored = file(".dockerignore").split("\n");
+  assert.ok(ignored.lastIndexOf("server/data") > ignored.indexOf("!server"));
+});

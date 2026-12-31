@@ -182,6 +182,7 @@ type watcher struct {
 	provider    habit
 	discovered  time.Time
 	discovering chan int
+	doubt       int // searches that may still fail before the step known from an earlier network is dropped
 	down        *open
 	slow        [2]*slowCheck
 	cur         hour
@@ -311,7 +312,8 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 		}
 		w.stop(w.lastRun)
 		w.woke = start
-		w.discovered, w.saved = time.Time{}, time.Time{}
+		w.saved = time.Time{}
+		w.moved()
 		w.times = timings{} // it may be on another network now
 		w.names = naming{turn: w.names.turn}
 		gap = 0
@@ -341,7 +343,7 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 		w.times = timings{}
 		w.names = naming{turn: w.names.turn}
 		w.routerAddr, w.router = s.net.router, habit{}
-		w.providerAt, w.discovered, w.discovering = 0, time.Time{}, nil
+		w.providerAt, w.discovered, w.discovering, w.doubt = 0, time.Time{}, nil, 0
 	}
 
 	if !w.woke.IsZero() {
@@ -401,6 +403,9 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 		w.down.vpn = w.down.vpn || s.net.vpn
 	} else {
 		if w.down != nil {
+			if w.down.offline > 0 {
+				w.moved()
+			}
 			w.endOutage(middle(w.down.last, start))
 			w.discovered = time.Time{} // the way out may have changed
 		}
@@ -478,16 +483,34 @@ func (w *watcher) endOutage(t time.Time) {
 	w.j.outage(o)
 }
 
+// moved is for when this computer may be on another network now. Many routers have the same
+// address, so that doesn't tell. The step where the provider was can be a second router
+// there, which answers while the line is down.
+func (w *watcher) moved() {
+	w.discovered, w.discovering = time.Time{}, nil
+	if w.providerAt > 0 {
+		w.doubt = 2 // a single search can fail by a lost ping
+	}
+}
+
 // discover looks for the provider now and then, as routes change.
 func (w *watcher) discover(now time.Time, n network) {
 	if w.discovering != nil {
 		select {
 		case at := <-w.discovering:
 			w.discovering = nil
-			// Not found this once doesn't mean it moved.
-			if at > 0 && at != w.providerAt {
-				w.providerAt, w.provider = at, habit{}
+			switch {
+			case at > 0:
+				if w.doubt = 0; at != w.providerAt {
+					w.providerAt, w.provider = at, habit{}
+				}
+			case w.doubt > 1:
+				w.doubt--
+				w.discovered = time.Time{}
+			case w.doubt == 1:
+				w.doubt, w.providerAt, w.provider = 0, 0, habit{}
 			}
+			// Otherwise, not found this once doesn't mean it moved.
 		default:
 		}
 		return

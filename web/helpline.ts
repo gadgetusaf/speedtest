@@ -85,6 +85,8 @@ export interface LineOptions {
   me: Me;
   /** The other page's id, if they met before. */
   peer: string | null;
+  /** This page was already here before a reload, so it keeps trying where a new one would give up. */
+  back?: boolean;
   until: number;
   onlink: (l: Link) => void;
   onend: (e: End) => void;
@@ -102,6 +104,8 @@ const SLOW = 10_000;
 const DAMAGED = 3;
 /** Connections that never opened, before giving up. */
 const TRIES = 4;
+/** Tries to say goodbye after a Stop without a connection: about five minutes. */
+const GOODBYES = 30;
 const WHY: Record<number, End> = { 4002: "used", 4003: "expired", 4005: "replaced", 4006: "left" };
 
 interface Meeting { met: number; salt: Bytes; key: CryptoKey | null; sent: number; got: number }
@@ -113,7 +117,8 @@ export class Line {
   private ws: WebSocket | null = null;
   private link: Link = "connecting";
   private meeting: Meeting | null = null;
-  private ever = false;
+  /** The site let this page in, now or before a reload. */
+  private ever: boolean;
   private tries = 0;
   private damaged = 0;
   private heard = 0;
@@ -127,6 +132,7 @@ export class Line {
   constructor(o: LineOptions) {
     this.o = o;
     this.peer = o.peer;
+    this.ever = o.back === true || o.peer !== null;
   }
 
   async start(): Promise<void> {
@@ -166,12 +172,18 @@ export class Line {
     }).catch(() => this.lost());
   }
 
+  private open(): WebSocket {
+    return new WebSocket(new URL("/api/help", location.origin.replace(/^http/, "ws")));
+  }
+  private hello(ws: WebSocket, room: string): void {
+    ws.send(`${this.o.role} ${this.o.me.secret} ${room}`);
+  }
   private connect(): void {
     if (this.over || !this.keys) return;
     clearTimeout(this.retry);
     this.drop();
     const { room } = this.keys;
-    const ws = new WebSocket(new URL("/api/help", location.origin.replace(/^http/, "ws")));
+    const ws = this.open();
     this.ws = ws;
     ws.binaryType = "arraybuffer";
     this.heard = Date.now();
@@ -179,7 +191,7 @@ export class Line {
       if (ws !== this.ws) return;
       this.ever = true;
       this.heard = Date.now();
-      ws.send(`${this.o.role} ${this.o.me.secret} ${room}`);
+      this.hello(ws, room);
     };
     ws.onmessage = ({ data }: MessageEvent<string | ArrayBuffer>) => {
       if (ws !== this.ws) return;
@@ -293,9 +305,31 @@ export class Line {
   private end(why: End, bye = true): void {
     if (this.over) return;
     this.quiet();
-    if (bye && this.ws?.readyState === 1) this.ws.send("bye");
+    const ws = this.ws;
+    const open = ws?.readyState === 1;
+    if (bye && open) ws.send("bye");
     this.drop();
+    if (why === "stopped" && this.ever) {
+      if (!open) this.farewell(GOODBYES);
+      // It looked open, but the goodbye may not have arrived.
+      else ws.onclose = (e) => { if (!e.wasClean) this.farewell(GOODBYES); };
+    }
     this.o.onend(why);
+  }
+  /** Without a goodbye, the other page would wait for this one until the hour is over.
+   * Says nothing else, and hears nothing. */
+  private farewell(tries: number): void {
+    if (!this.keys || tries === 0 || Date.now() >= this.o.until) return;
+    const { room } = this.keys;
+    const ws = this.open();
+    let said = false;
+    ws.onopen = () => {
+      this.hello(ws, room);
+      ws.send("bye");
+      said = true;
+      ws.close();
+    };
+    ws.onclose = () => { if (!said) this.retry = setTimeout(() => this.farewell(tries - 1), SLOW); };
   }
 }
 

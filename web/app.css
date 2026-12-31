@@ -12,8 +12,8 @@
   --at-home: light-dark(#f2a600, #d28e05);
   --at-provider: light-dark(#6a4ce2, #9887ef);
   /* The Start button; a site can choose its own. */
-  --accent: var(--ink);
-  --accent-ink: var(--page);
+  --accent: light-dark(#1d68c7, #5ea7f7);
+  --accent-ink: light-dark(#ffffff, #0b0b0b);
   --accent-edge: transparent;
   /* Status marks. Always paired with a word and a shape. */
   --good: #0aac23;
@@ -57,11 +57,29 @@ button.quiet {
   font: inherit; font-size: 0.9375rem; color: var(--ink); background: transparent; cursor: pointer;
 }
 button.quiet:disabled { opacity: 0.5; cursor: default; }
-button.quiet:not(:disabled):hover { background: var(--grid); }
+/* On a touch screen a hover color would stay after the tap. */
+@media (hover: hover) { button.quiet:not(:disabled):hover { background: var(--grid); } }
+button.quiet:not(:disabled):active { background: var(--axis); }
+/* The one next step. */
+button.quiet.go { color: var(--accent-ink); background: var(--accent); border-color: transparent; box-shadow: inset 0 0 0 1px var(--accent-edge); font-weight: 600; }
+@media (hover: hover) { button.quiet.go:not(:disabled):hover { background: var(--accent); opacity: 0.88; } }
+button.quiet.go:not(:disabled):active { background: var(--accent); opacity: 0.76; }
+/* What a tool found. "div" makes these win over a tool's own h3 and p. */
+div.verdict {
+  --c: var(--axis); max-width: 46rem; margin-block: 0.75rem 1rem; padding: 1rem; overflow-wrap: anywhere;
+  background: color-mix(in srgb, var(--c) 9%, var(--surface)); border: 1px solid color-mix(in srgb, var(--c) 45%, var(--grid)); border-radius: 0.875rem;
+}
+div.verdict.fine { --c: var(--good); }
+div.verdict.unclear { --c: var(--fair); }
+div.verdict.problem { --c: var(--poor); }
+div.verdict h3 { margin: 0 0 0.25rem; padding: 0; font-size: 1.0625rem; line-height: 1.35; font-weight: 600; text-wrap: balance; }
+div.verdict p + p { margin-top: 0.5rem; }
 #old { max-width: 32rem; margin: 3rem auto; padding: 0 1.25rem; animation: late 4s step-end; }
 @keyframes late { from { visibility: hidden; } }
 a { color: inherit; text-underline-offset: 0.2em; }
 .prose { max-width: 40rem; margin: 0 auto; padding: 1.25rem 1.25rem 4rem; }
 .prose h1 { margin-top: 1.5rem; font-size: 1.5rem; }
 .prose h2 { margin: 1.75rem 0 0.25rem; font-size: 1rem; }
+.prose ul { margin: 0.5rem 0; padding-left: 1.25rem; }
+.prose li + li { margin-top: 0.25rem; }
 .prose p + p { margin-top: 0.75rem; }

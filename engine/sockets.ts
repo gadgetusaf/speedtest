@@ -2,6 +2,7 @@ import { probe, sleep } from "./ping.ts";
 
 // Behind an HTTP/2 proxy every request shares one connection, which understates
 // fast links. Each WebSocket still gets a connection of its own.
+// Uploads to a distant server use them too: see DISTANT_MS.
 
 const CHUNK = 64 << 10;
 
@@ -24,10 +25,30 @@ export const socketDownload = (test: string, signal: AbortSignal, received: (byt
     };
   });
 
-export const socketUpload = (test: string, signal: AbortSignal) =>
+/** Holds back whoever comes until `count` have, or until `ms` have passed. */
+export function gather(count: number, ms: number): { come: () => Promise<void>; end: () => void } {
+  let end = () => {};
+  const opened = new Promise<void>((r) => (end = r));
+  const timer = setTimeout(end, ms);
+  return {
+    come: () => {
+      if (--count <= 0) end();
+      return opened;
+    },
+    end: () => { clearTimeout(timer); end(); },
+  };
+}
+
+/** `ready` can hold back the data once the socket is open. One that hasn't opened
+ * after `patience` ms fails; without it, the browser decides. */
+export const socketUpload = (test: string, signal: AbortSignal, ready?: () => Promise<void>, patience?: number) =>
   run(`${test}/socket/upload`, signal, (ws) => {
+    const late = patience === undefined ? undefined : setTimeout(() => ws.close(), patience);
+    if (late !== undefined) signal.addEventListener("abort", () => clearTimeout(late), { once: true });
     const chunk = crypto.getRandomValues(new Uint8Array(CHUNK));
     ws.onopen = async () => {
+      clearTimeout(late);
+      if (ready) await ready();
       // How much to keep waiting to be sent: more if it ever runs dry.
       let ahead = 4 * CHUNK;
       while (!signal.aborted && ws.readyState === WebSocket.OPEN) {
@@ -43,12 +64,20 @@ export async function sharesConnection(test: string): Promise<boolean> {
   return /^h[23]/.test((await probe(test)).protocol);
 }
 
-/** Whether WebSockets get through: some proxies and browsers block them. */
-export function socketsWork(test: string): Promise<boolean> {
+/** Opens a socket and closes it again. `goodbye` also waits for the server to answer that. */
+function trial(test: string, goodbye: boolean): Promise<boolean> {
   return new Promise<boolean>((resolve) => {
     const ws = new WebSocket(`${test}/socket/upload`.replace(/^http/, "ws"));
-    const timer = setTimeout(() => ws.close(), 5_000);
-    ws.onopen = () => { resolve(true); ws.close(); };
-    ws.onclose = () => { clearTimeout(timer); resolve(false); };
+    const timer = setTimeout(() => { resolve(false); ws.close(); }, 5_000);
+    ws.onopen = () => { if (!goodbye) resolve(true); ws.close(); };
+    ws.onclose = (e) => { clearTimeout(timer); resolve(goodbye && e.wasClean); };
   }).catch(() => false);
 }
+
+/** Whether WebSockets get through: some proxies and browsers block them. */
+export const socketsWork = (test: string) => trial(test, false);
+
+/** Whether messages get through as well, both ways. For when there is another way
+ * to send, so that one that only seems to open isn't chosen over it. It sends no
+ * data, which would count as the start of the upload. */
+export const socketsAnswer = (test: string) => trial(test, true);

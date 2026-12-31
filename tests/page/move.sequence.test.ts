@@ -404,3 +404,40 @@ test("a question that comes while a field elsewhere is being filled in leaves th
     await p.close();
   }
 });
+
+test("the screen is kept on again when the page comes back into view, and let go at the end", async () => {
+  const p = await open({ storage: withDesk });
+  await startSending(p);
+  await call(p, 0, "wait");
+  const released = () => p.eval("locks.map((l) => l.released)");
+  await p.eval(() => void document.dispatchEvent(new Event("visibilitychange")));
+  await p.until("locks.length === 2 && locks[0].released === 1");
+  assert.deepEqual(await released(), [1, 0]);
+  await p.click("Cancel", MOVE);
+  await p.until("locks[1].released === 1");
+  await p.eval(() => void document.dispatchEvent(new Event("visibilitychange")));
+  await p.settle();
+  assert.deepEqual(await released(), [1, 1], "nothing is asked for once it's over");
+  await p.close();
+});
+
+test("a blocked network is told so on both sides, instead of a code that can't work", async () => {
+  const p = await open({ storage: withDesk });
+  const text = "This site doesn't accept transfers from your network. You can use Back up and Restore a backup instead.";
+  await startSending(p);
+  await call(p, 0, "wait");
+  await answer(p, 0, 403);
+  await says(p, text);
+  await type(p, CODE);
+  await call(p, 1, "receive");
+  await answer(p, 1, 403);
+  await says(p, text);
+  await p.close();
+});
+
+test("a browser that can't unpack what arrives says so before a code is used up", async () => {
+  const p = await open({ storage: withDesk, path: `/#move=${CODE}`, before: "delete window.DecompressionStream;" });
+  await sees(p, "This browser is too old for this. You can use Back up and Restore a backup instead.");
+  assert.deepEqual([await buttons(p), await p.eval("calls.length")], [[], 0]);
+  await p.close();
+});

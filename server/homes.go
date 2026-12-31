@@ -134,6 +134,7 @@ const (
 	maxInvites     = 20 // open ones
 	inviteLife     = 7 * 24 * time.Hour
 	silentAfter    = 5 * time.Minute
+	unheard        = 2 * time.Minute  // from any home: longer than their 65 seconds, so it may be us
 	settling       = 10 * time.Minute // after a start or sleep of our own, before we call anyone silent
 	settlingToDrop = time.Hour        // and before homes count as abandoned
 	homeKept       = 90 * 24 * time.Hour
@@ -179,6 +180,7 @@ type home struct {
 	size        int64
 	lastResults time.Time
 	receiving   bool // results are on their way
+	news        int  // counts what was told, so that older messages aren't sent again
 	unsaved     bool
 	// Since when it may only seem silent, because of trouble on our side.
 	doubt time.Time
@@ -335,7 +337,12 @@ func openResults(path string) (f *os.File, version, size int64, err error) {
 func (h *homes) look(now time.Time) time.Time {
 	now = now.Round(0)
 	gap := now.Sub(h.looked)
-	if gap > homeSlept || gap < -5*time.Second {
+	if gap < 0 && gap >= -5*time.Second {
+		// Another request was faster to get here. If that counted as a clock that was set
+		// back, homes would seem to have been heard from, and saving would be put off.
+		return h.looked
+	}
+	if gap > homeSlept || gap < 0 {
 		h.trusted = now
 	}
 	if gap < 0 { // the clock was set back
@@ -375,18 +382,24 @@ func (h *homes) quiet(x *home, now time.Time) quiet {
 	return silent
 }
 
+// atOnce returns the homes that were last heard from at about the same time as the last one
+// of all. mu must be held.
+func (h *homes) atOnce() (together []*home) {
+	for _, x := range h.all {
+		if h.anyone.Sub(x.Heard) < silentAfter {
+			together = append(together, x)
+		}
+	}
+	return together
+}
+
 // hear notes that a home's finder was in touch. mu must be held.
 func (h *homes) hear(id string, x *home, now time.Time) {
 	// If several homes went silent at the same time, it was more likely us. This says nothing
 	// about those that were silent before, or one home that reports rarely could hide them.
-	if now.Sub(h.anyone) >= silentAfter {
-		var together []*home
-		for _, y := range h.all {
-			if h.anyone.Sub(y.Heard) < silentAfter {
-				together = append(together, y)
-			}
-		}
-		if len(together) > 1 {
+	// Short breaks count too: after a few failures a finder only tries again minutes later.
+	if now.Sub(h.anyone) >= unheard {
+		if together := h.atOnce(); len(together) > 1 {
 			for _, y := range together {
 				y.doubt = now
 			}
@@ -416,8 +429,9 @@ func (h *homes) tell(id string, x *home, gone bool, now time.Time) bool {
 	}
 	b.tokens--
 	h.messages[id] = b
+	x.news++
 	select {
-	case h.out <- message{home: id, gone: gone, to: x.Push}:
+	case h.out <- message{home: id, gone: gone, to: x.Push, news: x.news}:
 		return true
 	default:
 		return false
@@ -429,22 +443,20 @@ func (h *homes) tick(now time.Time) {
 	h.mu.Lock()
 	now = h.look(now)
 	var told []string
+	// Several that went silent at once are probably fine, and we are what can't be reached.
+	// So give them a while to come back before anyone is alarmed.
+	since := now.Sub(h.anyone)
+	hold := since >= unheard && since < 2*silentAfter && len(h.atOnce()) > 1
 	for id, x := range h.all {
+		if hold && h.anyone.Sub(x.Heard) < silentAfter {
+			continue
+		}
 		if !x.Told && h.quiet(x, now) == silent && h.tell(id, x, true, now) {
 			x.Told, x.unsaved = true, true
 			told = append(told, id)
 		}
 	}
-	again := h.later
-	h.later = nil
-	for _, m := range again {
-		if x := h.all[m.home]; x != nil && x.Told == m.gone { // or it is no news any more
-			select {
-			case h.out <- m:
-			default:
-			}
-		}
-	}
+	h.again(now)
 	due := now.Sub(h.saved) >= homeSave
 	if due {
 		h.saved = now
@@ -457,6 +469,32 @@ func (h *homes) tick(now time.Time) {
 		h.flush()
 		h.sweep(now)
 	}
+}
+
+// again sends messages that didn't get through, once it is time. mu must be held.
+func (h *homes) again(now time.Time) {
+	var waiting []message
+	for _, m := range h.later {
+		x := h.all[m.home]
+		if x == nil || x.Told != m.gone || x.news != m.news { // it is no news any more
+			continue
+		}
+		if left := m.due.Sub(now); left > 0 && left <= time.Hour { // more is a clock that was set back
+			waiting = append(waiting, m)
+			continue
+		}
+		// Not to those that turned messages off since.
+		m.to = slices.DeleteFunc(m.to, func(e string) bool { return !slices.Contains(x.Push, e) })
+		if len(m.to) == 0 {
+			continue
+		}
+		select {
+		case h.out <- m:
+		default:
+			waiting = append(waiting, m)
+		}
+	}
+	h.later = waiting
 }
 
 // save writes one home to the disk.
@@ -770,7 +808,7 @@ func (h *homes) expectResults(id string, version int64, now time.Time) (done fun
 	}, 0, 0, nil
 }
 
-func (h *homes) putResults(id string, s sealed, now time.Time) (have versions, err error) {
+func (h *homes) putResults(id string, s sealed) (have versions, err error) {
 	h.disk.Lock()
 	h.mu.Lock()
 	x := h.all[id]
@@ -781,7 +819,7 @@ func (h *homes) putResults(id string, s sealed, now time.Time) (have versions, e
 	}
 	err = writeBytes(h.resultsPath(id), append(binary.BigEndian.AppendUint64(nil, uint64(s.Version)), s.Data...))
 	h.mu.Lock()
-	now = h.look(now)
+	now := h.look(h.clock()) // only now, as a slow disk can take a while
 	was := x.Told
 	h.hear(id, x, now)
 	if err == nil {

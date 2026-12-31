@@ -71,6 +71,7 @@ func TestStatsLikeThePage(t *testing.T) {
 type fakeSite struct {
 	down, up float64 // Mbps
 	ping     time.Duration
+	stops    bool // for 0.3 seconds every 2, so that no test ends early
 	// Tests set these to misbehave; true means that they answered.
 	odd func(w http.ResponseWriter, r *http.Request, what string) bool
 
@@ -82,6 +83,14 @@ type fakeSite struct {
 	busy     atomic.Int64 // transfers going on
 	most     atomic.Int64
 	ended    atomic.Int64 // tests
+}
+
+// wait is the time that a piece of data takes.
+func (f *fakeSite) wait(each time.Duration) {
+	time.Sleep(each)
+	if in := time.Since(f.begun) % (2 * time.Second); f.stops && in < 300*time.Millisecond {
+		time.Sleep(300*time.Millisecond - in)
+	}
 }
 
 func (f *fakeSite) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -122,7 +131,7 @@ func (f *fakeSite) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		n, _ := strconv.Atoi(r.URL.Query().Get("bytes"))
 		w.Header().Set("Content-Length", strconv.Itoa(n))
 		for b := make([]byte, share(f.down)); n > 0 && f.ended.Load() == now; n -= len(b) {
-			time.Sleep(each)
+			f.wait(each)
 			if _, err := w.Write(b[:min(n, len(b))]); err != nil {
 				return
 			}
@@ -131,7 +140,7 @@ func (f *fakeSite) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "POST /0123abcd/upload":
 		defer transfer()()
 		for b := make([]byte, share(f.up)); f.ended.Load() == now; {
-			time.Sleep(each)
+			f.wait(each)
 			n, err := io.ReadFull(r.Body, b)
 			if f.ended.Load() == now {
 				f.received.Add(int64(n))
@@ -186,10 +195,10 @@ func TestMeasuresTheLine(t *testing.T) {
 				if math.Abs(r.Ping-20) > 1 || r.Jitter > 1 || math.Abs(r.DownPing-20) > 1 || math.Abs(r.UpPing-20) > 1 {
 					t.Errorf("pings: %+v", r)
 				}
-				if took := time.Since(begun); took < 20*time.Second || took > 30*time.Second {
+				if took := time.Since(begun); took < 11*time.Second || took > 17*time.Second {
 					t.Errorf("took %s", took)
 				}
-				if r.Data != down+up || float64(down) < c[0]*1.2e6 || float64(up) < c[1]*1.2e6 {
+				if r.Data != down+up || float64(down) < c[0]*0.6e6 || float64(up) < c[1]*0.6e6 {
 					t.Errorf("counted %d, %d and %d bytes", r.Data, down, up)
 				}
 				if f.endedWith() != "DELETE /0123abcd" || f.most.Load() != streams {
@@ -325,7 +334,7 @@ func TestDamagedReports(t *testing.T) {
 func TestStoppingATest(t *testing.T) {
 	for _, after := range []time.Duration{100 * time.Millisecond, 5 * time.Second, 11 * time.Second, 17 * time.Second} {
 		synctest.Test(t, func(t *testing.T) {
-			f := &fakeSite{down: 50, up: 50, ping: time.Millisecond}
+			f := &fakeSite{down: 50, up: 50, ping: time.Millisecond, stops: true}
 			ctx, cancel := context.WithTimeout(t.Context(), after)
 			defer cancel()
 			begun := time.Now()
@@ -341,9 +350,9 @@ func TestStoppingATest(t *testing.T) {
 }
 
 func TestATestKeepsToItsData(t *testing.T) {
-	for _, most := range []int64{20e6, 130e6} { // the download uses about 125 MB
+	for _, most := range []int64{20e6, 130e6} { // the download uses about 105 MB
 		synctest.Test(t, func(t *testing.T) {
-			f := &fakeSite{down: 100, up: 100, ping: time.Millisecond}
+			f := &fakeSite{down: 100, up: 100, ping: time.Millisecond, stops: true}
 			_, down, up, err := measure(t.Context(), "http://x.example", most, f.dial(t))
 			// What is on its way when it stops still arrives.
 			if err != errTooMuch || down+up < most || down+up > most+3e6 {

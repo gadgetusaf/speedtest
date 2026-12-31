@@ -1,5 +1,6 @@
 <script lang="ts">
   import { axisTicks, speed } from "./format.ts";
+  import { across, leave, outside, steer } from "./tap.ts";
 
   export interface Point {
     /** Seconds since data started flowing. */
@@ -10,9 +11,12 @@
     download: Point[];
     upload: Point[];
     warmup: number;
+    /** Seconds a direction can take. */
     length: number;
+    /** The test is over, so no more readings will come. */
+    ended?: boolean;
   }
-  let { download, upload, warmup, length }: Props = $props();
+  let { download, upload, warmup, length, ended = false }: Props = $props();
 
   const HEIGHT = 220;
   const M = { top: 12, right: 10, bottom: 26, left: 46 };
@@ -27,7 +31,12 @@
   const ticks = $derived(axisTicks(Math.max(...download.map((p) => p.mbps), ...upload.map((p) => p.mbps), 0)));
   const top = $derived(ticks.at(-1)!);
   const empty = $derived(download.length === 0 && upload.length === 0);
-  const x = $derived((s: number) => M.left + (Math.min(s, length) / length) * (width - M.left - M.right));
+  /** Most tests end early; then the chart ends with them, instead of being half empty. */
+  const end = $derived.by(() => {
+    const last = Math.max(0, ...download.map((p) => p.s), ...upload.map((p) => p.s));
+    return ended && last > 0 ? Math.min(length, Math.max(warmup + 1, Math.ceil(last - 0.25))) : length;
+  });
+  const x = $derived((s: number) => M.left + (Math.min(s, end) / end) * (width - M.left - M.right));
   const y = $derived((v: number) => HEIGHT - M.bottom - (v / top) * (HEIGHT - M.top - M.bottom));
   const line = (points: Point[]) => points.map((p, i) => `${i ? "L" : "M"}${x(p.s).toFixed(1)} ${y(p.mbps).toFixed(1)}`).join("");
   const area = (points: Point[]) => `${line(points)}L${x(points.at(-1)!.s)} ${y(0)}L${x(points[0]!.s)} ${y(0)}Z`;
@@ -43,25 +52,20 @@
     return p ? speed(p.mbps) : "–";
   }
   function onmove(e: PointerEvent) {
-    const s = ((e.offsetX - M.left) / (width - M.left - M.right)) * length;
-    hover = Math.round(Math.max(0, Math.min(length, s)) * 10) / 10;
+    const s = ((across(e) - M.left) / (width - M.left - M.right)) * end;
+    hover = Math.round(Math.max(0, Math.min(end, s)) * 10) / 10;
   }
-  function onkeydown(e: KeyboardEvent) {
-    const step = { ArrowLeft: -0.5, ArrowRight: 0.5 }[e.key];
-    if (e.key === "Escape") hover = null;
-    if (!step) return;
-    e.preventDefault();
-    hover = Math.max(0, Math.min(length, (hover ?? 0) + step));
-  }
-  const readout = $derived(hover === null ? [] : series.map((s) => ({ ...s, point: near(s.points, hover!) })));
-  const seconds = $derived(Array.from({ length: length + 1 }, (_, i) => i));
+  /** The chart gets shorter when a test ends early, and a reading past its end moves with it. */
+  const at = $derived(hover === null ? null : Math.min(hover, end));
+  const readout = $derived(at === null ? [] : series.map((s) => ({ ...s, point: near(s.points, at) })));
+  const seconds = $derived(Array.from({ length: end + 1 }, (_, i) => i));
 </script>
 
 <div class="legend">
   {#each series as s (s.key)}<span><i class={s.key}></i>{s.name}</span>{/each}
 </div>
 
-<div class="plot" bind:clientWidth={width}>
+<div class="plot" bind:clientWidth={width} {@attach outside(() => (hover = null))}>
   <!-- Focusable so the arrow keys can read values, like the pointer does. -->
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
   <svg
@@ -72,9 +76,10 @@
     tabindex="0"
     onpointermove={onmove}
     onpointerdown={onmove}
-    onpointerleave={() => (hover = null)}
+    onpointerleave={leave(() => (hover = null))}
     onblur={() => (hover = null)}
-    {onkeydown}
+    onpointercancel={() => (hover = null)}
+    onkeydown={(e) => (hover = steer(e, at, end, 0.5, 0))}
   >
     <rect class="warmup" x={x(0)} y={M.top} width={Math.max(0, x(warmup) - x(0))} height={y(0) - M.top} />
     {#if x(warmup) - x(0) > 64}<text class="note" x={(x(0) + x(warmup)) / 2} y={M.top + 14}>warm-up</text>{/if}
@@ -82,7 +87,7 @@
       <line class={t === 0 ? "axis" : "grid"} x1={M.left} x2={width - M.right} y1={y(t)} y2={y(t)} />
       {#if !empty || t === 0}<text class="ytick" x={M.left - 8} y={y(t)} dy="4">{t >= 10000 ? `${t / 1000}K` : t.toLocaleString("en-US")}</text>{/if}
     {/each}
-    {#each seconds.filter((s) => s % 2 === 0) as s (s)}
+    {#each seconds.filter((s) => s % 2 === 0 || end <= 6) as s (s)}
       <text class="xtick" x={x(s)} y={HEIGHT - 6}>{s}{s === 0 ? " s" : ""}</text>
     {/each}
     {#each series as s (s.key)}
@@ -91,16 +96,16 @@
         <path class="line {s.key}" d={line(s.points)} />
       {/if}
     {/each}
-    {#if hover !== null}
-      <line class="cross" x1={x(hover)} x2={x(hover)} y1={M.top} y2={y(0)} />
+    {#if at !== null}
+      <line class="cross" x1={x(at)} x2={x(at)} y1={M.top} y2={y(0)} />
       {#each readout as r (r.key)}
         {#if r.point}<circle class={r.key} cx={x(r.point.s)} cy={y(r.point.mbps)} r="4.5" />{/if}
       {/each}
     {/if}
   </svg>
-  {#if hover !== null && readout.some((r) => r.point)}
-    <div class="tip" role="status" bind:offsetWidth={tip} style:left="{Math.max(tip / 2 + 1, Math.min(width - tip / 2 - 1, x(hover)))}px">
-      <span>{hover.toFixed(1)} s</span>
+  {#if at !== null && readout.some((r) => r.point)}
+    <div class="tip" role="status" bind:offsetWidth={tip} style:left="{Math.max(tip / 2 + 1, Math.min(width - tip / 2 - 1, x(at)))}px">
+      <span>{at.toFixed(1)} s</span>
       {#each readout as r (r.key)}
         {#if r.point}<span><i class={r.key}></i><b>{speed(r.point.mbps)}</b> {r.name}</span>{/if}
       {/each}
@@ -154,7 +159,7 @@
   }
   .tip b { color: var(--ink); }
   details { margin-top: 0.75rem; font-size: 0.875rem; }
-  summary { cursor: pointer; color: var(--ink-2); padding-block: 0.4rem; }
+  summary { cursor: pointer; color: var(--ink-2); padding-block: 0.6rem; }
   table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
   th, td { padding: 0.3rem 0.5rem; text-align: right; border-bottom: 1px solid var(--grid); font-weight: 400; }
   thead th { color: var(--ink-2); }

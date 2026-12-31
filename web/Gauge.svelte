@@ -1,15 +1,19 @@
 <script lang="ts">
-  import { GAUGE_TICKS, gaugePosition } from "./format.ts";
+  import { dialPosition, gaugeTicks } from "./format.ts";
 
   interface Props {
     download: number;
     upload: number;
+    /** The highest speed so far, if there was a higher one. It picks the dial. */
+    top?: number;
     /** What the big number is, e.g. "Download". */
     label: string;
     value: string;
     unit: string;
+    /** Something else is in the middle of it. */
+    idle?: boolean;
   }
-  let { download, upload, label, value, unit }: Props = $props();
+  let { download, upload, top = 0, label, value, unit, idle = false }: Props = $props();
 
   const SWEEP = 240;
   const point = (r: number, at: number) => {
@@ -21,10 +25,11 @@
     const [x2, y2] = point(r, 1);
     return `M${x1} ${y1}A${r} ${r} 0 1 1 ${x2} ${y2}`;
   };
-  const ticks = GAUGE_TICKS.map((t) => ({
+  const stops = $derived(gaugeTicks(Math.max(top, download, upload)));
+  const ticks = $derived(stops.map((t) => ({
     text: t >= 1000 ? `${t / 1000}G` : `${t}`,
-    at: point(146, gaugePosition(t)),
-  }));
+    at: point(146, dialPosition(t, stops)),
+  })));
 </script>
 
 <!-- The status line and results list say all of this in words. -->
@@ -36,16 +41,16 @@
       d={arc(ring.r)}
       pathLength="100"
       stroke-dasharray="100 200"
-      stroke-dashoffset={100 - gaugePosition(ring.v) * 100}
+      stroke-dashoffset={100 - dialPosition(ring.v, stops) * 100}
       opacity={ring.v > 0 ? 1 : 0}
     />
   {/each}
   {#each ticks as t (t.text)}
     <text class="tick" x={t.at[0]} y={t.at[1]} dy="4">{t.text}</text>
   {/each}
-  <text class="label" x="160" y="112">{label}</text>
-  <text class="value" x="160" y="165">{value}</text>
-  <text class="label" x="160" y="190">{unit}</text>
+  <text class={{ label: true, idle }} x="160" y="112">{label}</text>
+  <text class={{ value: true, idle, long: value.length > 7 }} x="160" y="165">{value}</text>
+  <text class={{ label: true, idle }} x="160" y="190">{unit}</text>
 </svg>
 
 <style>
@@ -58,6 +63,10 @@
   text { fill: var(--ink-2); text-anchor: middle; }
   .tick { font-size: 11px; }
   .label { font-size: 14px; }
-  .value { fill: var(--ink); font-size: 52px; font-weight: 600; letter-spacing: -0.02em; }
+  .idle { opacity: 0; }
+  .value { fill: var(--ink); font-size: 52px; font-weight: 600; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+  .long { font-size: 38px; }
+  /* The drawing shrinks on a phone, and these with it. */
+  @media (max-width: 30rem) { .tick { font-size: 13px; } .label { font-size: 16px; } }
   @media (prefers-reduced-motion: reduce) { .fill { transition: none; } }
 </style>

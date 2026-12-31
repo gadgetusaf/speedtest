@@ -1,14 +1,16 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { download } from "./card.ts";
-  import type { Crowded } from "./crowded.ts";
+  import { alone, type Crowded } from "./crowded.ts";
   import Compare from "./Compare.svelte";
   import { diagnose } from "./diagnose.ts";
   import { MAX_FILE } from "./backup.ts";
   import { dateTime, fileStamp, ms, speed } from "./format.ts";
+  import { least } from "./limit.ts";
   import { byName, type Entry, toCsv, toHash } from "./record.ts";
   import { site } from "./site.ts";
   import TrendChart from "./TrendChart.svelte";
+  import { median } from "../engine/stats.ts";
 
   interface Props {
     entries: Entry[];
@@ -30,7 +32,21 @@
   let removed = $state.raw<Entry[]>([]);
   const rows = $derived(entries.slice(0, shown).map((e) => ({ ...e, busy: diagnose(e.result).busy })));
 
-  const groups = $derived(byName(entries));
+  // A place tested while the server was busy isn't a slow place.
+  const groups = $derived(byName(alone(entries, crowded)));
+  const left = $derived(groups.length ? entries.filter((e) => e.name && crowded.has(e.at)).length : 0);
+  /** What is usual here, without tests slowed by others on the server. */
+  const usual = $derived.by(() => {
+    const es = alone(entries, crowded);
+    if (es.length < 2) return [];
+    const line = (name: string, unit: string, v: number[], show: (n: number) => string, plain = show) =>
+      ({ name, unit, value: show(median(v)), range: `${plain(Math.min(...v))} to ${plain(Math.max(...v))}` });
+    return [
+      line("Usual download", "Mbps", es.map((e) => e.result.download), (n) => least(n, "download"), speed),
+      line("Usual upload", "Mbps", es.map((e) => e.result.upload), (n) => least(n, "upload"), speed),
+      line("Usual ping", "ms", es.map((e) => e.result.ping.median), ms),
+    ];
+  });
 
   let restored = $state("");
   let file = $state<HTMLInputElement>();
@@ -52,6 +68,7 @@
     shown = n;
     await tick();
     (moreButton ?? table?.querySelectorAll("a")[old])?.focus({ preventScroll: true });
+    if (n < old) moreButton?.scrollIntoView({ block: "nearest" }); // a much shorter list leaves it far above
   }
   async function undo() {
     const back = removed[0]!.at;
@@ -81,10 +98,11 @@
   const exportCsv = () => download(new Blob(["\uFEFF", toCsv(entries, crowded)], { type: "text/csv" }), `speed-tests-${fileStamp(Date.now())}.csv`);
 </script>
 
-<p class="note">
-  {entries.length > 0 ? "Saved only in this browser. Clearing your browsing data removes them, and Safari may after a week without a visit, so back up any you want to keep." : "Tests you run will be listed here, saved only in this browser."}
-</p>
-
+{#if usual.length > 0}
+  <dl>
+    {#each usual as u (u.name)}<div><dt>{u.name}</dt><dd class="value">{u.value} <span>{u.unit}</span></dd><dd>{u.range}</dd></div>{/each}
+  </dl>
+{/if}
 {#if entries.length > 1}<TrendChart {entries} />{/if}
 
 {#if groups.length > 0}
@@ -102,6 +120,7 @@
       {/each}
     </tbody>
   </table>
+  {#if left}<p class="note">{left} {left === 1 ? "test" : "tests"} made while others were testing {left === 1 ? "is" : "are"} left out here.</p>{/if}
   <h3>All tests</h3>
 {/if}
 
@@ -133,21 +152,27 @@
     </tbody>
   </table>
 {/if}
+{#if entries.length > FIRST}
+  <div class="actions">
+    {#if shown < entries.length}<button bind:this={moreButton} class="quiet" onclick={() => show(shown + MORE)}>{entries.length - shown > MORE ? `Show ${MORE} more of ${entries.length.toLocaleString("en-US")}` : `Show all ${entries.length.toLocaleString("en-US")}`}</button>{/if}
+    {#if shown > FIRST}<button class="quiet" onclick={() => show(FIRST)}>Show latest {FIRST}</button>{/if}
+  </div>
+{/if}
+<!-- Beside the buttons that act on it. -->
+<p class="note keep">
+  {entries.length > 0 ? "Saved only in this browser. Clearing your browsing data removes them, and Safari may after a week without a visit, so back up any you want to keep." : "Tests you run will be listed here, saved only in this browser."}
+</p>
 <div class="actions">
   {#if entries.length > 0}
-    {#if entries.length > FIRST}
-      {#if shown < entries.length}<button bind:this={moreButton} class="quiet" onclick={() => show(shown + MORE)}>{entries.length - shown > MORE ? `Show ${MORE} more of ${entries.length.toLocaleString("en-US")}` : `Show all ${entries.length.toLocaleString("en-US")}`}</button>{/if}
-      {#if shown > FIRST}<button class="quiet" onclick={() => show(FIRST)}>Show latest {FIRST}</button>{/if}
-    {/if}
     <button class="quiet" onclick={exportCsv}>Export CSV</button>
     <button class="quiet" onclick={saveBackup}>Back up</button>
   {/if}
   <button class="quiet" onclick={() => file?.click()}>Restore a backup</button>
   <input bind:this={file} type="file" accept=".json,application/json" hidden onchange={(e) => pick(e.currentTarget)} />
-  {#if entries.length > 0}<button class="quiet" onclick={() => remove(entries)}>Delete all</button>{/if}
+  {#if entries.length > 0}<button class="quiet all" onclick={() => remove(entries)}>Delete all</button>{/if}
 </div>
 {#if entries.length > 1}<Compare {entries} />{/if}
-<p class="note" role="status">
+<p class={{ note: true, undoable: removed.length > 0 }} role="status">
   {restored}
   {#if removed.length > 0}
     Deleted {removed.length === 1 ? "1 test" : `${removed.length} tests`}. <button bind:this={undoButton} class="undo" onclick={undo}>Undo</button>
@@ -155,24 +180,34 @@
 </p>
 
 <style>
-  .note { font-size: 0.875rem; color: var(--ink-2); margin-bottom: 0.75rem; min-height: 1.5em; }
+  .note { font-size: 0.875rem; color: var(--ink-2); margin-block: 0.75rem; min-height: 1.5em; }
+  .keep { max-width: 46rem; margin-top: 1.25rem; }
+  .keep:first-child { margin-top: 0; }
+  /* The deleted test may be far up a long list. While Undo has the focus, it stays in view there. */
+  .undoable:focus-within { position: sticky; bottom: 0.5rem; z-index: 1; padding: 0.375rem 0.75rem; background: var(--surface); border: 1px solid var(--axis); border-radius: 0.5rem; }
+  dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.75rem; max-width: 34rem; font-size: 0.8125rem; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  dl div { display: flex; flex-direction: column; overflow-wrap: anywhere; }
+  .value { margin-top: auto; font-size: 1.375rem; font-weight: 600; line-height: 1.3; color: var(--ink); }
+  .value span { font-size: 0.8125rem; font-weight: 400; color: var(--ink-2); }
   table { width: 100%; margin-top: 0.75rem; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-  th, td { padding: 0.45rem 0.4rem; text-align: right; font-weight: 400; border-bottom: 1px solid var(--grid); }
+  th, td { padding: 0.25rem 0.4rem; text-align: right; font-weight: 400; border-bottom: 1px solid var(--grid); }
   th:first-child { text-align: left; padding-left: 0; }
-  td:last-child, th:last-child { width: 2.25rem; padding-right: 0; }
+  td:last-child, th:last-child { width: 2.5rem; padding-right: 0; }
   thead th { font-size: 0.875rem; color: var(--ink-2); vertical-align: bottom; }
+  tbody a { display: inline-block; padding-block: 0.35rem; }
   a { color: inherit; text-underline-offset: 0.2em; text-decoration-color: var(--axis); }
   a:hover { text-decoration-color: currentColor; }
   .current th, .current td { font-weight: 600; }
-  .delete { display: inline-grid; place-items: center; width: 2.25rem; height: 2.25rem; padding: 0; border: 0; border-radius: 0.375rem; background: none; color: var(--ink-2); cursor: pointer; }
+  .delete { display: inline-grid; place-items: center; width: 2.5rem; height: 2.5rem; padding: 0; border: 0; border-radius: 0.375rem; background: none; color: var(--ink-2); cursor: pointer; }
   .delete:hover { background: var(--grid); color: var(--ink); }
   .delete svg { width: 1rem; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
   h3 { margin: 1.5rem 0 0; font-size: 0.875rem; font-weight: 600; }
   h3 + table { margin-top: 0.25rem; }
   .name { display: block; font-size: 0.875rem; color: var(--ink-2); }
   tbody th { overflow-wrap: anywhere; }
-  .undo { padding: 0.2rem; border: 0; background: none; font: inherit; color: var(--ink); text-decoration: underline; cursor: pointer; }
-  .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 1rem; }
+  .undo { min-height: 2.5rem; padding: 0.2rem 0.5rem; border: 0; background: none; font: inherit; color: var(--ink); text-decoration: underline; cursor: pointer; }
+  .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.75rem; }
+  .all { margin-left: auto; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  @media (max-width: 40rem) { .wide, .unit { display: none; } table { font-size: 0.9375rem; } }
+  @media (max-width: 40rem) { .wide, .unit { display: none; } table { font-size: 0.9375rem; } th, td { padding-inline: 0.25rem; } .all { margin-left: 0; } }
 </style>

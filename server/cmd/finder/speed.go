@@ -26,7 +26,7 @@ import (
 const (
 	streams     = 5
 	warmup      = 2000 // ms
-	counted     = 8000 // ms
+	counted     = 8000 // ms at most
 	idlePings   = 20
 	sampleEvery = 100 * time.Millisecond
 	stalled     = 10 * time.Second
@@ -38,6 +38,12 @@ const (
 	retryPause  = 250 * time.Millisecond
 	phaseMost   = 40 * time.Second // the site ends a test after 90
 	answerMost  = 4 << 10          // bytes of any answer but a download
+	distant     = 80               // ms of ping from which on uploads take their whole time
+
+	// What has to hold still before a direction may end early, and how still.
+	steadyFor   = 3000 // ms
+	steadyParts = 6
+	steadyPings = 20
 )
 
 // speedTest is one result. web/finder.ts reads it too.
@@ -116,6 +122,72 @@ func throughput(s []sample, warmup float64) (float64, error) {
 		return 0, errShort
 	}
 	return (to.Bytes - s[from].Bytes) * 8 / (to.T - s[from].T) / 1000, nil
+}
+
+// bytesAt is how much had arrived at a moment between two samples, as if evenly.
+func bytesAt(s []sample, t float64) float64 {
+	i := slices.IndexFunc(s, func(x sample) bool { return x.T >= t })
+	if i < 0 {
+		return s[len(s)-1].Bytes // rounding can put the last moment just past the end
+	}
+	if i == 0 {
+		return s[0].Bytes
+	}
+	a, b := s[i-1], s[i]
+	return a.Bytes + (b.Bytes-a.Bytes)*(t-a.T)/(b.T-a.T)
+}
+
+// steadySpeed says if measuring longer would hardly change the result: for 3 seconds after
+// warm-up the speed neither jumped nor drifted, and agrees with all that came before.
+func steadySpeed(s []sample, warmup float64) bool {
+	start := startIndex(s)
+	if start < 0 {
+		return false
+	}
+	from := s[len(s)-1].T - steadyFor
+	if s[start].T+warmup > from {
+		return false
+	}
+	const part = steadyFor / steadyParts
+	// Fewer samples than parts would be guesses in between, which are always even.
+	for i := len(s) - 1; i > 0 && s[i].T > from; i-- {
+		if s[i].T-s[i-1].T > part {
+			return false
+		}
+	}
+	var edges [steadyParts + 1]float64
+	for i := range edges {
+		edges[i] = bytesAt(s, from+float64(i)*part)
+	}
+	least, most := math.Inf(1), math.Inf(-1)
+	for i := range steadyParts {
+		least, most = min(least, edges[i+1]-edges[i]), max(most, edges[i+1]-edges[i])
+	}
+	mean := (edges[steadyParts] - edges[0]) / steadyParts
+	if !(mean > 0) || most-least > mean*0.1 {
+		return false
+	}
+	half := edges[steadyParts/2]
+	if math.Abs(edges[steadyParts]-half-(half-edges[0])) > mean*(steadyParts/2)*0.03 {
+		return false
+	}
+	now := mean * 8 / part / 1000
+	all, err := throughput(s, warmup)
+	return err == nil && math.Abs(all-now) <= now*0.03
+}
+
+// steadyPing says if there are enough pings, and they aren't still climbing as a queue fills.
+func steadyPing(rtts []float64) bool {
+	if len(rtts) < steadyPings {
+		return false
+	}
+	a, b := middling(rtts[:len(rtts)/2]), middling(rtts[len(rtts)/2:])
+	return math.Abs(a-b) <= max(5, min(a, b)*0.2)
+}
+
+// enough says if a direction has been measured for long enough.
+func enough(s []sample, rtts []float64, early bool) bool {
+	return elapsed(s) >= warmup+counted || early && steadyPing(rtts) && steadySpeed(s, warmup)
 }
 
 // middling is the median as the page counts it, which `median` doesn't for even numbers.
@@ -480,6 +552,17 @@ func (t *siteTest) download(ctx context.Context) (mbps float64, pings []float64,
 	})
 	defer end()
 	var warm atomic.Bool
+	var mu sync.Mutex // for pings, until `pinged`
+	add := func(rtt float64) {
+		mu.Lock()
+		defer mu.Unlock()
+		pings = append(pings, rtt)
+	}
+	soFar := func() []float64 {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(pings)
+	}
 	pinged := make(chan struct{})
 	go func() {
 		defer close(pinged)
@@ -491,12 +574,12 @@ func (t *siteTest) download(ctx context.Context) (mbps float64, pings []float64,
 					// The slowest is the likeliest to be still under way at the end. It took at
 					// least this long, and leaving it out would flatter the line.
 					if waited := float64(time.Since(asked).Milliseconds()); len(pings) > 0 && waited > middling(pings) {
-						pings = append(pings, waited)
+						add(waited)
 					}
 					return
 				}
 				if err == nil {
-					pings = append(pings, rtt)
+					add(rtt)
 				}
 			}
 			rest(ctx, sampleEvery)
@@ -506,7 +589,7 @@ func (t *siteTest) download(ctx context.Context) (mbps float64, pings []float64,
 	var s []sample
 	tick := time.NewTicker(sampleEvery)
 	defer tick.Stop()
-	for elapsed(s) < warmup+counted {
+	for !enough(s, soFar(), true) {
 		select {
 		case <-ctx.Done():
 			err := context.Cause(ctx)
@@ -631,7 +714,9 @@ func (t *siteTest) upload(ctx context.Context) (mbps float64, pings []float64, c
 	fail := func(err error) (float64, []float64, bool, error) { return 0, nil, false, err }
 	moved := time.Now()
 	asked := clock()
-	for elapsed(s) < warmup+counted {
+	// To a distant site the pieces would still be growing when the speed looks settled.
+	early := first < distant
+	for !enough(s, pings, early) {
 		warm := elapsed(s) >= warmup
 		rtt, next, err := t.report(ctx)
 		if ctx.Err() != nil {

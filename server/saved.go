@@ -66,7 +66,7 @@ func readWhole(path string, v any) error {
 		return err
 	}
 	if err := json.Unmarshal(b, v); err != nil {
-		log.Printf("%s is damaged and was set aside: %v", path, err)
+		log.Printf("warning: %s is damaged, so the server goes on without what was in it. The file is now called %[1]s.damaged: %v", path, err)
 		return cmp.Or(os.Rename(path, path+".damaged"), errDamaged)
 	}
 	return nil
@@ -77,12 +77,14 @@ var errDamaged = errors.New("damaged")
 // saved is a map that is always the same on the disk.
 type saved[V any] struct {
 	path string
+	disk sync.Mutex // held while the file is written; reading never waits for that
 	mu   sync.RWMutex
 	all  map[string]V // replaced as a whole, never changed
 }
 
 func openSaved[V any](dir, name string) (*saved[V], error) {
 	s := &saved[V]{path: filepath.Join(dir, name)}
+	os.Remove(s.path + ".new") // what a crash left may hold what was deleted since
 	err := readWhole(s.path, &s.all)
 	if s.all == nil || errors.Is(err, errDamaged) {
 		s.all = map[string]V{}
@@ -101,9 +103,9 @@ func (s *saved[V]) now() map[string]V {
 
 // change works on a copy, which only counts once it is on the disk.
 func (s *saved[V]) change(edit func(map[string]V) error) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	next := maps.Clone(s.all)
+	s.disk.Lock()
+	defer s.disk.Unlock()
+	next := maps.Clone(s.now())
 	if err := edit(next); err != nil {
 		return err
 	}
@@ -111,6 +113,8 @@ func (s *saved[V]) change(edit func(map[string]V) error) error {
 		log.Printf("a change couldn't be saved: %v", err)
 		return fmt.Errorf("it couldn't be saved: %w", err)
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.all = next
 	return nil
 }

@@ -6,10 +6,10 @@
   import { faultText, type Found, lowTests, providerOutages, providerTroubles, providerUse, since, testNote, testsText } from "./finder.ts";
   import { alone, type Crowded } from "./crowded.ts";
   import HoursChart from "./HoursChart.svelte";
-  import { slowTimes } from "./hours.ts";
+  import { slowTimes, soFar } from "./hours.ts";
   import { LOW_SHARE, type Plan } from "./plan.ts";
   import type { Entry } from "./record.ts";
-  import { type Line, PERIODS, slowest, summarize, summarizeFinder, watchedWithin, within, withoutOwn } from "./report.ts";
+  import { type Line, PERIODS, planSummary, slowest, summarize, summarizeFinder, telling, watchedWithin, within, withoutOwn } from "./report.ts";
   import { site } from "./site.ts";
   import MonthsChart from "./MonthsChart.svelte";
   import { trend } from "./trends.ts";
@@ -28,6 +28,7 @@
   const name = $derived(names.includes(chosen) ? chosen : ""); // it may have been renamed
   const picked = $derived(name ? entries.filter((e) => e.name === name) : entries);
   const times = $derived(slowTimes(picked, crowded));
+  const progress = $derived(times.enough ? "" : soFar(picked, crowded));
   const kept = $derived(alone(picked, crowded));
   const left = $derived(picked.length - kept.length);
   const months = $derived(trend(picked, crowded));
@@ -49,6 +50,9 @@
   const homeUse = $derived(made && found ? providerUse(since(found, days, made, made), found) : "");
   const tested = $derived(made && found ? since(found, days, made, made) : null);
   const finderTests = $derived(tested?.tests ?? []);
+  const judged = $derived(telling(inReport, crowded));
+  const lines = $derived(judged.length ? summarize(judged, plan) : []);
+  const claim = $derived(planSummary(lines, judged.length));
   const reportTimes = $derived(slowTimes(inReport, crowded));
   const pct = (n: number) => `${Math.round(n * 100)}%`;
   const zone = $derived(made && Intl.DateTimeFormat().resolvedOptions().timeZone); // it changes when a laptop travels
@@ -114,7 +118,9 @@
     </label>
   {/if}
   {#if entries.length}
+  <h3 class="part">Time of day</h3>
   <p>{times.text}</p>
+  {#if progress}<p class="note">{progress}</p>{/if}
   {#if kept.length}<HoursChart entries={kept} />{/if}
   <p class="note">This site's server can have slow times too.{left ? ` ${left} ${left === 1 ? "test" : "tests"} made while others were testing ${left === 1 ? "is" : "are"} left out here.` : ""}{mixedNames(picked).length ? " Tests with different names are mixed here; pick one name for a fairer comparison." : ""}</p>
   <h3 class="part">Month by month</h3>
@@ -142,11 +148,13 @@
         {#if held.length}The server can't deliver more than about {held.map((key) => `${speed(site.limits[key])} Mbps ${key}`).join(" and ")}, so results close to that don't count as under the plan.{/if}
         {#if inReport.length < 5}More tests would make this report stronger.{/if}
       </p>
-      {@render speeds(summarize(inReport, plan), inReport.length)}
-      <p>Typical ping: {ms(median(inReport.map((e) => e.result.ping.median)))} ms.</p>
-      {#if !plan.download && !plan.upload}<p class="screen note">Enter your plan's speeds under Results to include them.</p>{/if}
+      {#if claim}<p class="claim">{claim}</p>{/if}
+      {@render speeds(lines, judged.length)}
+      <p>Typical ping: {ms(median(judged.map((e) => e.result.ping.median)))} ms.{#if judged.length < inReport.length}{" "}These figures leave out the {slowed} that ran while others were testing.{/if}</p>
+      {#if !plan.download && !plan.upload}<p class="screen note">Enter your plan's speeds under “All the numbers” to include them.</p>{/if}
       <h4>Time of day</h4>
-      <p>{reportTimes.text}</p>
+      <!-- How many tests it takes is for the visitor, not for the provider. -->
+      <p class={{ screen: !reportTimes.enough }}>{reportTimes.text}</p>
       <HoursChart entries={alone(inReport, crowded)} table={false} />
       {#if watched.length}
         <h4>Dropouts</h4>
@@ -164,11 +172,11 @@
         <thead><tr><th scope="col">Time</th><th scope="col">Down Mbps</th><th scope="col">Up Mbps</th><th scope="col">Ping ms</th></tr></thead>
         <tbody>
           {#each slowest(inReport, longest.length ? 5 : 10) as e (e.at)}
-            <tr><th scope="row">{dateTime(e.at)}</th><td>{speed(e.result.download)}</td><td>{speed(e.result.upload)}</td><td>{ms(e.result.ping.median)}</td></tr>
+            <tr><th scope="row">{dateTime(e.at)}{#if crowded.has(e.at)}{" "}<span class="beside">Others were testing</span>{/if}</th><td>{speed(e.result.download)}</td><td>{speed(e.result.upload)}</td><td>{ms(e.result.ping.median)}</td></tr>
           {/each}
         </tbody>
       </table>
-      <p class="note">Measured in a web browser at {site.name === "Speed test" ? "" : `${site.name}, `}{location.host}, about 8 seconds each way over 5 connections. Typical means the median. Wi-Fi, other devices and the test server can lower results; tests on a cable are the strongest evidence.</p>
+      <p class="note">Measured in a web browser at {site.name === "Speed test" ? "" : `${site.name}, `}{location.host}, 3 to 8 seconds each way over 5 connections. Typical means the median. Wi-Fi, other devices and the test server can lower results; tests on a cable are the strongest evidence.</p>
     {:else if outages || finderTests.length}
       <p>No speed tests in this period. Times are in {zone}.</p>
       {@render finderOutages()}
@@ -182,11 +190,13 @@
   p { overflow-wrap: anywhere; }
   .note { font-size: 0.875rem; color: var(--ink-2); max-width: 46rem; margin-block: 0.75rem; }
   .row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin-block: 1rem; }
-  label { display: inline-flex; align-items: center; gap: 0.6rem; margin-bottom: 0.5rem; font-size: 0.875rem; color: var(--ink-2); }
+  label { max-width: 100%; display: inline-flex; align-items: center; gap: 0.6rem; margin-bottom: 0.5rem; font-size: 0.875rem; color: var(--ink-2); }
   .row label { margin: 0; }
-  select { max-width: 14rem; min-height: 2.5rem; padding: 0.4rem 0.6rem; font: inherit; font-size: 1rem; color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 0.5rem; }
-  .report { max-width: 46rem; padding: 1.25rem; background: var(--surface); border: 1px solid var(--grid); border-radius: 0.75rem; }
+  select { min-width: 0; max-width: 14rem; min-height: 2.5rem; padding: 0.4rem 0.6rem; font: inherit; font-size: 1rem; color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 0.5rem; }
+  .report { max-width: 46rem; padding: 1.25rem; background: var(--surface); border: 1px solid var(--grid); border-radius: 0.875rem; }
   .part { margin: 1.25rem 0 0.25rem; font-size: 0.9375rem; }
+  .part:first-child { margin-top: 0; }
+  .claim { margin-top: 0.75rem; font-weight: 600; }
   .report h3 { margin: 0 0 0.25rem; font-size: 1.25rem; font-weight: 600; }
   h3:focus { outline: none; }
   h4 { margin: 1.25rem 0 0.25rem; font-size: 0.9375rem; font-weight: 600; }
@@ -194,13 +204,16 @@
   th, td { padding: 0.35rem 0.4rem; text-align: right; font-weight: 400; border-bottom: 1px solid var(--grid); }
   th:first-child { text-align: left; padding-left: 0; }
   thead th { font-size: 0.875rem; color: var(--ink-2); vertical-align: bottom; }
+  .beside { display: block; font-size: 0.875rem; color: var(--ink-2); }
   @media (max-width: 40rem) { .report { padding: 1rem; } table { font-size: 0.875rem; } }
+  /* Five columns side by side would push the smallest phones' page sideways. */
+  @media (max-width: 22.5rem) { .report { padding: 0.75rem; } table, thead th { font-size: 0.8125rem; } th, td { padding-inline: 0.15rem; } }
   /* With a report open, only the report prints, in light colors. */
   @media print {
     :global(:root:has(.layer[open] .tool > [open] .report)) { color-scheme: light; background: none; font-size: 10pt; }
-    :global(:root:has(.layer[open] .tool > [open] .report) main), :global(:root:has(.layer[open] .tool > [open] .report) .layer .inside) { display: block; padding: 0; }
-    :global(:root:has(.layer[open] .tool > [open] .report) main > :not(:has(.report))), :global(:root:has(.layer[open] .tool > [open] .report) .inside > :not(:has(.report))), :global(:root:has(.layer[open] .tool > [open] .report) .tool:not(:has(.report))), :global(:root:has(.layer[open] .tool > [open] .report) .layer > summary), :global(:root:has(.layer[open] .tool > [open] .report) .tool summary) { display: none; }
-    :global(:root:has(.layer[open] .tool > [open] .report) .layer), :global(:root:has(.layer[open] .tool > [open] .report) .tools), :global(:root:has(.layer[open] .tool > [open] .report) .tool), :global(:root:has(.layer[open] .tool > [open] .report) .tool .body) { padding: 0; border: 0; }
+    :global(:root:has(.layer[open] .tool > [open] .report) main), :global(:root:has(.layer[open] .tool > [open] .report) .layer .inside), :global(:root:has(.layer[open] .tool > [open] .report) .tools), :global(:root:has(.layer[open] .tool > [open] .report) .cards) { display: block; padding: 0; }
+    :global(:root:has(.layer[open] .tool > [open] .report) main > :not(:has(.report))), :global(:root:has(.layer[open] .tool > [open] .report) .inside > :not(:has(.report))), :global(:root:has(.layer[open] .tool > [open] .report) .tool:not(:has(.report))), :global(:root:has(.layer[open] .tool > [open] .report) .group:not(:has(.report))), :global(:root:has(.layer[open] .tool > [open] .report) .group > p), :global(:root:has(.layer[open] .tool > [open] .report) .layer > summary), :global(:root:has(.layer[open] .tool > [open] .report) .tool summary), :global(#app:has(.layer[open] .tool > [open] .report) > :not(main)) { display: none; }
+    :global(:root:has(.layer[open] .tool > [open] .report) .layer), :global(:root:has(.layer[open] .tool > [open] .report) .tools), :global(:root:has(.layer[open] .tool > [open] .report) .tool), :global(:root:has(.layer[open] .tool > [open] .report) .tool .body) { padding: 0; border: 0; background: none; }
     :global(:root:has(.layer[open] .tool > [open] .report)) .screen { display: none; }
     .report { max-width: none; padding: 0; border: 0; }
     th, td { padding-block: 0.1rem; }

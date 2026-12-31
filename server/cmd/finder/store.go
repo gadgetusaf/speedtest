@@ -104,10 +104,19 @@ func read(path string) (b []byte, err error) {
 
 // load reads the log. A line cut short by a power cut is skipped.
 func load(dir string, now time.Time) (results, error) {
-	r := results{App: "speedtest-finder", Version: 1, Made: at(now), Outages: []outage{}, Hours: []hour{}}
+	r, _, err := gather(dir, now)
+	return r, err
+}
+
+// gather is load, and also returns what only now.json has.
+func gather(dir string, now time.Time) (r results, rest []entry, err error) {
+	r = results{App: "speedtest-finder", Version: 1, Made: at(now), Outages: []outage{}, Hours: []hour{}}
+	// This comes first: an hour that moves to the log meanwhile is then seen twice, which
+	// its part tells, and not missed.
+	going, noteErr := read(filepath.Join(dir, nowName))
 	b, err := read(filepath.Join(dir, logName))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return r, err
+		return r, nil, err
 	}
 	add := func(e entry) {
 		if e.ID != "" {
@@ -133,16 +142,21 @@ func load(dir string, now time.Time) (results, error) {
 	}
 	// What was going on when it was last saved. It may be in the log by now.
 	var last note
-	if b, err := read(filepath.Join(dir, nowName)); err == nil && json.Unmarshal(b, &last) == nil {
+	if noteErr == nil && json.Unmarshal(going, &last) == nil {
 		for _, o := range append(last.Outages, last.Outage) {
-			add(entry{Outage: o})
+			if o != nil {
+				rest = append(rest, entry{Outage: o})
+			}
 		}
-		if r.part = last.Part; !parts[last.Part] {
-			add(entry{Hour: last.Hour})
+		if r.part = last.Part; !parts[last.Part] && last.Hour != nil {
+			rest = append(rest, entry{Hour: last.Hour, Part: last.Part})
+		}
+		for _, e := range rest {
+			add(e)
 		}
 	}
 	r.tidy(now)
-	return r, nil
+	return r, rest, nil
 }
 
 // tidy sorts, drops what is old and joins parts of the same hour.
@@ -227,11 +241,18 @@ func openStore(dir string, shown func(string)) (*store, func(), error) {
 	if theirs() {
 		return nil, nil, fmt.Errorf("%s belongs to someone else, perhaps after running with sudo: %w", dir, err)
 	}
+	if noRoom(err) || readOnly(err) {
+		return nil, nil, fmt.Errorf("couldn't lock %s: %w", dir, err)
+	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("is another finder already running? Couldn't lock %s: %w", dir, err)
 	}
 	s := &store{dir: dir, shown: shown}
-	if err := s.prune(time.Now()); err != nil {
+	err = s.prune(time.Now())
+	if noRoom(err) { // it must still watch, as there may be room again later
+		err = s.postpone(time.Now(), err)
+	}
+	if err != nil {
 		unlock()
 		return nil, nil, err
 	}
@@ -269,15 +290,41 @@ func (s *store) prune(now time.Time) error {
 	return nil
 }
 
+// postpone lets a finder start on a full disk. What only now.json has goes to the log as soon
+// as there is room, and before now.json is replaced.
+func (s *store) postpone(now time.Time, why error) error {
+	r, rest, err := gather(s.dir, now)
+	if err != nil {
+		return err
+	}
+	if r.ID == "" {
+		rest = append([]entry{{ID: rand.Text()}}, rest...)
+	}
+	for _, e := range rest {
+		b, err := json.Marshal(e)
+		if err != nil {
+			return err
+		}
+		s.unsaved = append(append(s.unsaved, b...), '\n')
+	}
+	s.check(why)
+	return nil
+}
+
 // replace never leaves a half-written file behind.
 func replace(path string, b []byte, mode os.FileMode) error {
+	// A crash can leave one behind, and after "sudo finder run" it may be root's. A new file
+	// also gets the right mode, and isn't written through a link.
+	if info, err := os.Lstat(path + ".new"); err == nil && !info.IsDir() {
+		os.Remove(path + ".new")
+	}
 	f, err := os.OpenFile(path+".new", os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
 	if err != nil {
 		return err
 	}
 	_, err = f.Write(b)
 	if err == nil {
-		err = f.Sync()
+		err = settle(f)
 	}
 	if e := f.Close(); err == nil {
 		err = e

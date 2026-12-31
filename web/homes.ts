@@ -135,9 +135,10 @@ export function loadHomes(store: Pick<Storage, "getItem">): Home[] {
   });
   return [...new Map(homes.map((h) => [h.key, h])).values()].slice(0, MAX_HOMES);
 }
-/** Changes what is saved now, as another tab may have changed it since. */
-export function changeHomes(store: Store, edit: (homes: Home[]) => Home[]): Home[] {
-  const next = edit(loadHomes(store));
+/** Changes what is saved now, as another tab may have changed it since. `unsaved` is what the
+ * page has if its last change couldn't be saved: what is saved lacks that change. */
+export function changeHomes(store: Store, edit: (homes: Home[]) => Home[], unsaved?: Home[]): Home[] {
+  const next = edit(unsaved ?? loadHomes(store));
   if (next.length) store.setItem(HOMES_KEY, JSON.stringify(next));
   else store.removeItem(HOMES_KEY);
   return next;
@@ -231,8 +232,10 @@ export async function getResults(s: Secrets, least = 0): Promise<{ version: numb
   if (!r) return null;
   const version = Number(r.headers.get("X-Home-Version"));
   if (!(version >= least)) return { version, found: null };
+  const data = await r.arrayBuffer().catch(() => null);
+  if (!data) throw new HomeError("unreachable"); // it broke off halfway, which says nothing about the results
   try {
-    return { version, found: await readResults(await unseal(s, "results", version, new Uint8Array(await r.arrayBuffer()))) };
+    return { version, found: await readResults(await unseal(s, "results", version, new Uint8Array(data))) };
   } catch {
     return { version, found: null };
   }
@@ -291,6 +294,14 @@ export const NO_NEWS: Record<Trouble, Mood> = {
   unreachable: { tone: "unknown", text: "This site can't be reached, so nothing is known now", note: "" },
   busy: { tone: "unknown", text: "Asked too often, so nothing is known now", note: "It works again in a few minutes." },
 };
+
+/** How a home is, as far as this page knows. `asked` is when it got the view. Null if that is
+ * too long ago, as after a night's sleep: "Online" from then would look like news. */
+export function moodNow(k: { view?: View; asked?: number; trouble?: Trouble } | undefined, now: number): Mood | null {
+  if (k?.trouble) return NO_NEWS[k.trouble];
+  if (!k?.view || k.asked === undefined || now - k.asked > LATE) return null;
+  return moodOf(k.view, Math.max(now, k.asked));
+}
 
 /** For the closed row. */
 export function homesNews(all: { name: string; mood: Mood | null }[]): string {

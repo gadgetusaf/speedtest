@@ -38,12 +38,15 @@ const (
 	pushKeyFile  = "push-key.json"
 	pushTimeout  = 10 * time.Second
 	pushTTL      = 24 * time.Hour // for phones that are off
-	pushTries    = 3
 	pushAtOnce   = 5
 	maxEndpoint  = 1000
 	tokenLife    = 12 * time.Hour // at most 24
 	tokenRenewed = 6 * time.Hour
 )
+
+// pushAgain is how long to wait after each try that failed. A push service can be down for a
+// while, and what it misses is the one message that matters.
+var pushAgain = []time.Duration{0, time.Minute, 10 * time.Minute, 30 * time.Minute}
 
 // message is for the devices of a home that went silent, or came back.
 type message struct {
@@ -51,6 +54,8 @@ type message struct {
 	gone  bool
 	to    []string
 	tries int
+	due   time.Time // when to try again
+	news  int       // of the home, when this was new
 }
 
 type pusher struct {
@@ -299,8 +304,8 @@ func (h *homes) deliver(m message) {
 		// be fine. Look again once we have been back for a while. Only this home is in doubt:
 		// its devices' addresses may be wrong, which says nothing about the others.
 		x.doubt, x.Told, changed = h.look(h.clock()), false, true
-	case len(again) > 0 && m.tries < pushTries:
-		m.to = again
+	case len(again) > 0 && m.tries <= len(pushAgain):
+		m.to, m.due = again, h.look(h.clock()).Add(pushAgain[m.tries-1])
 		h.later = append(h.later, m)
 	}
 	h.mu.Unlock()

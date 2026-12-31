@@ -76,6 +76,43 @@ describe("guide", () => {
     assert.ok(a.next.text && a.next.button);
     if (/likely/i.test(a.says)) assert.ok(a.evidence.length && /[A-Z][a-z]{2} \d/.test(a.evidence.join()), "a culprit needs evidence with a date");
   });
+  test("a full line makes ping jump too, and that isn't blamed on Wi-Fi", () => {
+    const k = known({ entries: days(4, (d) => entry(d, 300, 40, { busy: 200, spikes: 6 })), wifi: check("lost") });
+    for (const c of ["calls", "slow", "app"] as const) assert.match(guide(c, k).says, /Likely big transfers/, c);
+  });
+  test("trouble with delay isn't called fine when everything feels slow, or one app does", () => {
+    const far = known({ entries: days(4, (d) => entry(d, 300, 40, { idle: 600, busy: 680 })) });
+    for (const c of ["calls", "slow", "app"] as const) assert.match(guide(c, far).says, /Likely the distance/, c);
+    const jumpy = known({ entries: days(4, (d) => entry(d, 300, 40, { spikes: 6 })) });
+    assert.deepEqual([guide("slow", jumpy).next.go, guide("app", jumpy).next.go], ["wifi", "wifi"]);
+  });
+  test("only a slow upload is called slow, not the download beside it", () => {
+    assert.match(guide("app", known({ entries: days(3, (a) => entry(a, 300, 1)) })).says, /itself is slow, at 1\.0 Mbps up\./);
+  });
+  test("between 70 and 90% of a small plan, Wi-Fi may take the rest", () => {
+    const k = { entries: days(3, (a) => entry(a, 8, 5)), plan: { download: 10, upload: 5 } };
+    const a = guide("slow", known(k));
+    assert.match(a.says, /most of what you pay for/);
+    assert.match(a.evidence.join(), /80% of the download/);
+    assert.equal(a.next.go, "wifi");
+    assert.equal(guide("slow", known({ ...k, wifi: check("lost") })).next.go, "walk");
+    assert.match(guide("slow", known({ ...k, wifi: check("same", { cable: true }) })).says, /^Likely the plan itself/);
+  });
+  test("a watched site that was down is no drop, and unclear drops aren't said to be from several places", () => {
+    const only = guide("drops", known({ found: finder(["site", "site"]) }));
+    assert.match(only.says, /saw no outage/);
+    assert.match(only.evidence.join(), /no outages.*Not counted: 2 times/);
+    assert.match(guide("drops", known({ found: finder(["site", "home"]) })).says, /^Likely at home/);
+    assert.match(guide("drops", known({ found: finder(["unclear", "dns"]) })).says, /isn't clear where/);
+  });
+  test("one bad hour in days of watching names nobody", () => {
+    const hours = Array.from({ length: 48 }, (_, i) => hour(i, i === 5 ? [[1800, 0, 200], [1800, 0, 220], [1800, 0, 220]] : undefined)).reverse();
+    assert.match(guide("calls", known({ found: finder([], hours), entries: days(4, (d) => entry(d, 300, 40, { busy: 200 })) })).says, /^Likely big transfers/);
+  });
+  test("a server that is too slow itself doesn't make a line look fine", () => {
+    site.limits = { download: 10, upload: 0 };
+    assert.match(guide("slow", known({ entries: days(3, (a) => entry(a, 9.8)) })).says, /can't deliver enough/);
+  });
   test("every choice has an answer when nothing is known, and names no culprit", () => {
     for (const c of Object.keys(CHOICES) as Choice[]) {
       const a = guide(c, known());
@@ -99,6 +136,9 @@ describe("guide", () => {
     const a = guide("calls", known({ entries: days(4, (d) => entry(d, 300, 40, { busy: 400 })) }));
     assert.match(a.says, /can't measure ping while your connection is busy/);
     assert.match(a.next.text, /finder lag/);
+    const old = entry(DAY);
+    old.result.uploadPing = ping(400, 18);
+    assert.match(guide("calls", known({ entries: [old] })).says, /can't measure ping while/, "nor of jumps in it");
   });
   test("a check's kind is read from its verdict", () => {
     const r = (download: number) => ({ ...entry(0, download).result });

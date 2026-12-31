@@ -38,8 +38,6 @@ func privacyPage(static fs.FS, c Config) http.Handler {
 	}); err != nil {
 		panic(err)
 	}
-	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Write(page.Bytes())
-	})
+	a := newAsset("text/html; charset=utf-8", page.Bytes())
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { a.serve(w, r, cacheAsk) })
 }

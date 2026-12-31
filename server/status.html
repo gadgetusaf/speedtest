@@ -6,26 +6,71 @@
 <meta http-equiv="refresh" content="15">
 <title>Status - {{.Name}}</title>
 <style>
-:root { color-scheme: light dark; font: 1rem/1.5 system-ui, sans-serif; color: light-dark(#191919, #efefef); background: light-dark(#f9f9f9, #0b0b0b); }
-body { max-width: 36rem; margin: 0 auto; padding: 1.25rem; }
-h1 { font-size: 1.25rem; }
+:root {
+  color-scheme: light dark;
+  --surface: light-dark(#ffffff, #191919); --ink: light-dark(#191919, #efefef); --ink-2: light-dark(#5e5e5e, #a6a6a6);
+  --grid: light-dark(#e7e7e7, #303030); --axis: light-dark(#c2c2c2, #474747); --download: light-dark(#257de0, #338ced);
+  --accent: light-dark(#1d68c7, #5ea7f7); --fair: #fbb315; --poor: #dc3c3d;
+  font: 1rem/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: light-dark(#f9f9f9, #0b0b0b);
+}
+@media (prefers-contrast: more) {
+  :root {
+    --ink: light-dark(#000000, #ffffff); --ink-2: light-dark(#404040, #cfcfcf); --grid: light-dark(#b5b5b5, #5e5e5e); --axis: light-dark(#5e5e5e, #a6a6a6);
+    --download: light-dark(#1257a8, #7db8ff); --fair: light-dark(#a86c00, #fbb315); --poor: light-dark(#b3202a, #ff6b6b);
+  }
+}
+* { box-sizing: border-box; }
+body { max-width: 48rem; margin: 0 auto; padding: 1.25rem 1.25rem 3rem; overflow-wrap: anywhere; }
+h1, h2, p, table { margin: 0; }
+h1 { font-size: 1.375rem; font-weight: 600; line-height: 1.3; }
+h2 { padding-bottom: .5rem; font-size: .9375rem; font-weight: 600; }
+a { color: var(--accent); text-underline-offset: .2em; }
+:focus-visible { outline: 3px solid var(--download); outline-offset: 2px; }
+nav { display: flex; flex-wrap: wrap; gap: .25rem; margin: 0 -.75rem 1rem; }
+nav a { display: inline-flex; align-items: center; min-height: 2.5rem; padding: .25rem .75rem; border-radius: .5rem; font-size: .9375rem; color: var(--ink-2); text-decoration: none; }
+nav a:hover { color: var(--ink); background: var(--grid); }
+nav a[aria-current] { font-weight: 600; color: var(--ink); background: var(--grid); }
+section, .notice { margin-top: 1rem; padding: 1rem 1.25rem; border: 1px solid var(--grid); border-radius: .875rem; background: var(--surface); }
+.notice { border-left: .375rem solid var(--fair); }
+.notice.full { border-left-color: var(--poor); }
 table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-th, td { padding: .5rem 0; border-bottom: 1px solid light-dark(#e7e7e7, #303030); text-align: right; font-weight: 400; }
-th { text-align: left; }
-progress { width: 100%; }
-p { color: light-dark(#5e5e5e, #a6a6a6); font-size: .875rem; }
+th, td { padding: .5rem 0; border-top: 1px solid var(--grid); text-align: right; font-weight: 400; vertical-align: top; }
+th { padding-right: 1rem; text-align: left; color: var(--ink-2); }
+/* What is happening now comes first, and large. */
+.now, .now tr, .now th, .now td { display: block; padding: 0; border: 0; text-align: left; }
+.now { margin-top: 1rem; }
+.now tbody { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: .625rem; }
+.now tr { padding: .75rem 1rem; border: 1px solid var(--grid); border-radius: .875rem; background: var(--surface); }
+.now th { font-size: .875rem; }
+.now td { font-size: 1.25rem; font-weight: 600; line-height: 1.35; }
+.limit { margin-top: .875rem; }
+progress { display: block; width: 100%; height: .625rem; border: 0; border-radius: 1rem; overflow: hidden; appearance: none; -webkit-appearance: none; color: var(--download); background: var(--grid); }
+progress::-webkit-progress-bar { background: var(--grid); }
+progress::-webkit-progress-value { background: var(--download); }
+progress::-moz-progress-bar { background: var(--download); }
+.near progress::-webkit-progress-value { background: var(--fair); } .near progress::-moz-progress-bar { background: var(--fair); }
+.full progress::-webkit-progress-value { background: var(--poor); } .full progress::-moz-progress-bar { background: var(--poor); }
+.fine { margin-top: 1rem; color: var(--ink-2); font-size: .875rem; }
+@media (forced-colors: active) { progress { appearance: auto; -webkit-appearance: auto; } }
 </style>
 </head>
 <body>
+<nav aria-label="Your pages"><a href="/" aria-current="page">Status</a>{{with .Owner}} <a href="{{.}}">Your other pages</a>{{end}} <a href="/metrics">Prometheus format</a></nav>
+<main>
 <h1>{{.Name}}: status</h1>
-<table>
+{{if .Limit}}{{if ge .Percent 100}}<p class="notice full"><strong>Today's data limit is reached.</strong> New tests are refused until midnight UTC.</p>
+{{else if ge .Percent 80}}<p class="notice"><strong>Most of today's data limit is used.</strong> Once it is reached, new tests are refused until midnight UTC.</p>
+{{end}}{{end}}{{if .MaxTests}}{{if ge .Active .MaxTests}}<p class="notice"><strong>The server is full right now.</strong> It runs as many tests as you allow, so others have to wait.</p>
+{{end}}{{end}}{{with .Log}}{{if .Dropped}}<p class="notice full"><strong>The test log is missing records.</strong> The server's own log says why.</p>
+{{end}}{{end}}<table class="now">
 <tr><th scope="row">Running now</th><td>{{.Active}}{{if .MaxTests}} of {{.MaxTests}}{{end}}</td></tr>
 <tr><th scope="row">Tests today</th><td>{{.StartedToday}}</td></tr>
 <tr><th scope="row">Data used today</th><td>{{.UsedToday}}{{if .Limit}} of {{.Limit}} ({{.Percent}}%){{else}}, no limit set{{end}}</td></tr>
 <tr><th scope="row">Drop monitors open</th><td>{{.Monitors}}</td></tr>
 </table>
-{{if .Limit}}<progress max="100" value="{{.Percent}}" aria-label="Share of today's data limit"></progress>{{end}}
-<h1>Since the last restart</h1>
+{{if .Limit}}<div class="limit{{if ge .Percent 100}} full{{else if ge .Percent 80}} near{{end}}"><progress max="100" value="{{.Percent}}" aria-label="Share of today's data limit"></progress></div>{{end}}
+<section>
+<h2>Since the last restart</h2>
 <table>
 <tr><th scope="row">Restarted</th><td>{{.Uptime}} ago</td></tr>
 <tr><th scope="row">Tests started</th><td>{{.Started}}</td></tr>
@@ -35,7 +80,9 @@ p { color: light-dark(#5e5e5e, #a6a6a6); font-size: .875rem; }
 <tr><th scope="row">Data received</th><td>{{.Received}}</td></tr>
 {{range .Refused}}<tr><th scope="row">Refused: {{.Name}}</th><td>{{.Count}}</td></tr>
 {{end}}</table>
-{{with .All}}<h1>Since {{$.Since}}</h1>
+</section>
+{{with .All}}<section>
+<h2>Since {{$.Since}}</h2>
 <table>
 <tr><th scope="row">Tests started</th><td>{{.Started}}</td></tr>
 <tr><th scope="row">Finished</th><td>{{.Completed}}</td></tr>
@@ -43,14 +90,17 @@ p { color: light-dark(#5e5e5e, #a6a6a6); font-size: .875rem; }
 <tr><th scope="row">Data sent to visitors</th><td>{{$.AllSent}}</td></tr>
 <tr><th scope="row">Data received</th><td>{{$.AllReceived}}</td></tr>
 </table>
-{{end}}{{with .Log}}<h1>Test log</h1>
+</section>
+{{end}}{{with .Log}}<section>
+<h2>Test log</h2>
 <table>
 <tr><th scope="row">Size</th><td>{{$.LogSize}}</td></tr>
 <tr><th scope="row">Oldest day</th><td>{{or .Oldest "none yet"}}</td></tr>
 <tr><th scope="row">Kept for</th><td>{{.Days}} day{{if ne .Days 1}}s{{end}}</td></tr>
 <tr><th scope="row">Records lost since the restart</th><td>{{.Dropped}}</td></tr>
 </table>
-{{end}}{{with .Owner}}<p><a href="{{.}}">Your other pages</a>{{if not $.Open}} (they need the password){{end}}</p>
-{{end}}<p>Days start at midnight UTC. This page refreshes every 15 seconds. It holds totals only, nothing about single visitors. <a href="/metrics">Prometheus format</a></p>
+</section>
+{{end}}<p class="fine">This page refreshes every 15 seconds. Days start at midnight UTC. It holds totals only, nothing about single visitors.{{if and .Owner (not .Open)}} Your other pages need the password.{{end}}</p>
+</main>
 </body>
 </html>

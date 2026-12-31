@@ -22,7 +22,7 @@ class Socket {
   binaryType = "";
   onopen: (() => void) | null = null;
   onmessage: ((e: { data: string | ArrayBuffer }) => void) | null = null;
-  onclose: ((e: { code: number }) => void) | null = null;
+  onclose: ((e: { code: number; wasClean?: boolean }) => void) | null = null;
   sent: (string | Bytes)[] = [];
   role: Role = "helper";
   url: string;
@@ -281,4 +281,49 @@ test("a site that can't be reached is said so, instead of trying for an hour", a
   const s = side("helper");
   await until(() => { t.mock.timers.tick(200); return s.ends.length > 0; }, "it gives up");
   assert.deepEqual([s.ends, Socket.all.length], [["refused"], 4]);
+});
+test("a page that comes back without a network keeps its place, however long that takes", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+  const relay = fresh();
+  relay.down = true;
+  const s = side("helper", { back: true }); // nobody has opened its link yet
+  await until(() => { t.mock.timers.tick(500); return Socket.all.length >= 7; }, "it tries on");
+  assert.deepEqual([s.ends, s.links], [[], ["lost"]]);
+  relay.down = false;
+  await until(() => { t.mock.timers.tick(500); return s.links.at(-1) === "waiting"; }, "it is back");
+});
+test("Stop without a connection still reaches the other one, once there is a network", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+  const relay = fresh();
+  const [helper, helped] = [side("helper"), side("helped")];
+  await connected(helper, helped);
+  relay.down = true;
+  relay.lines.helper!.cut(1006);
+  helper.line.stop();
+  await wait(20);
+  assert.deepEqual([helper.ends, helped.ends, helped.links.at(-1)], [["stopped"], [], "away"]);
+  relay.down = false;
+  t.mock.timers.tick(10_000);
+  await until(() => helped.ends.length > 0, "the one helped hears of it");
+  assert.deepEqual([helped.ends, helper.ends], [["left"], ["stopped"]]);
+  const last = Socket.all.at(-1)!;
+  assert.deepEqual([last.sent.length, last.sent[1], last.readyState], [2, "bye", 3], "it says nothing else");
+  const sockets = Socket.all.length;
+  t.mock.timers.tick(60_000);
+  await wait(20);
+  assert.equal(Socket.all.length, sockets, "and only once");
+});
+test("a goodbye lost on a dead connection is said again", async () => {
+  const relay = fresh();
+  const [helper, helped] = [side("helper"), side("helped")];
+  await connected(helper, helped);
+  const socket = relay.lines.helper!;
+  const take = relay.take.bind(relay);
+  relay.take = () => {};
+  helper.line.stop();
+  relay.take = take;
+  assert.deepEqual(helped.ends, []);
+  socket.onclose?.({ code: 1006, wasClean: false });
+  await until(() => helped.ends.length > 0, "the one helped hears of it");
+  assert.deepEqual(helped.ends, ["left"]);
 });

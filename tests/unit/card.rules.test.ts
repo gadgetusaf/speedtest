@@ -9,6 +9,7 @@ type Point = [number, number];
 interface Text { s: string; x: number; y: number; size: number; weight: number; color: string; align: string; left: number; right: number }
 interface Rect { x: number; y: number; w: number; h: number; color: string }
 interface Disc { x: number; y: number; r: number; color: string }
+interface Box { x: number; y: number; w: number; h: number; color: string }
 interface Mark { lines: Point[][]; color: string; width: number; cap: string; join: string }
 interface Card {
   width: number;
@@ -16,6 +17,7 @@ interface Card {
   texts: Text[];
   rects: Rect[];
   discs: Disc[];
+  boxes: Box[];
   marks: Mark[];
   /** What was drawn, in order. */
   order: string[];
@@ -36,9 +38,10 @@ interface Setup { host?: string; name?: string; busyPing?: boolean; blob?: Blob 
 
 /** Draws on a pretend canvas that keeps its state as a real one does. */
 async function draw(result: Result, { host = "speed.example.com", name = "Speed test", busyPing = true, blob = BLOB, widthOf = plainWidth }: Setup = {}, extra: Partial<Entry> = {}): Promise<Card> {
-  const card: Card = { width: 0, height: 0, texts: [], rects: [], discs: [], marks: [], order: [], saved: [], blob: BLOB };
+  const card: Card = { width: 0, height: 0, texts: [], rects: [], discs: [], boxes: [], marks: [], order: [], saved: [], blob: BLOB };
   let lines: Point[][] = [];
   let arcs: { x: number; y: number; r: number }[] = [];
+  let rounds: Omit<Box, "color">[] = [];
   const fontOf = (font: string) => {
     const m = /^(\d+) (\d+)px /.exec(font);
     assert.ok(m, `font "${font}" has a weight and size`);
@@ -61,7 +64,9 @@ async function draw(result: Result, { host = "speed.example.com", name = "Speed 
     beginPath() {
       lines = [];
       arcs = [];
+      rounds = [];
     },
+    roundRect: (x: number, y: number, w: number, h: number) => void rounds.push({ x, y, w, h }),
     arc(x: number, y: number, r: number, from: number, to: number) {
       assert.ok(Math.abs(to - from) >= Math.PI * 2 - 1e-9, "dots are full circles");
       arcs.push({ x, y, r });
@@ -70,7 +75,8 @@ async function draw(result: Result, { host = "speed.example.com", name = "Speed 
     lineTo: (x: number, y: number) => void lines.at(-1)!.push([x, y]),
     fill() {
       card.discs.push(...arcs.map((a) => ({ ...a, color: c.fillStyle })));
-      card.order.push("disc");
+      card.boxes.push(...rounds.map((r) => ({ ...r, color: c.fillStyle })));
+      card.order.push(rounds.length ? "box" : "disc");
     },
     stroke() {
       card.marks.push({ lines: lines.map((l) => [...l]), color: c.strokeStyle, width: c.lineWidth, cap: c.lineCap, join: c.lineJoin });
@@ -187,7 +193,20 @@ test("what a person called the test stays off the picture", async () => {
 });
 
 test("all text on the card is easy to read against the background", async () => {
-  for (const t of (await draw(MIXED)).texts) assert.ok(contrast(t.color, "#121212") >= 4.5, `"${t.s}" in ${t.color}`);
+  for (const t of (await draw(MIXED)).texts) assert.ok(contrast(t.color, "#121212") >= 4.5 && contrast(t.color, "#191919") >= 4.5, `"${t.s}" in ${t.color}`);
+});
+
+test("every figure and rating is inside a card, clear of its edges, and cards don't overlap", async () => {
+  for (const busyPing of [true, false]) {
+    const card = await draw(link({ download: 9400, upload: 1_000_000 }), { busyPing, widthOf: realWidth });
+    const outer = card.boxes.filter((b) => b.color === "#303030");
+    assert.equal(outer.length, busyPing ? 4 : 3);
+    assert.ok(card.order.lastIndexOf("box") < card.order.indexOf("text"), "cards are under the words");
+    for (const t of card.texts.filter((t) => t.y > 124 && t.y < 580))
+      assert.ok(outer.some((b) => t.left >= b.x + 8 && t.right <= b.x + b.w - 8 && t.y - t.size >= b.y && t.y < b.y + b.h - 8), `"${t.s}" at ${t.left} to ${t.right}, ${t.y}`);
+    outer.forEach((a, i) => outer.slice(i + 1).forEach((b) => assert.ok(a.x + a.w <= b.x || a.y + a.h <= b.y, "apart")));
+    assert.deepEqual([Math.min(...outer.map((b) => b.x)), Math.max(...outer.map((b) => b.x + b.w))], [40, 1160]);
+  }
 });
 
 test("the dividing line runs from margin to margin, between the ping and the ratings", async () => {

@@ -37,9 +37,8 @@ export async function measurePing(o: Session, onValue: (ms: number) => void): Pr
   return latency(rtts);
 }
 
-/** Pings alongside a download once `ready`, until stopped. */
-export function watchPing(o: Session, stop: AbortSignal, ready: () => boolean): () => Latency | null {
-  const rtts: number[] = [];
+/** Pings alongside a download once `ready`, until stopped. They are added to `rtts`. */
+export function watchPing(o: Session, stop: AbortSignal, ready: () => boolean, rtts: number[] = []): () => Latency | null {
   let asked = 0;
   let stopped = 0;
   stop.addEventListener("abort", () => (stopped = performance.now()), { once: true });

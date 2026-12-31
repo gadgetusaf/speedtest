@@ -13,12 +13,12 @@ export interface ShortLink {
   until: number;
 }
 type Store = Pick<Storage, "getItem" | "setItem">;
-const KEY = "speedtest.links";
+export const LINKS_KEY = "speedtest.links";
 const MOST = 500;
 
 export function loadLinks(store: Store, now = Date.now()): ShortLink[] {
   try {
-    const all: unknown = JSON.parse(store.getItem(KEY) ?? "[]");
+    const all: unknown = JSON.parse(store.getItem(LINKS_KEY) ?? "[]");
     if (!Array.isArray(all)) return [];
     return all.filter((l): l is ShortLink =>
       typeof l?.data === "string" && /^[a-z2-7]{8}$/.test(l.code) && typeof l.key === "string" && typeof l.until === "number" && l.until > now);
@@ -28,7 +28,7 @@ export function loadLinks(store: Store, now = Date.now()): ShortLink[] {
 }
 function keep(store: Store, links: ShortLink[]): void {
   try {
-    store.setItem(KEY, JSON.stringify(links.slice(0, MOST)));
+    store.setItem(LINKS_KEY, JSON.stringify(links.slice(0, MOST)));
   } catch {
     // The link still works, but only its time ends it.
   }

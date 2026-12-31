@@ -16,6 +16,7 @@ export interface Saved {
   found: Found | null;
 }
 
+/** Without spaces between, as a full one with them would be over MAX_FILE, and couldn't be restored. */
 export const toBackup = ({ entries, plan, crowded, watches, found }: Saved): string =>
   JSON.stringify({
     app: "speedtest", version: 1, plan,
@@ -23,7 +24,7 @@ export const toBackup = ({ entries, plan, crowded, watches, found }: Saved): str
     watches: packWatches(watches),
     ...(found && { finder: packFound(found) }),
     tests: entries.map((e) => encode(e, true)),
-  }, null, 1);
+  });
 
 export interface Restored {
   entries: Entry[];
@@ -78,8 +79,8 @@ export function restore(text: string, mine: Entry[]): Restored | null {
 const count = (n: number, one: string) => `${n.toLocaleString("en-US")} ${one}${n === 1 ? "" : "s"}`;
 const list = (xs: string[]) => (xs.length < 2 ? xs.join() : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);
 
-/** `news` is from `combine`. */
-export function restoredText(r: Restored | null, news: string[], added = true): string {
+/** `news` and `left` are from `combine`. */
+export function restoredText(r: Restored | null, news: string[], added = true, left: string[] = []): string {
   if (!r) return "That file isn't a backup from this site, or it's damaged. Nothing was changed.";
   const tests = (n: number) => count(n, "test");
   return [
@@ -87,11 +88,12 @@ export function restoredText(r: Restored | null, news: string[], added = true): 
     r.known && `${tests(r.known)} ${r.known === 1 ? "is" : "are"} already here.`,
     r.unreadable && `${tests(r.unreadable)} couldn't be read.`,
     r.dropped && `${tests(r.dropped)} didn't fit: this page keeps up to ${MAX_ENTRIES.toLocaleString("en-US")}.`,
+    ...left,
   ].filter(Boolean).join(" ");
 }
 
-/** Adds a backup to what is here, which always wins, and names what is new. */
-export function combine(have: Saved, r: Restored): { next: Saved; news: string[] } {
+/** Adds a backup to what is here, which always wins. Names what is new, and says what was `left` out. */
+export function combine(have: Saved, r: Restored): { next: Saved; news: string[]; left: string[] } {
   const mine = new Set(have.entries.map((e) => e.at));
   const fresh = new Set(r.entries.map((e) => e.at).filter((t) => !mine.has(t)));
   const watches = addWatches(have.watches, r.watches);
@@ -102,10 +104,16 @@ export function combine(have: Saved, r: Restored): { next: Saved; news: string[]
   // A plan entered here is newer than one in a file.
   const planned = !have.plan.download && !have.plan.upload && (r.plan.download > 0 || r.plan.upload > 0);
   const n = watches.length - have.watches.length;
+  const here = new Set(have.watches.map((w) => w.start));
+  const over = r.watches.filter((w) => !here.has(w.start)).length - n;
   return {
     next: { entries: r.entries, plan: planned ? r.plan : have.plan, crowded: new Set([...have.crowded, ...r.crowded.filter((t) => fresh.has(t))]), watches, found },
     news: [
       r.added && count(r.added, "test"), n && count(n, "drop monitor session"), found !== have.found && "problem finder results", planned && "plan speeds",
+    ].filter((s) => typeof s === "string"),
+    left: [
+      over > 0 && `${count(over, "drop monitor session")} didn't fit.`,
+      r.found && !joins && "Its problem finder results weren't added, because the ones here are from another finder.",
     ].filter((s) => typeof s === "string"),
   };
 }

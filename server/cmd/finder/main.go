@@ -207,9 +207,12 @@ func start(args []string) error {
 		if len(r.Hours) == 0 {
 			return errors.New("nothing recorded yet")
 		}
-		b, err := json.Marshal(r)
+		b, from, err := exported(r)
 		if err != nil {
 			return err
+		}
+		if from > 0 { // not on stdout, which may be the file
+			fmt.Fprintf(os.Stderr, "These are more results than the speed test page can open, so the file starts on %s.\n", from.time().Format("Jan 2"))
 		}
 		if *out == "-" {
 			_, err := os.Stdout.Write(append(b, '\n'))
@@ -227,6 +230,20 @@ func start(args []string) error {
 		return fmt.Errorf("unknown command %q", command)
 	}
 	return nil
+}
+
+// exported is the file for the page. If it would be too big to open, it goes without the
+// oldest results, and starts at `from`.
+func exported(r results) (b []byte, from ms, err error) {
+	b, err = json.Marshal(r)
+	if err != nil || len(b) <= mostUnpacked {
+		return b, 0, err
+	}
+	if _, from, err = pack(&r); err != nil {
+		return nil, 0, err
+	}
+	b, err = json.Marshal(r)
+	return b, from, err
 }
 
 func run(dir, site string, tests int, monthly int64, router, homeOn bool, port int) error {

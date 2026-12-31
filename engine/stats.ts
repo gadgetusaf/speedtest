@@ -54,3 +54,49 @@ export function latency(rtts: number[]): Latency {
     count: rtts.length,
   };
 }
+
+/** What has to hold still before a test may end early, and how still. The problem finder
+ * has the same numbers in server/cmd/finder/speed.go; change both together. */
+const STEADY_MS = 3_000;
+const SLICES = 6;
+const STEADY_PINGS = 20;
+
+/** Bytes at a moment between two samples, as if they had arrived evenly. */
+function bytesAt(samples: Sample[], t: number): number {
+  const i = samples.findIndex((s) => s.t >= t);
+  if (i < 0) return samples.at(-1)!.bytes; // rounding can put the last moment just past the end
+  if (i === 0) return samples[0]!.bytes;
+  const [a, b] = [samples[i - 1]!, samples[i]!];
+  return a.bytes + ((b.bytes - a.bytes) * (t - a.t)) / (b.t - a.t || 1);
+}
+
+/**
+ * Whether measuring longer would hardly change the result: for 3 seconds after
+ * warm-up the speed neither jumped nor drifted, and agrees with all that came
+ * before. Slow, distant and uneven links rarely pass, and get the whole test.
+ */
+export function steadySpeed(samples: Sample[], warmupMs: number): boolean {
+  const start = startIndex(samples);
+  if (start < 0) return false;
+  const end = samples.at(-1)!.t;
+  const from = end - STEADY_MS;
+  if (samples[start]!.t + warmupMs > from) return false;
+  const slice = STEADY_MS / SLICES;
+  // Fewer samples than slices would be guesses in between, which are always even.
+  for (let i = samples.length - 1; i > 0 && samples[i]!.t > from; i--) if (samples[i]!.t - samples[i - 1]!.t > slice) return false;
+  const edges = Array.from({ length: SLICES + 1 }, (_, i) => bytesAt(samples, from + i * slice));
+  const parts = edges.slice(1).map((b, i) => b - edges[i]!);
+  const mean = (edges[SLICES]! - edges[0]!) / SLICES;
+  if (!(mean > 0) || Math.max(...parts) - Math.min(...parts) > mean * 0.1) return false;
+  const half = edges[SLICES / 2]!;
+  if (Math.abs(edges[SLICES]! - half - (half - edges[0]!)) > mean * (SLICES / 2) * 0.03) return false;
+  const now = (mean * 8) / slice / 1000;
+  return Math.abs(throughput(samples, warmupMs) - now) <= now * 0.03;
+}
+
+/** Whether there are enough pings, and they aren't still climbing as a queue fills. */
+export function steadyPing(rtts: number[]): boolean {
+  if (rtts.length < STEADY_PINGS) return false;
+  const [a, b] = [median(rtts.slice(0, rtts.length >> 1)), median(rtts.slice(rtts.length >> 1))];
+  return Math.abs(a - b) <= Math.max(5, Math.min(a, b) * 0.2);
+}

@@ -1,12 +1,15 @@
 <script lang="ts">
   import { onDestroy, tick, untrack } from "svelte";
   import { lasted, steady } from "./drops.ts";
+  import type { Level } from "./diagnose.ts";
   import { ms } from "./format.ts";
+  import Mark from "./Mark.svelte";
   import { MAX_NAME, tidyName } from "./record.ts";
   import { detailText, type Signal, signalText, signalVerdict } from "./signal.ts";
   import { site } from "./site.ts";
   import type { State } from "./tools.ts";
-  import { answer, checked, ENOUGH, enter, EVERY, GAP, gapText, type KeptWalk, measured, NEW_WALK, packWalk, repliesText, rooms, unpackWalk, type Walk, WALK_KEY, walkVerdict } from "./walk.ts";
+  import { answer, checked, ENOUGH, enter, EVERY, GAP, gapText, type KeptWalk, measured, NEW_WALK, packWalk, repliesText, type Room, rooms, unpackWalk, type Walk, WALK_KEY, walkVerdict } from "./walk.ts";
+  import { handover } from "./wifi.ts";
 
   interface Props {
     /** The Wi-Fi signal from the address; null if it was damaged. */
@@ -26,6 +29,8 @@
   const ROUTER = "By the router";
   const LONGEST = 3_600_000;
   const WAKING = 5000;
+  /** A longer gap in our own clock means that the device slept. */
+  const ASLEEP = 10_000;
   const BARS = 60;
   const SAVE = 5000;
   /** Which page this tab showed last, to go on after a reload. */
@@ -77,6 +82,16 @@
   const choices = $derived([...new Set([ROUTER, ...walk.visits.map((v) => v.room), ...names.filter((n) => n !== "On a cable").slice(0, 6)])]);
   const found = $derived(!on && !away && walk.visits.length ? { rooms: rooms(walk), verdict: walkVerdict(walk) } : null);
 
+  /** Rooms with a visit that was long enough. */
+  const enough = $derived(new Set(sofar.visits.filter((v) => checked({ visits: [v], ways: [] }, v.room) >= ENOUGH).map((v) => v.room)));
+  /** Null if nobody stayed long enough to tell. One bad visit isn't proof. */
+  const level = (r: Room): Level | null => (!r.bad.length ? null : !r.bad.includes(true) ? "Good" : r.bad.length > 1 && !r.bad.includes(false) ? "Poor" : "Fair");
+  const tint = $derived.by(() => {
+    if (!found) return "";
+    const known = found.rooms.map(level).filter((l) => l !== null);
+    if (known.length < 2) return "";
+    return !known.some((l) => l !== "Good") ? "fine" : found.verdict.worst && known.includes("Poor") ? "problem" : "unclear";
+  });
   const signals = $derived(found?.rooms.some((r) => r.signal) ?? false);
 
   function read(): KeptWalk | null {
@@ -106,12 +121,24 @@
   function save(own = false) {
     if (!walk.visits.length || (!own && taken())) return;
     savedAt = clock();
-    try {
-      localStorage.setItem(WALK_KEY, packWalk({ owner: me, on, at: Date.now(), began, walk }));
+    const text = packWalk({ owner: me, on, at: Date.now(), began, walk });
+    const put = () => {
+      localStorage.setItem(WALK_KEY, text);
       sessionStorage.setItem(TAB, me);
       kept = true;
+    };
+    try {
+      put();
     } catch {
       kept = false; // it still works until the page is closed
+      if (!own) return;
+      // If storage is full, another page's walk would stay and seem to have taken over.
+      try {
+        localStorage.removeItem(WALK_KEY);
+        put();
+      } catch {
+        // Nothing can be saved here at all.
+      }
     }
   }
   function forget() {
@@ -148,9 +175,22 @@
       walk = NEW_WALK;
     }
   }
+  /** Keeps a wait that is still going on, up to when this page last looked: the
+   * time that a pause or sleep leaves out only begins now. */
+  function hold() {
+    const at = clock();
+    const until = at - now > ASLEEP ? now : at;
+    if (!asked || until - asked < GAP) return;
+    walk = answer(walk, asked, until);
+    asked = until;
+  }
+  function leave() {
+    hold();
+    save();
+  }
   function seen() {
     if (on) {
-      if (document.hidden) save(); // it may never be shown again
+      if (document.hidden) leave(); // it may never be shown again
       else taken(); // while it was asleep, nobody told it
     }
     hidden = document.hidden;
@@ -218,6 +258,7 @@
   }
   function heard() {
     const at = clock();
+    if (at - now > ASLEEP) return look();
     walk = answer(walk, asked, at);
     recent = [...recent, at - asked].slice(-BARS);
     next = setTimeout(ask, Math.max(0, EVERY - (at - asked)));
@@ -226,6 +267,11 @@
     if (sound) beep();
   }
   function look() {
+    // Nothing was checked while the device slept, so that isn't bad Wi-Fi.
+    if (clock() - now > ASLEEP) {
+      hold();
+      go();
+    }
     now = clock();
     if (now - began > LONGEST) return stop();
     if (now - savedAt > SAVE) save();
@@ -241,7 +287,7 @@
     if (!opened && !walk.visits.some((v) => v.waits.length) && tries >= 3) {
       stop();
       if (!away) forget();
-      problem = "Couldn't connect. The server may be full or restarting, or something is blocking WebSockets. Try again in a minute.";
+      problem = !navigator.onLine ? "This device is offline. Connect it to the Wi-Fi, then start again." : "Couldn't connect. The server may be full or restarting, or something is blocking WebSockets. Try again in a minute.";
     } else connect();
   }
   function hangUp() {
@@ -278,7 +324,7 @@
     if (sound) speaker();
   }
   function stop() {
-    if (asked && clock() - asked >= GAP) walk = answer(walk, asked, clock());
+    hold();
     on = false;
     fresh = true;
     said = "";
@@ -310,8 +356,10 @@
   }
   $effect(() => {
     if (!on) return;
-    if (paused) hangUp(); // that time is left out
-    else go();
+    if (paused) {
+      untrack(hold);
+      hangUp(); // that time is left out
+    } else go();
   });
   const status = $derived(
     !on ? problem
@@ -333,21 +381,25 @@
 </script>
 
 <svelte:document onvisibilitychange={seen} />
-<svelte:window onpagehide={() => on && save()} onstorage={(e) => (e.key === WALK_KEY || e.key === null) && changed()} />
+<svelte:window onpagehide={() => on && leave()} onstorage={(e) => (e.key === WALK_KEY || e.key === null) && changed()} />
 
 <div bind:this={box}>
 
+{#if on}<p class="note">Keep this page in front.</p>
+{:else if !found}
 <p class="note">
-  Walk through your home with this device. Start beside the router, tap each room as you enter it, and stay {ENOUGH / 1000} seconds. It checks for a reply twice a second and uses very little data. Keep this page in front.
+  Find the spots where your Wi-Fi is bad. Start beside the router with this device. Tap each room as you enter it, and stay {ENOUGH / 1000} seconds. The page checks for a reply twice a second, which uses very little data.
 </p>
+{/if}
 <div class="row">
-  <button class="quiet" onclick={() => (on ? stop() : away ? resume(read()) : start())}>{on ? "Finish" : away ? "Go on here" : found ? "Walk again" : "I'm beside the router, start"}</button>
-  <label class="check"><input type="checkbox" bind:checked={sound} onchange={() => sound && speaker()} /> A tick for each reply</label>
+  <button class={["quiet", { go: on ? enough.size > 1 : !found }]} onclick={() => (on ? stop() : away ? resume(read()) : start())}>{on ? "Finish" : away ? "Go on here" : found ? "Walk again" : "I'm beside the router, start"}</button>
+  <label class="check"><input type="checkbox" bind:checked={sound} onchange={() => sound && speaker()} /> Tick at each reply</label>
 </div>
-{#if problem}<p role="status">{problem}</p>{/if}
 {#if away}<p>A walk is under way in another tab, now in “{here}”.</p>{/if}
 {#if site.shortcut}<p class="note">Browsers can't see the Wi-Fi signal, but a shortcut on an iPhone or iPad can. <a href={site.shortcut} target="_blank" rel="noopener">Get the shortcut</a>, then run it in each room. It opens this page and adds the signal to the room you're in.</p>{/if}
+<!-- Always here, so that screen readers hear what appears in it. -->
 <div role="status">
+  {#if problem}<p>{problem}</p>{/if}
   {#if said}<p>{said}</p>{/if}
   {#if alone}
     <div class="verdict">
@@ -355,58 +407,70 @@
       {#each alone.notes as n (n)}<p>{n}</p>{/each}
     </div>
   {/if}
+  {#if found}
+    <div class={["verdict", tint]}>
+      <h3>{found.verdict.headline}</h3>
+      {#each found.verdict.notes as n (n)}<p>{n}</p>{/each}
+    </div>
+  {/if}
 </div>
 
 {#if on}
-  <p class={["now", { bad: waited >= GAP }]}>{status}</p>
-  <svg viewBox="0 0 {BARS * 5} 40" preserveAspectRatio="none" aria-hidden="true">
-    {#each recent as v, i (i)}
-      <rect class={{ bad: v >= GAP }} x={(BARS - recent.length + i) * 5} width="4" y={40 - Math.min(40, 3 + v / 25)} height={Math.min(40, 3 + v / 25)} />
-    {/each}
-  </svg>
-  <p role="status">Now: {here}. {left ? "Stay here for now." : "That's enough here. Go on to the next room, or visit the worst one again."}</p>
-  {#if left}<p class="note">{left} more {left === 1 ? "second" : "seconds"}.</p>{/if}
-  <div class="row rooms">
-    {#each choices as c (c)}<button class="quiet" aria-pressed={c === here} onclick={() => move(c)}>{c}</button>{/each}
+  <div class="live">
+    <p class="here" role="status">Now: {here}. {left ? "Stay here for now." : "That's enough here. Go on to the next room, or visit the worst one again."}</p>
+    <svg class="stay" viewBox="0 0 100 1" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0H{Math.max(0, 100 - (left * 100_000) / ENOUGH)}V1H0z" /></svg>
+    {#if left}<p class="note">{left} more {left === 1 ? "second" : "seconds"}.</p>{/if}
+    <p class={["now", { bad: waited >= GAP }]}>{status}</p>
+    <svg class="replies" viewBox="0 0 {BARS * 5} 40" preserveAspectRatio="none" aria-hidden="true">
+      {#each recent as v, i (i)}
+        <rect class={{ bad: v >= GAP }} x={(BARS - recent.length + i) * 5} width="4" y={40 - Math.min(40, 3 + v / 25)} height={Math.min(40, 3 + v / 25)} />
+      {/each}
+    </svg>
+  </div>
+  <div class="row rooms" role="group" aria-label="The room you're in">
+    {#each choices as c (c)}<button class={["quiet", { done: enough.has(c) }]} aria-pressed={c === here} onclick={() => move(c)}>{c}</button>{/each}
   </div>
   <form class="row" onsubmit={(e) => { e.preventDefault(); move(typed); }}>
-    <label>Another room <input bind:value={typed} maxlength={MAX_NAME} placeholder="Bedroom" autocomplete="off" /></label>
+    <label>Another room <input bind:value={typed} maxlength={MAX_NAME} placeholder="Bedroom" autocomplete="off" enterkeyhint="done" /></label>
     <button class="quiet" type="submit">I'm there</button>
   </form>
 {:else if found}
-  <div class="verdict" role="status">
-    <h3>{found.verdict.headline}</h3>
-    {#each found.verdict.notes as n (n)}<p>{n}</p>{/each}
-  </div>
+  {#if found.verdict.worst}<div class="row"><button class="quiet go" onclick={() => { handover.take(found!.verdict.worst!); oncheck(); }}>Test the speed there with the Wi-Fi check</button></div>{/if}
   <table>
     <thead><tr><th scope="col">Room</th><th scope="col">Replies</th><th scope="col">Longest gap</th>{#if signals}<th scope="col">Signal</th>{/if}</tr></thead>
     <tbody>
-      {#each found.rooms as r (r.room)}<tr><th scope="row">{r.room}</th><td>{repliesText(r)}{r.bad.length ? "" : ", too short to count"}</td><td>{gapText(r)}</td>{#if signals}<td>{r.signal?.rssi != null ? signalText(r.signal.rssi) : "–"}</td>{/if}</tr>{/each}
+      {#each found.rooms as r (r.room)}<tr><th scope="row"><span class="name">{#if level(r)}<Mark level={level(r)!} />{/if}<span>{r.room}</span></span></th><td>{repliesText(r)}{r.bad.length ? "" : ", too short to count"}</td><td>{gapText(r)}</td>{#if signals}<td>{r.signal?.rssi != null ? signalText(r.signal.rssi) : "–"}</td>{/if}</tr>{/each}
       {#each walk.ways as w, i (i)}<tr><th scope="row">{w.from} to {w.to}</th><td>–</td><td>{lasted(w.ms)}</td>{#if signals}<td>–</td>{/if}</tr>{/each}
     </tbody>
   </table>
   <p class="note">Browsers can't see {signals ? "" : "the signal strength or "}which mesh unit is in use, so causes are guesses. {kept ? "This browser keeps this list for an hour, so that a reload doesn't lose it." : "This list is gone when you close the page."}</p>
-  {#if found.verdict.worst}<div class="row"><button class="quiet" onclick={oncheck}>Test the speed there with the Wi-Fi check</button></div>{/if}
 {/if}
 </div>
 
 <style>
   p { max-width: 46rem; overflow-wrap: anywhere; }
   .note, label { font-size: 0.875rem; color: var(--ink-2); }
-  h3 { margin: 0 0 0.25rem; font-size: 1rem; font-weight: 600; }
   .row { display: flex; flex-wrap: wrap; align-items: end; gap: 0.75rem; margin-block: 0.75rem; }
+  .check input { width: 1.1rem; height: 1.1rem; margin: 0; accent-color: var(--accent); }
+  .name { display: flex; align-items: center; gap: 0.5rem; }
+  .name span { min-width: 0; }
   .check { display: inline-flex; align-items: center; gap: 0.4rem; min-height: 2.5rem; }
-  .now { font-size: 1.5rem; font-weight: 600; font-variant-numeric: tabular-nums; }
-  .now.bad { text-decoration: underline 3px var(--poor); text-underline-offset: 0.2em; }
-  svg { display: block; width: 100%; max-width: 46rem; height: 3.5rem; margin-block: 0.5rem; border-bottom: 1px solid var(--axis); }
+  .live { max-width: 46rem; padding: 1rem; border: 1px solid var(--grid); border-radius: 0.875rem; background: var(--page); }
+  .here { font-size: 1.25rem; line-height: 1.35; font-weight: 600; }
+  .stay { height: 0.5rem; margin-block: 0.75rem 0.375rem; border-radius: 1rem; background: var(--grid); }
+  .stay path { fill: var(--accent); }
+  .now { margin-top: 0.75rem; font-variant-numeric: tabular-nums; }
+  .now.bad { font-weight: 600; text-decoration: underline 3px var(--poor); text-underline-offset: 0.2em; }
+  .stay, .replies { display: block; width: 100%; }
+  .replies { height: 3rem; margin-top: 0.375rem; border-bottom: 1px solid var(--axis); }
   rect { fill: var(--download); }
   rect.bad { fill: var(--poor); }
   .rooms button { min-height: 3rem; overflow-wrap: anywhere; }
-  .rooms [aria-pressed="true"] { border: 2px solid var(--ink); font-weight: 600; }
+  .rooms [aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); box-shadow: inset 0 0 0 1px var(--accent); font-weight: 600; }
+  /* Older browsers know only the first. */
+  .rooms .done::after { content: " ✓"; content: " ✓" / ", done"; }
   form label { display: grid; gap: 0.25rem; }
   form input { width: 13rem; min-height: 2.5rem; padding: 0.4rem 0.6rem; font: inherit; font-size: 1rem; color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 0.5rem; }
-  .verdict { max-width: 46rem; margin-block: 0.75rem; padding: 1rem; background: var(--surface); border-radius: 0.75rem; }
-  .verdict p + p { margin-top: 0.5rem; }
   table { width: 100%; max-width: 46rem; margin-block: 0.75rem; border-collapse: collapse; font-variant-numeric: tabular-nums; }
   th, td { padding: 0.35rem 0.4rem; text-align: left; font-weight: 400; border-bottom: 1px solid var(--grid); overflow-wrap: anywhere; }
   th:first-child { padding-left: 0; }

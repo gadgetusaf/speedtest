@@ -1,4 +1,6 @@
 import { median } from "../engine/stats.ts";
+import { alone, type Crowded } from "./crowded.ts";
+import { speed } from "./format.ts";
 import { atLimit } from "./limit.ts";
 import { DIRECTIONS, LOW_SHARE, type Plan } from "./plan.ts";
 import type { SpeedTest } from "./finder.ts";
@@ -21,6 +23,13 @@ export function withoutOwn(watches: Watch[]): { watches: Watch[]; own: Drop[] } 
   return { watches: own.length ? watches.map((w) => ({ ...w, drops: w.drops.filter((d) => !d.offline) })) : watches, own };
 }
 
+/** The tests to judge the line by: a busy server says nothing against the provider.
+ * If all of them ran beside others, there is nothing better than those. */
+export function telling(entries: Entry[], crowded: Crowded): Entry[] {
+  const es = alone(entries, crowded);
+  return es.length ? es : entries;
+}
+
 export interface Line {
   name: string;
   plan: number;
@@ -40,5 +49,17 @@ function sumUp(speeds: (key: keyof Plan) => number[], plan: Plan): Line[] {
       low: plan[key] > 0 ? v.filter((x) => x < plan[key] * LOW_SHARE && !atLimit(x, key)).length : null,
     };
   });
+}
+/** What the tests say about the plan, in a sentence or two; "" without a plan. */
+export function planSummary(lines: Line[], n: number): string {
+  const was = n === 1 ? "was" : "was usually";
+  return lines.flatMap((l, i) => {
+    if (l.low === null) return [];
+    // The line may be faster than what the server can deliver, so a share would mislead.
+    if (atLimit(l.usual, DIRECTIONS[i]!)) return [`${l.name} ${was} at least ${speed(l.usual)} Mbps, about the most this server can deliver.`];
+    const under = `under ${Math.round(LOW_SHARE * 100)}% of it`;
+    const many = n === 1 ? "" : l.low === 0 ? ` No test was ${under}.` : ` ${l.low} of ${n} tests ${l.low === 1 ? "was" : "were"} ${under}.`;
+    return [`${l.name} ${was} ${speed(l.usual)} Mbps, ${Math.round((l.usual / l.plan) * 100)}% of the ${speed(l.plan)} Mbps in the plan.${many}`];
+  }).join(" ");
 }
 export const slowest = (entries: Entry[], n = 10) => entries.toSorted((a, b) => a.result.download - b.result.download).slice(0, n);

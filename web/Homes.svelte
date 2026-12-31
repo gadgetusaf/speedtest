@@ -4,7 +4,7 @@
   import FinderView from "./FinderView.svelte";
   import { dateTime } from "./format.ts";
   import { canPush, isApple, OUTCOME, rename, renew, turnOff, turnOn } from "./homenews.ts";
-  import { changeHomes, deleteHome, getResults, type Home, HomeError, HOMES_KEY, homesNews, loadHomes, look, MAX_HOMES, moodOf, nameOf, NO_NEWS, readKey, type Secrets, secrets, showKey, tidyHomeName, toLink, type Trouble, updateHome, type View } from "./homes.ts";
+  import { changeHomes, clock, deleteHome, getResults, type Home, HomeError, HOMES_KEY, homesNews, loadHomes, look, MAX_HOMES, moodNow, moodOf, nameOf, NO_NEWS, readKey, type Secrets, secrets, showKey, tidyHomeName, toLink, type Trouble, updateHome, type View } from "./homes.ts";
   import { qr } from "./qr.ts";
   import Qr from "./Qr.svelte";
   import type { State } from "./tools.ts";
@@ -21,7 +21,10 @@
   let { incoming = $bindable(), testing, report, show }: Props = $props();
 
   /** What is known about a home since the page was opened. */
-  interface Known { s: Secrets; view?: View; trouble?: Trouble; found?: Found | null; version?: number; unread?: boolean }
+  interface Known {
+    s: Secrets; view?: View; /** When the view came. */ asked?: number; trouble?: Trouble;
+    found?: Found | null; version?: number; unread?: boolean; /** The results didn't get here. */ missed?: boolean;
+  }
   type Step = { at: "list" } | { at: "typing" } | { at: "asking"; key: string; s: Secrets; view?: View; trouble?: Trouble };
   type Panel = "" | "name" | "share" | "remove" | "delete";
 
@@ -29,6 +32,7 @@
   const UNSAVED = "This browser couldn't save that, so it is gone when you close the page.";
   const PERIODS = [{ days: 1, name: "Last day" }, { days: 7, name: "Last 7 days" }, { days: 30, name: "Last 30 days" }, { days: 0, name: "Everything" }];
   const works = typeof crypto.subtle === "object";
+  const canShare = typeof navigator.share === "function";
 
   let homes = $state.raw(read());
   let known = $state.raw<Record<string, Known>>({});
@@ -41,6 +45,13 @@
   let typed = $state("");
   let naming = $state("");
   let busy = $state(false);
+  let looking = false;
+  let search = 0; // raised when someone gives up on one
+  /** The last change couldn't be saved, so what is saved lacks it. */
+  let behind = false;
+  /** The message is new, so it stays in view: what it answers may be far up a long list. */
+  let fresh = $state(false);
+  const FRESH = 8000;
   let box = $state<HTMLDivElement>();
   /** Homes whose messages were checked since the page was opened. */
   const renewed = new Set<string>();
@@ -55,10 +66,12 @@
   /** False if it couldn't be saved. */
   function change(edit: (h: Home[]) => Home[]): boolean {
     try {
-      homes = changeHomes(localStorage, edit);
+      homes = changeHomes(localStorage, edit, behind ? homes : undefined);
+      behind = false;
       return true;
     } catch {
       homes = edit(homes);
+      behind = true;
       return false;
     }
   }
@@ -72,13 +85,15 @@
       const s = known[key]?.s ?? (await secrets(key));
       if (!known[key]) known = { ...known, [key]: { s } };
       const had = known[key]!;
-      const was = had.trouble ? null : had.view && moodOf(had.view);
+      const was = had.trouble ? null : had.view && moodOf(had.view, had.asked); // as it was then
       const view = await look(s, homes.find((h) => h.key === key)?.seen ?? home.seen);
       const mine = homes.find((h) => h.key === key);
       if (!mine) return; // removed meanwhile
       const given = view.name && !view.older.includes("name") ? view.name : mine.given;
-      learn(key, { view, trouble: undefined });
+      learn(key, { view, asked: Date.now(), trouble: undefined });
       change((all) => updateHome(all, key, { seen: view.seen, ...(given && { given }) }));
+      const name = nameOf({ ...mine, given });
+      if (mine.push && name !== nameOf(mine)) void rename(s.id, name).catch(() => {});
       const mood = moodOf(view);
       if (was && was.tone !== mood.tone) message = `${nameOf(mine)}: ${mood.text}.`;
       if (mine.push && !renewed.has(key)) {
@@ -94,24 +109,28 @@
   let asked = 0;
   async function refreshAll() {
     if (!works || testing || document.hidden) return;
-    asked = Date.now();
+    asked = now = Date.now();
     await Promise.all(homes.map(refresh));
     now = Date.now();
     if (openKey) void results(openKey);
   }
+  const getting = new Set<string>();
   /** Only for the home on show, as they can be big. */
   async function results(key: string) {
     const k = known[key];
     const newest = k?.view?.results?.version;
-    if (!k || testing || !newest || newest === k.version) return;
+    if (!k || testing || !newest || newest === k.version || getting.has(key)) return;
+    getting.add(key); // a slow line can take longer than until the next look
     try {
       const got = await getResults(k.s, Math.max(newest, k.view?.state?.results ?? 0, homes.find((h) => h.key === key)?.seen.results ?? 0));
       if (!got) return;
-      learn(key, { version: got.version, found: got.found ?? known[key]?.found, unread: !got.found });
+      learn(key, { version: got.version, found: got.found ?? known[key]?.found, unread: !got.found, missed: false });
       if (got.found) change((all) => updateHome(all, key, { seen: { results: got.version } }));
     } catch (e) {
-      if (!known[key]?.found) learn(key, { unread: true });
+      learn(key, { missed: true });
       if (whyNot(e) === "busy") message = NO_NEWS.busy.text;
+    } finally {
+      getting.delete(key);
     }
   }
 
@@ -146,7 +165,10 @@
   }
 
   async function check(key: string | null) {
-    if (!key) return void (message = "That isn't a whole link or code. A code has 26 letters and numbers.");
+    if (!key) {
+      message = "That isn't a whole link or code. A code has 26 letters and numbers.";
+      return void focusOn("form input");
+    }
     if (homes.some((h) => h.key === key)) {
       typed = "";
       openKey = key;
@@ -155,20 +177,32 @@
     }
     if (homes.length >= MAX_HOMES) return void (message = `This page keeps up to ${MAX_HOMES} homes. Remove one first.`);
     message = "Looking for this home…";
+    looking = true;
+    const mine = ++search;
     const s = await secrets(key);
     typed = "";
     try {
-      go({ at: "asking", key, s, view: await look(s, {}) });
+      const view = await look(s, {});
+      if (mine !== search) return;
+      go({ at: "asking", key, s, view });
     } catch (e) {
+      if (mine !== search) return;
       const trouble = whyNot(e);
       if (trouble === "gone") go({ at: "list" }, "This site has no such home. It was deleted, or the link is wrong.");
       else go({ at: "asking", key, s, trouble });
     }
+    looking = false;
+  }
+  function giveUp() {
+    search++;
+    looking = false;
+    typed = "";
+    go({ at: "list" });
   }
   function add() {
     if (step.at !== "asking") return;
     const { key, s, view, trouble } = step;
-    known = { ...known, [key]: { s, view, trouble } };
+    known = { ...known, [key]: { s, view, trouble, asked: Date.now() } };
     const kept = change((all) => (all.some((h) => h.key === key) ? all : [...all, { key, ...(view?.name && { given: view.name }), seen: view?.seen ?? {} }]));
     openKey = key;
     go({ at: "list" }, kept ? "Home added." : UNSAVED);
@@ -186,12 +220,16 @@
     void focusOn(".add");
   }
   async function remove(home: Home) {
+    busy = true;
+    message = "Removing…"; // telling the site can take a while
     const s = known[home.key]?.s ?? (await secrets(home.key));
     if (home.push) await turnOff(home, s, lastPush(home.key), true);
     forget(home, `${nameOf(home)} was removed from this browser. It is still there for others, and its link still works.`);
+    busy = false;
   }
   async function removeForAll(home: Home) {
     busy = true;
+    message = "Deleting…";
     try {
       const s = known[home.key]?.s ?? (await secrets(home.key));
       await deleteHome(s);
@@ -233,7 +271,16 @@
     }
     busy = false;
   }
+  async function share(url: string) {
+    message = "";
+    try {
+      await navigator.share({ title: "A home on this site", url });
+    } catch (e) {
+      if ((e as Error).name !== "AbortError") message = "Sharing didn't work. Copy the link instead.";
+    }
+  }
   async function copy(text: string) {
+    message = ""; // so that a second press shows too
     try {
       await navigator.clipboard.writeText(text);
       message = "Link copied.";
@@ -242,10 +289,7 @@
     }
   }
 
-  const moods = $derived(new Map(homes.map((h) => {
-    const k = known[h.key];
-    return [h.key, k?.trouble ? NO_NEWS[k.trouble] : k?.view ? moodOf(k.view, now) : null] as const;
-  })));
+  const moods = $derived(new Map(homes.map((h) => [h.key, moodNow(known[h.key], now)] as const)));
   $effect(() => {
     if (incoming === undefined) return;
     const key = incoming;
@@ -258,6 +302,12 @@
       else go({ at: "list" }, "That home's link is damaged. Open it again, or type its code.");
     });
   });
+  $effect(() => {
+    if (!message) return;
+    fresh = true;
+    const timer = setTimeout(() => (fresh = false), FRESH);
+    return () => clearTimeout(timer);
+  });
   // A test takes less than a minute; what was missed comes right after.
   $effect(() => { if (!testing) untrack(() => { if (asked && Date.now() - asked > EVERY_MINUTE) void refreshAll(); }); });
   $effect(() => report({ on: "", news: homesNews(homes.map((h) => ({ name: nameOf(h), mood: moods.get(h.key) ?? null }))), say: message }));
@@ -268,16 +318,24 @@
   });
 </script>
 
-<svelte:window onstorage={(e) => {
+<svelte:window ononline={() => void refreshAll()} onstorage={(e) => {
   if (e.key !== HOMES_KEY && e.key !== null) return;
   const had = new Set(homes.map((h) => h.key));
   homes = read();
+  behind = false;
   if (homes.some((h) => !had.has(h.key))) void refreshAll();
 }} />
 <svelte:document onvisibilitychange={() => { if (Date.now() - asked > 10_000) void refreshAll(); }} />
 
 <div bind:this={box}>
-  <p class="note">See from anywhere how a home's internet is doing. It needs the <a href="https://github.com/gadgetusaf/speedtest#problem-finder">problem finder</a> on a computer there, paired with this site. Pairing makes a link, and you add the home with it here.</p>
+  {#if !homes.length}
+    <p>See from anywhere how a home's internet is doing.</p>
+    <ol>
+      <li>Run the <a href="https://github.com/gadgetusaf/speedtest#problem-finder">problem finder</a> on a computer in that home.</li>
+      <li>Pair it with this site. That makes a link.</li>
+      <li>Add the home here with its link.</li>
+    </ol>
+  {/if}
   {#if !works}
     <p class="note">This needs the site's secure address, starting with https://.</p>
   {:else}
@@ -292,7 +350,7 @@
               <div>
                 <h3>{nameOf(home)}</h3>
                 <p class="mood">{@render sign(mood?.tone ?? "unknown")}<span>{mood?.text ?? "Looking…"}</span></p>
-                {#if mood?.note}<p class="note">{mood.note}</p>{/if}
+                {#if mood?.note}<p class="note">{mood.note}</p>{:else if k?.view}<p class="note">Last news: {clock(k.view.heard, now)}</p>{/if}
               </div>
               <button class={["quiet", { more: isOpen || !openKey }]} aria-expanded={isOpen} onclick={() => toggle(home)}>{isOpen ? "Close" : "Details"}<span class="sr">{" "}of {nameOf(home)}</span></button>
             </div>
@@ -302,23 +360,23 @@
       </ul>
     {/if}
     {#if step.at === "list"}
-      <button class="quiet add" onclick={() => go({ at: "typing" })}>Add a home</button>
+      <button class={homes.length ? "quiet add" : "main add"} onclick={() => go({ at: "typing" })}>Add a home</button>
     {:else if step.at === "typing"}
-      <form onsubmit={(e) => { e.preventDefault(); void check(readKey(typed)); }}>
-        <label>The home's link or code <input bind:value={typed} maxlength="300" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" /></label>
-        <div class="row"><button class="quiet" type="submit">Find the home</button><button class="quiet" type="button" onclick={() => { typed = ""; go({ at: "list" }); }}>Cancel</button></div>
+      <form onsubmit={(e) => { e.preventDefault(); if (!looking) void check(readKey(typed)); }}>
+        <label>The home's link or code <input bind:value={typed} aria-describedby="homes-says" maxlength="300" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" /></label>
+        <div class="row"><button class="main" type="submit">Find the home</button><button class="quiet" type="button" onclick={giveUp}>Cancel</button></div>
       </form>
     {:else}
       {const mood = $derived(step.view ? moodOf(step.view, now) : NO_NEWS[step.trouble ?? "unreachable"])}
       <div class="ask" tabindex="-1" role="group" aria-label="Add this home?">
         <p>Add <b>{step.view?.name || "this home"}</b> to this browser? {mood.text}.</p>
         <p class="note">Its link is then kept here, so everyone who uses this browser can see the home.</p>
-        <div class="row"><button class="quiet" onclick={add}>Add this home</button><button class="quiet" onclick={() => go({ at: "list" }, "Nothing was added.")}>Don't add</button></div>
+        <div class="row"><button class="main" onclick={add}>Add this home</button><button class="quiet" onclick={() => go({ at: "list" }, "Nothing was added.")}>Don't add</button></div>
       </div>
     {/if}
-    {#if homes.length}<p class="note">Backups and "Move to another device" leave homes out, as whoever has a home's link can see and delete it. To see a home on another device, open its link there.</p>{/if}
+    {#if homes.length}<p class="note">To see a home on another device, open its link there. Backups and "Move to another device" leave homes out, as whoever has the link can delete the home.</p>{/if}
   {/if}
-  <p role="status">{message}</p>
+  <p role="status" id="homes-says" class={{ fresh: fresh && message !== "" }}>{message}</p>
 </div>
 
 {#snippet sign(tone: "fine" | "trouble" | "unknown")}
@@ -333,19 +391,23 @@
     {#if k?.view?.older.includes("results")}<p class="line">This site sent older results than it had before, so the latest are missing.</p>{/if}
     {#if k?.view?.damaged.includes("name")}<p class="line">The home's name can't be read.</p>{/if}
     {#if k?.unread}<p class="line">Its latest results can't be read, or this site sent older ones. The finder there may be newer than this page, so reload the page.</p>{/if}
+    {#if k?.missed}<p class="line">Its latest results didn't get here. This page tries again within a minute.</p>{/if}
     {#if k?.found}
       <label class="period">Period <select bind:value={days}>{#each PERIODS as p (p.days)}<option value={p.days}>{p.name}</option>{/each}</select></label>
       <FinderView found={k.found} {days} />
       {#if !since(k.found, days, k.found.made).hours.length}<p class="note">There is nothing from this period.</p>{/if}
-    {:else if !k?.unread}
+    {:else if !k?.unread && !k?.missed}
       <p class="note">{k?.view?.results ? "Getting its results…" : k?.view ? "No results yet. The first come after about an hour." : ""}</p>
     {/if}
+    {#if k?.view?.push && canPush()}
+      <div class="row"><button class="quiet" disabled={busy} aria-pressed={!!home.push} onclick={() => messages(home)}>Messages when this home goes silent{home.push ? ": on" : ""}</button></div>
+    {/if}
     <div class="row">
-      {#if k?.view?.push && canPush()}
-        <button class="quiet" disabled={busy} aria-pressed={!!home.push} onclick={() => messages(home)}>Messages when this home goes silent{home.push ? ": on" : ""}</button>
-      {/if}
       <button class="quiet" aria-expanded={panel === "name"} onclick={() => openPanel("name", home)}>Rename</button>
       <button class="quiet" aria-expanded={panel === "share"} onclick={() => openPanel("share", home)}>Share this home</button>
+    </div>
+    <!-- Apart from the rest, so that no thumb gets here by mistake. -->
+    <div class="row end">
       <button class="quiet" aria-expanded={panel === "remove"} onclick={() => openPanel("remove", home)}>Remove from this browser</button>
       <button class="quiet" aria-expanded={panel === "delete"} onclick={() => openPanel("delete", home)}>Delete this home for everyone</button>
     </div>
@@ -359,7 +421,7 @@
         {#if panel === "name"}
           <form onsubmit={(e) => { e.preventDefault(); saveName(home); }}>
             <label>Name in this browser only <input bind:value={naming} maxlength="80" placeholder={home.given ?? "Home"} autocomplete="off" /></label>
-            <div class="row"><button class="quiet" type="submit">Save name</button><button class="quiet" type="button" onclick={() => closePanel()}>Cancel</button></div>
+            <div class="row"><button class="main" type="submit">Save name</button><button class="quiet" type="button" onclick={() => closePanel()}>Cancel</button></div>
           </form>
         {:else if panel === "share"}
           {const dots = $derived(qr(homeLink(home.key)))}
@@ -367,13 +429,13 @@
           <p class="link">{homeLink(home.key)}</p>
           <p class="note">To type it: {showKey(home.key)}</p>
           {#if dots}<Qr {dots} label="QR code of this home's link" />{/if}
-          <div class="row"><button class="quiet" onclick={() => copy(homeLink(home.key))}>Copy link</button><button class="quiet" onclick={() => closePanel()}>Done</button></div>
+          <div class="row">{#if canShare}<button class="main" onclick={() => share(homeLink(home.key))}>Send link…</button>{/if}<button class={canShare ? "quiet" : "main"} onclick={() => copy(homeLink(home.key))}>Copy link</button><button class="quiet" onclick={() => closePanel()}>Done</button></div>
         {:else if panel === "remove"}
           <p>This browser forgets the link. You need the link to add the home again{home.push ? ", and messages about it stop here" : ""}.</p>
-          <div class="row"><button class="quiet" onclick={() => remove(home)}>Remove</button><button class="quiet" onclick={() => closePanel()}>Keep it</button></div>
+          <div class="row"><button class="quiet" disabled={busy} onclick={() => remove(home)}>Remove</button><button class="quiet" onclick={() => closePanel()}>Keep it</button></div>
         {:else}
           <p>This deletes everything that this site has about {nameOf(home)}, for everyone who looks after it. It can't be undone. The finder there keeps its own results, but has to be paired again.</p>
-          <div class="row"><button class="quiet" disabled={busy} onclick={() => removeForAll(home)}>Delete for everyone</button><button class="quiet" onclick={() => closePanel()}>Keep it</button></div>
+          <div class="row"><button class="quiet danger" disabled={busy} onclick={() => removeForAll(home)}>Delete for everyone</button><button class="quiet" onclick={() => closePanel()}>Keep it</button></div>
         {/if}
       </div>
     {/if}
@@ -385,6 +447,16 @@
   p { max-width: 46rem; }
   .note, label, [role="status"] { font-size: 0.875rem; color: var(--ink-2); }
   [role="status"] { min-height: 1.5em; margin-top: 0.5rem; }
+  .fresh {
+    position: sticky; bottom: 0.5rem; z-index: 1; width: fit-content; padding: 0.5rem 0.875rem; color: var(--ink);
+    background: var(--surface); border: 1px solid var(--axis); border-radius: 0.5rem; overflow-wrap: anywhere;
+  }
+  ol { margin: 0.5rem 0 1rem; padding-left: 1.25rem; }
+  ol li { padding: 0.15rem 0; border: 0; }
+  .main {
+    min-height: 2.75rem; padding: 0.5rem 1.25rem; border: 0; border-radius: 0.5rem; font: inherit; font-weight: 600; cursor: pointer;
+    color: var(--accent-ink); background: var(--accent); box-shadow: inset 0 0 0 1px var(--accent-edge);
+  }
   ul { margin: 0.75rem 0; padding: 0; list-style: none; }
   li { padding-block: 0.75rem; border-top: 1px solid var(--grid); }
   .head { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 0.5rem 1rem; }
@@ -399,6 +471,9 @@
   .details { margin-top: 0.75rem; min-width: 0; }
   .line { margin-block: 0.4rem; }
   .row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin-block: 0.75rem; }
+  .end { padding-top: 0.75rem; border-top: 1px solid var(--grid); }
+  .danger { border: 2px solid var(--poor); font-weight: 600; }
+  [aria-pressed="true"] { border-color: var(--ink); font-weight: 600; }
   .panel, .ask { margin-block: 0.75rem; padding: 0.75rem 1rem; border: 1px solid var(--axis); border-radius: 0.5rem; }
   .link { margin-block: 0.5rem; font: 0.9375rem ui-monospace, monospace; overflow-wrap: anywhere; user-select: all; }
   label { display: grid; gap: 0.4rem; max-width: 28rem; }

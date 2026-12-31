@@ -1,118 +1,198 @@
 # Speed test
 
-Tests download, upload and ping, including ping while the connection is busy.
-Results can be named, compared with your internet plan, repeated on a timer,
-shared as a link or image, exported, backed up and moved to another device. A guided check tells slow Wi-Fi
-from a slow provider, a walk through your home finds bad Wi-Fi spots, two devices can be
-compared, one download alone can be compared with several at once, a drop monitor catches short outages, and a printable report shows when the
-connection is slow. After each test the page gives one answer from all of that: what is wrong, why, and what to try next. You can also watch and guide someone's tests [from afar](#helping-someone-from-afar). It counts the data tests use, and can ask before passing a monthly limit. It can be installed as an app and opens offline
-to saved tests. If you run the site, you can keep a [log of all tests](#test-log) with trends, and
-[block addresses](#block-list); visitors can get [short links](#short-links), and you can [look after other homes](#my-homes). All of that is off at first.
-[docs/wave-13.md](docs/wave-13.md) has the latest plan.
+A speed test you can run yourself. It measures download, upload and ping, also while the
+connection is busy, and then gives one answer: what is wrong, why, and what to try next.
+
+## Start
+
+With Docker, to try it on your own computer or network:
+
+    docker run -d --name speedtest --restart unless-stopped -p 8080:8080 \
+      -v speedtest:/data ghcr.io/gadgetusaf/speedtest -trust-proxy=false
+
+Then open http://localhost:8080. From the source, with Node 24+ and Go 1.27+:
 
     npm install
-    npm start            # http://127.0.0.1:8080
-    npm run dev          # live-reloading page; needs `npm start` running too
-    npm test             # unit tests
-    npm run test:page    # uses the page in Chrome, about 2 min
-    npm run accuracy     # engine vs iperf3 on simulated links, about 50 s; add -- far for distant ones
+    npm start            # http://127.0.0.1:8080, for this computer only
+
+To put it on the internet, use [Compose behind a proxy](#running-it-with-docker) and read
+[what to check first](#before-putting-it-on-the-internet).
+
+| I want to | Go to |
+|---|---|
+| change a setting | [Settings](#settings) |
+| see how busy the server is, or get alerts | [Monitoring](#monitoring) |
+| keep a record of all tests | [Test log](#test-log) |
+| stop someone from testing | [Block list](#block-list) |
+| give visitors short links | [Short links](#short-links) |
+| look after my parents' internet | [My homes](#my-homes), [Helping someone from afar](#helping-someone-from-afar) |
+| update, back up or delete data | [Security updates](#security-updates), [What is kept](#what-is-kept) |
+| find out who is to blame for outages | [Problem finder](#problem-finder) |
+| change the code | [Development](#development), [How it measures](#how-it-measures) |
+
+## What it does
+
+- **Tests** end early once the speed has settled, so most take about 15 seconds. The page also says what a
+  speed gets done, such as how long a big game takes to download.
+- **Results** can be named, compared with your internet plan, repeated on a timer, shared as a link or image,
+  exported, backed up and moved to another device.
+- **Finding the problem:** a guided check tells slow Wi-Fi from a slow provider, a walk through your home finds
+  bad Wi-Fi spots, two devices can be compared, and one download alone can be compared with several at once.
+- **Keeping watch:** a drop monitor catches short outages, and a printable report shows when the connection is slow.
+- **Helping others:** you can watch and guide someone's tests [from afar](#helping-someone-from-afar).
+- **Data:** it counts what tests use, and can ask before passing a monthly limit.
+- **As an app:** it can be installed, and opens offline to saved tests.
+- **For whoever runs the site**, and off at first: a [log of all tests](#test-log) with trends, a
+  [block list](#block-list), [short links](#short-links) and [other homes](#my-homes) to look after.
+
+[docs/wave-14.md](docs/wave-14.md) has the latest changes.
 
 ## Running it with Docker
 
-    docker build -t speedtest .
-    docker run -p 8080:8080 speedtest
+Compose is for a server behind a reverse proxy. It needs `compose.yaml` from this folder, and
+settings in a file called `.env` next to it. All but the first are optional:
 
-Or with Compose, behind a reverse proxy in Docker:
-
-    docker compose pull && docker compose up -d    # the image GitHub built and tested
-    docker compose up -d --build                   # or build it here
-
-Compose joins the Docker network your proxy is on, and stops if there is none by that
-name. `docker network ls` lists yours. If your proxy isn't in Docker, create one with
-`docker network create speedtest`. Put its name in a `.env` file next to `compose.yaml`:
-
-    PROXY_NETWORK=speedtest           # without this: artifacts_netbird
-
-The other settings go in the same file, and are optional:
-
-    BIND_IP=0.0.0.0                   # all of this machine's addresses; 127.0.0.1 for itself only
-    PORT=8080                         # the port on that address
+    PROXY_NETWORK=speedtest           # the Docker network your proxy is on
+    OPERATOR='Example Co'             # who runs the site, for the privacy policy
+    CONTACT=hello@example.com
     DAILY_GB=130                      # stop starting tests after this much data in a day
     MAX_TESTS=10                      # tests at the same time
     TESTS_PER_HOUR=30                 # per visitor
     TRUST_PROXY=true                  # false only if visitors connect without a proxy
-    HIDE_BUSY_PING=true               # if the proxy adds delay under load; see below
-    MAX_DOWNLOAD=930                  # the most this server can deliver, in Mbps; see below
-    MAX_UPLOAD=930
-    SITE_NAME='Example Speed Test'    # instead of "Speed test", up to 40 characters
-    ACCENT='#0a7d4f'                  # the Start button and icon; keep the quotes
-    SIGNAL_SHORTCUT=https://www.icloud.com/shortcuts/...   # see Wi-Fi signal on iPhone
-    STATUS_ADDR=127.0.0.1:9090        # your private status page; see Monitoring
-    IMAGE=ghcr.io/gadgetusaf/speedtest:COMMIT   # to stay on one version, or go back
-    OPERATOR='Example Co'
-    CONTACT=hello@example.com
-    HOSTING='Example Host, Germany'
-    PROXY_LOGS='7 days'               # how long the proxy keeps visitors' addresses
-    LOG_DAYS=90                       # keep a record of each test this long; see Test log
-    LOG_ADDRESSES=full                # or short, or none
-    LOG_MAX_MB=500                    # then the oldest days go first
-    ADMIN_PASSWORD='...'              # for the list of tests and the block list, at least 12 characters
-    SECUREADMIN=1                     # no password on those pages; only behind a proxy with a sign-in
-    LINK_DAYS=30                      # let visitors make short links, kept this long
 
-Point the proxy at `http://speedtest:8080`, or at `BIND_IP` and `PORT` if it isn't
-on that network. The site listens on all addresses unless you set `BIND_IP`. Anyone who
-reaches it without the proxy can fake their address, and so dodge the limits and the block
-list. Set `BIND_IP=127.0.0.1` if the proxy is on that network, or have your host's firewall
-let only the proxy in; Docker's published ports bypass `ufw`.
-What the proxy must do is listed below.
-Set `PROXY_LOGS` to match all of its logs: the privacy policy shows it to visitors.
+Then start it. The same command updates it later, and applies changed settings:
 
-The limits are explained below. With `docker run`, options go after the image name, such as `speedtest -tests-per-hour=60`:
+    docker compose pull && docker compose up -d    # the image GitHub built and tested
+    docker compose up -d --build                   # or build it here
 
-| Option | Default | What it does |
-|---|---|---|
-| `-max-tests` | 10 | Tests at the same time. More than the server's connection can carry gives everyone low results. |
-| `-tests-per-hour` | 30 | Tests per visitor (IPv4 address or IPv6 /64) per hour. Also allows only 3 at once each. |
-| `-daily-gb` | no limit | Stops starting tests after this much data in a UTC day. Without `-data-dir`, restarting resets the count. |
-| `-trust-proxy` | on | Reads visitors' addresses from `X-Forwarded-For`. Use `-trust-proxy=false` if visitors connect without a proxy, or they can fake their address and dodge the limits. |
-| `-hide-busy-ping` | off | Leaves out ping under load, its grade and the advice based on it. |
-| `-max-download`, `-max-upload` | unknown | The most Mbps a visitor can get through this server, proxy included. Results of 90% of that or more then read "at least". To find it, take the best of a few tests from a line that is surely faster, at a quiet time. Rather too high than too low: too low excuses real faults. |
-| `-site-name`, `-accent` | "Speed test", none | The site's name, and the color of the Start button and icon. |
-| `-metrics-addr` | off | Serves the status page and `/metrics` on another port, such as `:9090`. Never make that port public. |
-| `-operator`, `-contact`, `-hosting`, `-proxy-logs` | empty | Fill in the privacy policy at `/privacy`. Without `-proxy-logs`, it says a proxy may keep visitors' addresses. |
-| `-log-days` | 0, off | Keeps a record of each test for up to this many days, at most 400. See [Test log](#test-log). |
-| `-log-addresses` | `full` | What the records keep of visitors' addresses: `full`, `short` (the first part, a /24 or /48) or `none`. |
-| `-log-max-mb` | 500 | The most room for the records. Then the oldest days are deleted first. |
-| `-link-days` | 0, off | Lets visitors make short links to their results, kept for this many days, at most 365. |
-| `-data-dir` | `/data` in Docker, else none | Folder for all that is kept over a restart: totals, block list, short links, test log. |
+**The network.** Compose joins the Docker network your proxy is on, and stops if there is none by that
+name. `docker network ls` lists yours. If your proxy isn't in Docker, create one with
+`docker network create speedtest`.
+
+**The proxy.** Point it at `http://speedtest:8080`, or at `BIND_IP` and `PORT` if it isn't on that network.
+[What it must do](#before-putting-it-on-the-internet) is listed below.
+
+**Keep others out.** The site listens on all addresses unless you set `BIND_IP`. Anyone who reaches it
+without the proxy can fake their address, and so dodge the limits and the block list. Set
+`BIND_IP=127.0.0.1` if the proxy is on that network, or have your host's firewall let only the proxy in;
+Docker's published ports bypass `ufw`.
+
+**Without Compose**, options go after the image name, as in [Start](#start). To build the image yourself:
+
+    docker build -t speedtest .
+    docker run -p 8080:8080 speedtest -trust-proxy=false -tests-per-hour=60
+
+## Settings
+
+Names in capitals go in `.env` for Compose; put values with spaces, `#` or `$` in single quotes. Options with a
+hyphen go after the image name in `docker run`, or after `npm start --`. With a setting that can't work the
+server doesn't start, and `docker compose logs` says why.
+
+### Limits
+
+| In `.env` | Option | Default | What it does |
+|---|---|---|---|
+| `MAX_TESTS` | `-max-tests` | 10 | Tests at the same time. More than the server's connection can carry gives everyone low results. |
+| `TESTS_PER_HOUR` | `-tests-per-hour` | 30 | Tests per visitor (IPv4 address or IPv6 /64) per hour. Also allows only 3 at once each. |
+| `DAILY_GB` | `-daily-gb` | 0 | Stops starting tests after this much data in a UTC day. Without `-data-dir`, restarting resets the count. |
+| `TRUST_PROXY` | `-trust-proxy` | true | Reads visitors' addresses from `X-Forwarded-For`. Use `false` if visitors connect without a proxy, or they can fake their address and dodge the limits. |
 
 `0` turns a limit off. Limits apply when a test starts, never halfway through.
-A test moves about 20 seconds' worth of the visitor's connection: roughly
-250 MB at 100 Mbps each way, and 2.5 GB at a gigabit each way.
+A test moves 10 to 20 seconds' worth of the visitor's connection: roughly
+130 to 260 MB at 100 Mbps each way, and 1.3 to 2.6 GB at a gigabit each way. Each direction
+ends once its speed and ping have held still for 3 seconds, and after 10 seconds at the latest.
 
-Before putting it on the internet:
+### Results and looks
 
-- Set `-daily-gb` if your host charges for traffic, and the three policy options.
-  Have the policy checked if laws such as the GDPR apply to you, above all before you
+| In `.env` | Option | Default | What it does |
+|---|---|---|---|
+| `SITE_NAME` | `-site-name` | Speed test | The site's name, up to 40 characters. |
+| `ACCENT` | `-accent` | blue | The color of the Start button, other main buttons and the icon, such as `'#0a7d4f'`. Keep the quotes. |
+| `HIDE_BUSY_PING` | `-hide-busy-ping` | false | Leaves out ping under load, its grade and the advice based on it. For a [proxy that adds delay](#before-putting-it-on-the-internet). |
+| `MAX_DOWNLOAD`, `MAX_UPLOAD` | `-max-download`, `-max-upload` | 0, unknown | The most Mbps a visitor can get through this server, proxy included. Results of 90% of that or more then read "at least". |
+| `SIGNAL_SHORTCUT` | `-signal-shortcut` | none | The iCloud link of a shortcut for [Wi-Fi signal on iPhone](#wi-fi-signal-on-iphone). |
+
+To find the most your server can deliver, take the best of a few tests from a line that is surely faster,
+at a quiet time. Rather too high than too low: too low excuses real faults.
+
+### Privacy policy
+
+These fill in the policy at `/privacy`.
+
+| In `.env` | Option | Default | What it does |
+|---|---|---|---|
+| `OPERATOR` | `-operator` | empty | Who runs the site. |
+| `CONTACT` | `-contact` | empty | An email or `https://` address. |
+| `HOSTING` | `-hosting` | empty | Hosting company and country, such as `'Example Host, Germany'`. |
+| `PROXY_LOGS` | `-proxy-logs` | empty | How long the proxy keeps visitors' addresses, such as `'7 days'`. Match all of its logs, as visitors see this. Without it, the policy says a proxy may keep them. |
+
+### Owner's pages and what is stored
+
+All off at first.
+
+| In `.env` | Option | Default | What it does |
+|---|---|---|---|
+| `STATUS_ADDR` | `-metrics-addr` | off | Where your private pages and `/metrics` answer: `127.0.0.1:9090` in `.env`, `:9090` as an option. Never make that port public. See [Monitoring](#monitoring). |
+| `ADMIN_PASSWORD` | none, see below | none | For all of those but the status page and `/metrics`. At least 12 characters. |
+| `SECUREADMIN` | none, see below | off | `1` takes that password off. Only behind a proxy with a sign-in; [read this first](#monitoring). |
+| `LOG_DAYS` | `-log-days` | 0, off | Keeps a record of each test for up to this many days, at most 400. See [Test log](#test-log). |
+| `LOG_ADDRESSES` | `-log-addresses` | full | What the records keep of visitors' addresses: `full`, `short` (the first part, a /24 or /48) or `none`. |
+| `LOG_MAX_MB` | `-log-max-mb` | 500 | The most room for the records. Then the oldest days are deleted first. |
+| `LINK_DAYS` | `-link-days` | 0, off | Lets visitors make [short links](#short-links) to their results, kept for this many days, at most 365. |
+| `HOMES` | `-homes` | 0, off | The most [homes](#my-homes) that can be watched here, up to 100. |
+
+`ADMIN_PASSWORD` and `SECUREADMIN` are environment variables and not options, as options show in the list of
+running programs. With `docker run`, your pages need a port and a password:
+
+    docker run -d --name speedtest --restart unless-stopped -p 8080:8080 -p 127.0.0.1:9090:9090 \
+      -v speedtest:/data -e ADMIN_PASSWORD='...' \
+      ghcr.io/gadgetusaf/speedtest -trust-proxy=false -metrics-addr=:9090
+
+### Addresses and folders
+
+| In `.env` | Option | Default | What it does |
+|---|---|---|---|
+| `PROXY_NETWORK` | none | `artifacts_netbird` | The Docker network the proxy is on. |
+| `BIND_IP` | none | `0.0.0.0` | Where the site listens: all of this machine's IPv4 addresses, or `127.0.0.1` for itself only. |
+| `PORT` | none | 8080 | The port on that address. |
+| `IMAGE` | none | `ghcr.io/gadgetusaf/speedtest:latest` | With a commit's full number instead of `latest`, stays on one version, or goes back. |
+| none | `-addr` | `127.0.0.1:8080`, all addresses in Docker | Where the server listens. |
+| none | `-data-dir` | `/data` in Docker, else none | Folder for all that is [kept over a restart](#what-is-kept). The test log, short links and homes need it. |
+
+## Before putting it on the internet
+
+**You**
+
+- Set `DAILY_GB` if your host charges for traffic, and the three policy settings `OPERATOR`, `CONTACT` and
+  `HOSTING`. Have the policy checked if laws such as the GDPR apply to you, above all before you
   turn on the test log.
-- The site needs HTTPS for sharing and copying links. The proxy that provides it
-  must use HTTP/1.1 towards browsers or let WebSockets through, because HTTP/2
-  squeezes the test's five connections into one. It must also pass data on as it
-  arrives, not store it first.
-- Let visitors reach the server only through that proxy, which must add their
-  address to `X-Forwarded-For`. If it runs on the same machine, publish the port
-  with `-p 127.0.0.1:8080:8080`. Only the last address is read, so a second proxy
+- Let visitors reach the server only through the proxy. If it runs on the same machine, publish the port
+  with `-p 127.0.0.1:8080:8080`, or `BIND_IP=127.0.0.1` in Compose.
+
+**The proxy**
+
+- It must provide HTTPS. Sharing, copying links, moving history to another device, My homes and helping someone
+  need it.
+- It must use HTTP/1.1 towards browsers or let WebSockets through, because HTTP/2
+  squeezes the test's five connections into one. The drop monitor and helping someone always need WebSockets.
+- It must pass data on as it arrives, not store it first.
+- It must add visitors' addresses to `X-Forwarded-For`. Only the last address is read, so a second proxy
   in front, such as Cloudflare, would be mistaken for the visitor.
+- It must accept 4 MiB uploads (nginx allows 1 MB unless told otherwise). With 16 MiB, uploads from
+  far away read more exactly.
+- For moving history, it must let a request wait 20 seconds for its answer, as they normally do.
 - Some proxies add delay of their own when busy, which the page would blame on the
   visitor's connection. NetBird's added over 100 ms here. To check, compare `ping`
-  to the server with the page's busy ping. If they differ a lot, use `-hide-busy-ping`.
-- The proxy must accept 4 MiB uploads (nginx allows 1 MB unless told otherwise).
-- Moving history to another device needs HTTPS, and a proxy that lets a request wait 20
-  seconds for its answer, as they normally do.
-- Without a proxy, check that visitors have different addresses inside the container. Docker
+  to the server with the page's busy ping. If they differ a lot, use `HIDE_BUSY_PING=true`.
+
+**Without a proxy**
+
+- Set `TRUST_PROXY=false`.
+- Check that visitors have different addresses inside the container. Docker
   Desktop hides them, and so can IPv6; then everyone shares one hourly limit. On
   Linux, `--network host` avoids this and is also fastest.
+
+## Looking after the site
 
 ### Security updates
 
@@ -126,8 +206,9 @@ button to turn it back on.
 
 ### Monitoring
 
-With `STATUS_ADDR` set, a status page shows tests, data used and refusals, since the
-last restart and since counting began. It has no password. The safest address is `127.0.0.1:9090`, opened
+With [`STATUS_ADDR`](#owners-pages-and-what-is-stored) set, a status page shows tests, data used and refusals, since the
+last restart and since counting began. It has no password. The test log, block list, short links and homes are at the same address, behind
+`ADMIN_PASSWORD`. The safest address is `127.0.0.1:9090`, opened
 from your computer with
 
     ssh -L 9090:127.0.0.1:9090 you@your-server      # then open http://127.0.0.1:9090
@@ -202,7 +283,7 @@ until you delete them, at `/names`.
 
 With `ADMIN_PASSWORD` and `STATUS_ADDR` set, `/blocks` on the status page's address blocks an address or range for
 1 to 365 days. The test log isn't needed. Blocked visitors can read the page, but can't run tests, watch for drops,
-move their history or make short links. The privacy policy then says that you may save blocked addresses.
+move their history, make short links, help someone or use My homes. The privacy policy then says that you may save blocked addresses.
 
 - Many homes can share one address, and one block then stops them all.
 - If the proxy doesn't pass on visitors' addresses, everybody looks the same, and one block stops everybody.
@@ -221,10 +302,11 @@ the status page's address. The long link still works for ever and stores nothing
 Look after other homes from this page, such as your parents', with a problem finder in each. In `.env`:
 
     HOMES=5                           # at most 100; 0 is off
-    ADMIN_PASSWORD='...'              # needed, at least 12 characters
+    STATUS_ADDR=127.0.0.1:9090        # for the page that makes invitations
+    ADMIN_PASSWORD='...'              # needed, at least 12 characters, unless SECUREADMIN is on
     CONTACT=hello@example.com         # needed for messages when a home goes silent
 
-Open Homes on the private page and make an invitation. It works once, for 7 days. At that home, run
+Open `/homes` on the status page's address and make an invitation. It works once, for 7 days. At that home, run
 
     ./finder pair -site=https://speedtest.example.com -invite=CODE -name="Mum's place"
 
@@ -261,7 +343,7 @@ Without the setting the page doesn't mention it. The values stay in the browser.
 
 ### What is kept
 
-Everything is in the Docker volume `data`, which `docker compose down` keeps and `docker compose down -v` deletes:
+With Compose, everything is in the Docker volume `data`, which `docker compose down` keeps and `docker compose down -v` deletes:
 
 | File | Holds | Until |
 |---|---|---|
@@ -271,9 +353,11 @@ Everything is in the Docker volume `data`, which `docker compose down` keeps and
 | `tests-*.jsonl` | the test log | `LOG_DAYS` |
 | `names.json` | names and notes | you delete them; notes with their test |
 | `homes/` | each home's encrypted results and state, and the devices that get messages | the home is deleted, or silent for 90 days |
+| `homes/invites.json` | open invitations, without their codes | used, canceled or 7 days old |
 | `homes/push-key.json` | this site's key for sending messages to browsers | you delete it; then messages have to be turned on again |
 
-With `docker run`, add `-v speedtest:/data` and, for the owner's pages, `-e ADMIN_PASSWORD=...`. To copy the files out:
+With `docker run`, it is in the volume that you give with `-v speedtest:/data`; without one, it goes with the
+container. To copy the files out:
 
     docker compose cp speedtest:/data ./speedtest-backup
 
@@ -285,6 +369,8 @@ The time limits don't reach copies, so delete those yourself. A file that can't 
 A separate program for a computer at home that is always on. It checks the router, the
 provider, the internet and name lookups, and says which one failed. Its results can be
 opened on the speed test page, which adds the provider's outages to the report.
+
+### Installing it
 
 On a Mac or Linux, in a terminal. The first line is for a Mac with an Apple processor;
 instead of `macos-arm64` it can be `macos-intel`, `linux-amd64`, `linux-arm64` or
@@ -300,7 +386,9 @@ On Windows, in PowerShell:
     curl.exe -fL -o finder.exe https://github.com/gadgetusaf/speedtest/releases/download/finder/finder-windows-amd64.exe
     .\finder.exe install
 
-Then `./finder report` prints what it found, and `./finder export` writes the file to open on the
+For Windows on an Arm processor, it is `finder-windows-arm64.exe`. On Windows it runs while you are logged in.
+
+Then `./finder report` prints what it found in the last 30 days (`-days=90` for all), and `./finder export` writes the file to open on the
 page. On Linux both need `sudo`. `uninstall` removes it and keeps the results. Installing
 again with a newer download updates it; repeat any options.
 
@@ -313,6 +401,8 @@ the home network, so use the program there.
     docker exec finder /finder report
     docker exec finder /finder export -o - > finder-results.json
 
+### What it can tell
+
 It also says in which hours pings got lost or slow, and where: at home, on the line or
 beyond. To see where delay builds up while the connection is busy, run `./finder lag` and
 start a speed test when it says so. It takes a minute, and works without installing.
@@ -320,6 +410,8 @@ start a speed test when it says so. It takes a minute, and works without install
 After a day it also says if your usual name service is much slower than Cloudflare's, Google's
 or Quad9's, and when name lookups fail, if one of those still worked. Changing it isn't free:
 ad blockers, parental controls and company networks often work through the usual one.
+
+### Speed tests
 
 It can also test your speed at random moments, and tell whether slow hours were your own use:
 
@@ -332,6 +424,8 @@ It can also test your speed at random moments, and tell whether slow hours were 
 - Many routers count their traffic and tell it over UPnP. If yours does, the finder reads the totals
   every 10 seconds and changes nothing. If it doesn't, the report leaves this out. `-no-router` turns it off.
 - `./finder check` says whether your router counts. This hasn't been tried with many routers yet.
+
+### Tests inside your home
 
 To find out whether Wi-Fi or the internet line is the limit, test inside your home:
 
@@ -346,6 +440,8 @@ and compare rooms. `-home` with `run` or `install` keeps the page open, and `-po
 - Only devices in your home that have the link can use it. The link isn't encrypted on its way, so
   someone who can listen in on your network could use it too, to run tests.
 - The line tests count towards `-monthly-gb`, and there are at most four an hour.
+
+### Alerts
 
 To get a message after an outage, set up alerts. They work with [ntfy](https://ntfy.sh), Slack,
 Discord and Home Assistant; other addresses get plain text:
@@ -370,7 +466,7 @@ It asks for the address, sends a test message, and a running finder uses it with
 - The service learns your home's internet address and when the internet was out. Messages don't
   contain names or addresses.
 
-Some things to know about the finder:
+### Good to know
 
 - Slow pings on the line often come from big downloads or uploads at home. Unless your router counts
   its traffic, the finder can't see those, so they don't prove a fault of the provider. Lost pings
@@ -398,13 +494,20 @@ Some things to know about the finder:
 Needs Go 1.27+ and Node 24+. `accuracy` also needs iperf3 and Chrome
 (set `CHROME` to its binary if it isn't in the usual macOS location).
 
-Accuracy sets are `basic`, `fast` (gigabit and up), `bloat` (links that queue
+    npm start            # http://127.0.0.1:8080
+    npm run dev          # live-reloading page; needs `npm start` running too
+    npm test             # unit tests of the page, engine and server
+    npm run test:page    # uses the page in Chrome, about 2 min
+    npm run accuracy     # engine vs iperf3 on simulated links, about 50 s; add -- far for distant ones
+
+Accuracy sets are `basic`, `fast` (gigabit and up), `far` (distant servers), `bloat` (links that queue
 data, so ping under load has a known answer), `rough` (unstable links) and `http2`
 (through an HTTP/2 proxy, Chrome only).
 Run them one at a time: a busy computer inflates ping and can lower speeds.
 Browsers are `chrome`, `firefox` and `simulator` (iPhone Safari; boot one first):
 
     npm run accuracy -- fast simulator
+    npm run accuracy -- basic chrome full    # tests that never end early
 
 To test from another device, run `go run . -bench -addr 0.0.0.0:8080` in
 `server/` after a build, open `/bench` on that device, and the result is logged
@@ -442,15 +545,16 @@ and where they come from are at the top of the file.
 
 ## How it measures
 
-
-- 5 parallel HTTP/1.1 connections, 2 s warm-up discarded, then an 8 s average.
+- 5 parallel HTTP/1.1 connections, 2 s warm-up discarded, then an average over 3 to 8 s:
+  it ends once the speed and ping have settled.
 - If the browser reaches the site over HTTP/2 or 3, requests would all share one
   connection, so the data goes over WebSockets instead: each has its own. If a
   proxy blocks those, the test shares one connection and the page says so.
 - Download is counted in the browser as bytes arrive.
 - Upload is counted on the server as bytes arrive, and each ping brings the
   count back. It is sent in 4 MB pieces because Safari loads each piece into
-  memory first.
+  memory first, and in up to 16 MB where answers take long. To a server 80 ms or more away it goes over WebSockets if they get
+  through, as waiting for each piece's answer reads low there.
 - Ping is the median of 20 requests on a warm connection, then measured again
   during each transfer. Jitter is the typical distance from the median; pings
   far above it are counted as spikes instead.

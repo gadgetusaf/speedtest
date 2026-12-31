@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"cmp"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -19,6 +20,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -34,9 +36,45 @@ const (
 //go:embed admin.html
 var adminHTML string
 var adminPages = template.Must(template.New("admin").Funcs(template.FuncMap{
-	"size": size, "browser": browserName, "num": num, "when": func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04:05") },
+	"size": smallSize, "lasted": lasted, "browser": browserName, "num": num, "when": func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04:05") },
 	"curve": curveLine, "reason": func(s string) string { return refusalNames[s] },
+	"ending": func(s string) string { return endings[s] }, "mood": mood,
 }).Parse(adminHTML))
+
+// pageNames has each page's title and the part of the menu it belongs to.
+var pageNames = map[string][2]string{
+	"list": {"Tests", "tests"}, "one": {"One record", "tests"}, "delete": {"Delete?", "tests"}, "deleted": {"Deleted", "tests"},
+	"trends": {"Trends", "trends"}, "names": {"Names", "names"}, "blocks": {"Blocked addresses", "blocks"}, "links": {"Short links", "links"},
+	"homes": {"Homes", "homes"}, "home": {"Delete this home?", "homes"}, "problem": {"That didn't work", ""},
+}
+
+// endings explains the words for how a test ended.
+var endings = map[string]string{
+	endNoResult: "It ran to the end, but the page didn't send its result.",
+	endCompared: "It compared a single download with several. Those speeds stay on the visitor's page.",
+	endStopped:  "The visitor stopped it.",
+	endLost:     "The visitor's browser went away without a word.",
+	endRestart:  "The server restarted during it.",
+}
+
+// mood is the color of the mark beside that word.
+func mood(end string) string {
+	switch end {
+	case endFinished:
+		return "good"
+	case endFailed, endLost:
+		return "poor"
+	}
+	return ""
+}
+
+// doneTexts say that a form did its work. Only its key is in the address.
+var doneTexts = map[string]string{
+	"note": "Note saved.", "no-note": "Note deleted.", "name": "Name saved.", "no-name": "Name deleted.",
+	"block": "Blocked.", "no-block": "Unblocked.", "link": "Short link deleted.", "invite": "Unused invitations canceled.", "home": "Home deleted.",
+}
+
+func doneText(r *http.Request) string { return doneTexts[r.URL.Query().Get("done")] }
 
 type admin struct {
 	log      *testLog // nil if tests aren't logged; then there are no names either
@@ -54,6 +92,26 @@ type admin struct {
 
 func newAdmin(c Config, password string) *admin {
 	return &admin{log: c.Log, names: c.Names, blocks: c.Blocks, links: c.Links, homes: c.Homes, name: c.SiteName, open: c.OpenAdmin, password: sha256.Sum256([]byte(password)), wrong: make(chan struct{}, 5), pause: time.Second, search: make(chan struct{}, 1)}
+}
+
+// turn waits for a search that is still running. It says no if the browser has gone
+// by then, so that reloading a slow page doesn't line up searches nobody waits for.
+// Give the turn back before answering, or a slow phone holds up the next search.
+func (a *admin) turn(w http.ResponseWriter, r *http.Request) (done func(), ok bool) {
+	patient(w)
+	select {
+	case a.search <- struct{}{}:
+		patient(w)
+		return sync.OnceFunc(func() { <-a.search }), true
+	case <-r.Context().Done():
+		return nil, false
+	}
+}
+
+// read is the log's own, but stops when nobody waits for the answer any more.
+func (a *admin) read(r *http.Request, day string, each func(record) bool) error {
+	err := a.log.read(day, func(x record) bool { return r.Context().Err() == nil && each(x) })
+	return cmp.Or(err, r.Context().Err())
 }
 
 func (a *admin) handler() http.Handler {
@@ -132,11 +190,30 @@ type filter struct {
 	named                                         []netip.Prefix // if the address is a name instead
 }
 
+// ends are all the ways a test can end.
+var ends = []string{endFinished, endNoResult, endCompared, endStopped, endFailed, endLost, endRestart}
+
+// decimal understands 12,5 as well: many phones offer no point. 1,000 stays an error,
+// as nobody can tell what was meant.
+func decimal(s string) (float64, error) {
+	if i := strings.IndexByte(s, ','); i > 0 && len(s)-i <= 3 {
+		s = s[:i] + "." + s[i+1:]
+	}
+	return strconv.ParseFloat(s, 64)
+}
+
 func readFilter(q url.Values, now time.Time) (filter, error) {
 	f := filter{Kind: q.Get("kind"), From: q.Get("from"), To: q.Get("to"), Address: strings.TrimSpace(q.Get("address")),
 		End: q.Get("end"), Browser: strings.TrimSpace(q.Get("browser")), Slower: strings.TrimSpace(q.Get("slower"))}
 	if f.Kind == "" {
 		f.Kind = kindTest
+	}
+	// The form would show another choice than the one that was searched for.
+	if f.Kind != kindTest && f.Kind != kindRefused && f.Kind != kindMonitor {
+		return f, errors.New("there is no such kind of record")
+	}
+	if f.End != "" && !slices.Contains(ends, f.End) {
+		return f, errors.New("tests don't end that way")
 	}
 	if f.To == "" {
 		f.To = now.UTC().Format(time.DateOnly)
@@ -155,7 +232,7 @@ func readFilter(q url.Values, now time.Time) (filter, error) {
 		return f, errors.New("the first day is after the last")
 	}
 	if f.Slower != "" {
-		if f.slower, err = strconv.ParseFloat(f.Slower, 64); err != nil || !(f.slower > 0) {
+		if f.slower, err = decimal(f.Slower); err != nil || !(f.slower > 0) {
 			return f, errors.New("“slower than” must be a speed in Mbps")
 		}
 	}
@@ -213,6 +290,33 @@ type row struct {
 	Named, Note string
 }
 
+// span is a link to the last days, so that nobody has to type dates.
+type span struct {
+	Text, Link string
+	On         bool
+}
+
+func (a *admin) spans(path string, q url.Values, f filter, now time.Time) (all []span) {
+	today := now.UTC().Format(time.DateOnly)
+	for _, n := range []int{1, 7, 30, a.log.days} {
+		if n > a.log.days || slices.ContainsFunc(all, func(s span) bool { return s.Text == lastDays(n) }) {
+			continue
+		}
+		from := now.UTC().AddDate(0, 0, 1-n).Format(time.DateOnly)
+		q.Set("from", from)
+		q.Set("to", today)
+		all = append(all, span{lastDays(n), path + "?" + q.Encode(), f.From == from && f.To == today})
+	}
+	return all
+}
+
+func lastDays(n int) string {
+	if n == 1 {
+		return "Today"
+	}
+	return fmt.Sprintf("Last %d days", n)
+}
+
 type dayBar struct {
 	Day           string
 	Count         int
@@ -227,6 +331,7 @@ func (a *admin) HasHomes() bool  { return a.homes != nil }
 
 func (a *admin) show(w http.ResponseWriter, status int, page string, v map[string]any) {
 	v["Name"], v["Site"] = a.name, a
+	v["Title"], v["At"] = pageNames[page][0], pageNames[page][1]
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	adminPages.ExecuteTemplate(w, page, v)
@@ -241,6 +346,11 @@ func (a *admin) filter(w http.ResponseWriter, r *http.Request) (filter, bool) {
 	if err != nil {
 		a.problem(w, http.StatusBadRequest, "That search doesn't work: "+err.Error()+".")
 	}
+	return a.byName(f), err == nil
+}
+
+// byName finds the ranges if a name was given instead of an address.
+func (a *admin) byName(f filter) filter {
 	if !f.network.IsValid() && f.Address != "" {
 		for _, n := range a.names.ranges() {
 			if strings.EqualFold(n.Name, f.Address) {
@@ -248,12 +358,45 @@ func (a *admin) filter(w http.ResponseWriter, r *http.Request) (filter, bool) {
 			}
 		}
 	}
-	return f, err == nil
+	return f
 }
 
-// patient allows for a large log. The port's own limit is meant for small pages.
+// hint says why an address can't find anything, whatever the days.
+func (a *admin) hint(f filter) string {
+	if f.Address == "" || f.Address == "unknown" || len(f.named) > 0 {
+		return ""
+	}
+	if !f.network.IsValid() {
+		return "“" + f.Address + "” isn't an address, a range or a name you gave."
+	}
+	if a.log.form == "short" {
+		if kept := networkOf(f.Address); kept != f.network.String() {
+			return "This log keeps only the first part of an address. Search for " + kept + " instead."
+		}
+	}
+	return ""
+}
+
+// patient allows for a large log. The port's own limits are meant for small pages.
+// The one for reading counts too: when it passes, the server takes the browser for gone.
 func patient(w http.ResponseWriter) {
-	http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Minute))
+	c, end := http.NewResponseController(w), time.Now().Add(5*time.Minute)
+	c.SetReadDeadline(end)
+	c.SetWriteDeadline(end)
+}
+
+// patientWriter gives a large file more time for as long as it moves.
+type patientWriter struct {
+	http.ResponseWriter
+	next time.Time
+}
+
+func (p *patientWriter) Write(b []byte) (int, error) {
+	if now := time.Now(); now.After(p.next) {
+		patient(p.ResponseWriter)
+		p.next = now.Add(time.Minute)
+	}
+	return p.ResponseWriter.Write(b)
 }
 
 func (a *admin) list(w http.ResponseWriter, r *http.Request) {
@@ -263,19 +406,21 @@ func (a *admin) list(w http.ResponseWriter, r *http.Request) {
 	}
 	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
 	page = min(max(page, 1), maxPages)
-	patient(w)
-	a.search <- struct{}{}
-	defer func() { <-a.search }()
+	done, ok := a.turn(w, r)
+	if !ok {
+		return
+	}
+	defer done()
 
-	total, finished := 0, 0
+	total, finished, passed := 0, 0, 0 // passed: on this page or a newer one
 	visitors := map[string]struct{}{}
 	var down, up, ping []float64
 	var rows []record // newest first
 	counts := map[string]int{}
 	for _, day := range a.log.between(f.From, f.To) {
-		want := max(0, page*perPage-len(rows))
+		want := max(0, page*perPage-passed)
 		var last []record // the day's newest, oldest first
-		err := a.log.read(day, func(x record) bool {
+		err := a.read(r, day, func(x record) bool {
 			if !f.match(x) {
 				return true
 			}
@@ -286,6 +431,8 @@ func (a *admin) list(w http.ResponseWriter, r *http.Request) {
 			}
 			if x.Result != nil {
 				finished++
+			}
+			if x.Result != nil && !x.Doubtful() { // made-up speeds aren't typical
 				down, up, ping = append(down, *x.Result.Download), append(up, *x.Result.Upload), append(ping, x.Result.Ping.Median)
 			}
 			if want > 0 {
@@ -301,9 +448,10 @@ func (a *admin) list(w http.ResponseWriter, r *http.Request) {
 		}
 		last = last[max(0, len(last)-want):]
 		slices.Reverse(last)
-		rows = append(rows, last...)
+		rows = append(rows, last[min(len(last), max(0, (page-1)*perPage-passed)):]...)
+		passed += len(last)
 	}
-	rows = rows[min(len(rows), (page-1)*perPage):]
+	done()
 
 	namer, shown := a.names.namer(), make([]row, len(rows))
 	for i, x := range rows {
@@ -317,20 +465,26 @@ func (a *admin) list(w http.ResponseWriter, r *http.Request) {
 		}
 		return path + "?" + q.Encode()
 	}
+	pages := min(max(1, (total+perPage-1)/perPage), maxPages)
 	v := map[string]any{
-		"F": f, "Rows": shown, "Total": total, "Finished": finished, "Visitors": len(visitors), "Addresses": a.log.form,
+		"F": f, "Hint": a.hint(f), "Counted": len(down), "Rows": shown, "Total": total, "Finished": finished, "Visitors": len(visitors), "Addresses": a.log.form,
 		"Down": median(down), "Up": median(up), "Ping": median(ping), "Page": page,
+		"Pages": pages, "Spans": a.spans("/tests", f.query(), f, time.Now()),
+		"More": f.Browser != "" || f.End != "" || f.Slower != "", "CanDelete": f.Address != "" && len(f.named) == 0,
 		"Csv": link("/tests.csv", 1), "Jsonl": link("/tests.jsonl", 1),
-		"Ends": []string{endFinished, endNoResult, endCompared, endStopped, endFailed, endLost, endRestart},
+		"Ends": ends,
 	}
 	if page > 1 {
-		v["Newer"] = link("/tests", page-1)
+		v["Newer"] = link("/tests", min(page-1, pages)) // not through empty pages one by one
 	}
 	if total > page*perPage && page < maxPages {
 		v["Older"] = link("/tests", page+1)
 	}
-	if bars, most := dayBars(f, counts); most > 0 && len(bars) > 1 {
-		v["Bars"], v["Most"], v["Middle"] = bars, most, bars[len(bars)/2].Day
+	// Days that are no longer kept, or are yet to come, aren't days without tests.
+	kept := f
+	kept.From, kept.To = max(f.From, a.log.oldest(time.Now())), min(f.To, time.Now().UTC().Format(time.DateOnly))
+	if bars, most := dayBars(kept, counts); most > 0 && len(bars) > 1 {
+		v["Bars"], v["Most"], v["First"], v["Middle"], v["Last"] = bars, most, bars[0].Day, bars[len(bars)/2].Day, kept.To
 	}
 	a.show(w, http.StatusOK, "list", v)
 }
@@ -363,26 +517,39 @@ func dayBars(f filter, counts map[string]int) (bars []dayBar, most int) {
 	return bars, most
 }
 
-func (a *admin) find(id string) (found record, ok bool, err error) {
+// find decodes only days that have the ID somewhere, which is many times faster.
+func (a *admin) find(r *http.Request, id string) (found record, ok bool, err error) {
 	for _, day := range a.log.between("", "9") {
-		err = errors.Join(err, a.log.read(day, func(r record) bool {
-			if r.ID == id {
-				found, ok = r, true
-			}
-			return !ok
-		}))
+		here := false
+		bad := readLines(a.log.path(day), func(line []byte) (bool, error) {
+			here = bytes.Contains(line, []byte(id))
+			return !here, r.Context().Err()
+		})
+		if bad == nil && here {
+			bad = a.read(r, day, func(x record) bool {
+				if x.ID == id {
+					found, ok = x, true
+				}
+				return !ok
+			})
+		}
 		if ok {
 			return found, true, nil
+		}
+		if err = errors.Join(err, bad); r.Context().Err() != nil {
+			break
 		}
 	}
 	return found, false, err
 }
 
 func (a *admin) one(w http.ResponseWriter, r *http.Request) {
-	patient(w)
-	a.search <- struct{}{}
-	x, ok, err := a.find(r.PathValue("id"))
-	<-a.search
+	done, ok := a.turn(w, r)
+	if !ok {
+		return
+	}
+	x, ok, err := a.find(r, r.PathValue("id"))
+	done()
 	switch {
 	case err != nil:
 		a.problem(w, http.StatusInternalServerError, "The log couldn't be read: "+err.Error())
@@ -397,7 +564,7 @@ func (a *admin) one(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		a.show(w, http.StatusOK, "one", map[string]any{"R": x, "Top": top, "Doubtful": x.Doubtful(), "Named": a.names.namer()(x.Address), "Note": a.names.note(x.ID)})
+		a.show(w, http.StatusOK, "one", map[string]any{"R": x, "Top": top, "Doubtful": x.Doubtful(), "Named": a.names.namer()(x.Address), "Note": a.names.note(x.ID), "Done": doneText(r)})
 	}
 }
 
@@ -410,13 +577,14 @@ func (a *admin) export(w http.ResponseWriter, r *http.Request, kind, name string
 	patient(w)
 	w.Header().Set("Content-Type", kind)
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="tests-%s-to-%s.%s"`, f.From, f.To, name))
-	out := bufio.NewWriter(w)
+	out := bufio.NewWriter(&patientWriter{ResponseWriter: w})
 	put := each(out)
 	days := a.log.between(f.From, f.To)
 	slices.Reverse(days)
 	for _, day := range days {
+		patient(w) // even if nothing in it matches
 		var failed error
-		err := a.log.read(day, func(x record) bool {
+		err := a.read(r, day, func(x record) bool {
 			if f.match(x) {
 				failed = put(x)
 			}
@@ -496,12 +664,14 @@ func (a *admin) askDelete(w http.ResponseWriter, r *http.Request) {
 		a.problem(w, http.StatusBadRequest, "Nothing was chosen to delete.")
 		return
 	}
-	patient(w)
-	a.search <- struct{}{}
-	defer func() { <-a.search }()
+	done, ok := a.turn(w, r)
+	if !ok {
+		return
+	}
+	defer done()
 	n := 0
 	for _, day := range a.log.between("", "9") {
-		if err := a.log.read(day, func(x record) bool {
+		if err := a.read(r, day, func(x record) bool {
 			if match(x) {
 				n++
 			}
@@ -511,6 +681,7 @@ func (a *admin) askDelete(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	done()
 	if n == 0 {
 		a.problem(w, http.StatusNotFound, "There are no such records.")
 		return
@@ -533,10 +704,8 @@ func (a *admin) delete(w http.ResponseWriter, r *http.Request) {
 		}
 		return false
 	})
-	if err == nil {
-		err = a.names.forget(gone, address)
-	}
-	if err != nil {
+	// Notes on what is gone go too, even if a full disk kept some of the records.
+	if err = errors.Join(err, a.names.forget(gone, address)); err != nil {
 		a.problem(w, http.StatusInternalServerError, fmt.Sprintf("%d records were deleted, but not everything: %v", n, err))
 		return
 	}
@@ -553,14 +722,24 @@ func (a *admin) back(w http.ResponseWriter, r *http.Request, to string, err erro
 }
 
 func (a *admin) saveNote(w http.ResponseWriter, r *http.Request) {
-	x, ok, err := a.find(r.PathValue("id"))
+	// Browsers send a new line as two characters, but count it as one of the 500.
+	note, done := strings.ReplaceAll(r.PostFormValue("note"), "\r\n", "\n"), "note"
+	free, ok := a.turn(w, r)
+	if !ok {
+		return
+	}
+	x, ok, err := a.find(r, r.PathValue("id"))
+	free()
+	if strings.TrimSpace(note) == "" {
+		done = "no-note"
+	}
 	if err == nil && !ok {
 		err = errors.New("there is no such record")
 	}
 	if err == nil {
-		err = a.names.setNote(x, r.PostFormValue("note"))
+		err = a.names.setNote(x, note)
 	}
-	a.back(w, r, "/tests/"+url.PathEscape(x.ID), err)
+	a.back(w, r, "/tests/"+url.PathEscape(x.ID)+"?done="+done, err)
 }
 
 func (a *admin) saveName(w http.ResponseWriter, r *http.Request) {
@@ -568,15 +747,19 @@ func (a *admin) saveName(w http.ResponseWriter, r *http.Request) {
 	if id := r.PostFormValue("back"); id != "" {
 		to = "/tests/" + url.PathEscape(id)
 	}
-	a.back(w, r, to, a.names.setName(r.PostFormValue("address"), r.PostFormValue("name")))
+	name, done := r.PostFormValue("name"), "name"
+	if strings.TrimSpace(name) == "" {
+		done = "no-name"
+	}
+	a.back(w, r, to+"?done="+done, a.names.setName(r.PostFormValue("address"), name))
 }
 
-func (a *admin) listNames(w http.ResponseWriter, _ *http.Request) {
+func (a *admin) listNames(w http.ResponseWriter, r *http.Request) {
 	rs := a.names.ranges()
 	slices.SortFunc(rs, func(x, y namedRange) int {
 		return cmp.Or(strings.Compare(strings.ToLower(x.Name), strings.ToLower(y.Name)), x.Range.Compare(y.Range))
 	})
-	a.show(w, http.StatusOK, "names", map[string]any{"Names": rs})
+	a.show(w, http.StatusOK, "names", map[string]any{"Names": rs, "Done": doneText(r)})
 }
 
 func (a *admin) listBlocks(w http.ResponseWriter, r *http.Request) {
@@ -592,21 +775,21 @@ func (a *admin) listBlocks(w http.ResponseWriter, r *http.Request) {
 		all = append(all, one{p, x.Reason, x.From.Format(time.DateOnly), x.Until.Format(time.DateOnly), namer(p)})
 	}
 	slices.SortFunc(all, func(x, y one) int { return cmp.Or(strings.Compare(y.From, x.From), strings.Compare(x.Range, y.Range)) })
-	a.show(w, http.StatusOK, "blocks", map[string]any{"Blocks": all, "Address": r.URL.Query().Get("address"), "Days": []int{1, 7, 30, 90, 365}})
+	a.show(w, http.StatusOK, "blocks", map[string]any{"Blocks": all, "Address": r.URL.Query().Get("address"), "Days": []int{1, 7, 30, 90, 365}, "Done": doneText(r)})
 }
 
 func (a *admin) addBlock(w http.ResponseWriter, r *http.Request) {
 	days, _ := strconv.Atoi(r.PostFormValue("days"))
 	_, err := a.blocks.add(r.PostFormValue("address"), r.PostFormValue("reason"), days, time.Now())
-	a.back(w, r, "/blocks", err)
+	a.back(w, r, "/blocks?done=block", err)
 }
 
 func (a *admin) endBlock(w http.ResponseWriter, r *http.Request) {
-	a.back(w, r, "/blocks", a.blocks.remove(r.PostFormValue("range")))
+	a.back(w, r, "/blocks?done=no-block", a.blocks.remove(r.PostFormValue("range")))
 }
 
-func (a *admin) listLinks(w http.ResponseWriter, _ *http.Request) {
-	a.show(w, http.StatusOK, "links", map[string]any{"Count": len(a.links.now()), "Most": maxLinks, "Days": a.links.days})
+func (a *admin) listLinks(w http.ResponseWriter, r *http.Request) {
+	a.show(w, http.StatusOK, "links", map[string]any{"Count": len(a.links.now()), "Most": maxLinks, "Days": a.links.days, "Done": doneText(r)})
 }
 
 func (a *admin) endLink(w http.ResponseWriter, r *http.Request) {
@@ -616,14 +799,14 @@ func (a *admin) endLink(w http.ResponseWriter, r *http.Request) {
 		a.problem(w, http.StatusNotFound, "There is no such short link. It may have been deleted already.")
 		return
 	}
-	a.back(w, r, "/links", a.links.change(func(m map[string]link) error { delete(m, code); return nil }))
+	a.back(w, r, "/links?done=link", a.links.change(func(m map[string]link) error { delete(m, code); return nil }))
 }
 
-func (a *admin) listHomes(w http.ResponseWriter, _ *http.Request) { a.showHomes(w, "") }
+func (a *admin) listHomes(w http.ResponseWriter, r *http.Request) { a.showHomes(w, "", doneText(r)) }
 
-func (a *admin) showHomes(w http.ResponseWriter, code string) {
+func (a *admin) showHomes(w http.ResponseWriter, code, done string) {
 	h := a.homes
-	a.show(w, http.StatusOK, "homes", map[string]any{"Homes": h.list(h.clock()), "Most": h.most, "Open": len(h.invites.now()), "Code": code,
+	a.show(w, http.StatusOK, "homes", map[string]any{"Homes": h.list(h.clock()), "Most": h.most, "Open": len(h.invites.now()), "Code": code, "Done": done,
 		"Damaged": h.damaged, "Messages": h.push != nil})
 }
 
@@ -634,11 +817,11 @@ func (a *admin) inviteHome(w http.ResponseWriter, _ *http.Request) {
 		a.problem(w, http.StatusBadRequest, "That didn't work: "+err.Error()+".")
 		return
 	}
-	a.showHomes(w, code)
+	a.showHomes(w, code, "")
 }
 
 func (a *admin) uninvite(w http.ResponseWriter, r *http.Request) {
-	a.back(w, r, "/homes", a.homes.invites.change(func(m map[string]time.Time) error { clear(m); return nil }))
+	a.back(w, r, "/homes?done=invite", a.homes.invites.change(func(m map[string]time.Time) error { clear(m); return nil }))
 }
 
 // endHome asks first. The number is in the form, so that no address has it.
@@ -654,7 +837,7 @@ func (a *admin) endHome(w http.ResponseWriter, r *http.Request) {
 		a.show(w, http.StatusOK, "home", map[string]any{"H": rows[i]})
 		return
 	}
-	a.back(w, r, "/homes", a.homes.remove(id))
+	a.back(w, r, "/homes?done=home", a.homes.remove(id))
 }
 
 func median(v []float64) any {
@@ -684,6 +867,26 @@ func num(v any) string {
 		return "–"
 	}
 	return strconv.FormatFloat(math.Round(f*100)/100, 'f', -1, 64)
+}
+
+// smallSize doesn't call a little data none.
+func smallSize(n int64) string {
+	if n > 0 && n < 1e6 {
+		return "<1 MB"
+	}
+	return size(n)
+}
+
+// lasted is a length of time in words.
+func lasted(seconds float64) string {
+	m := int(seconds / 60)
+	switch {
+	case m < 2:
+		return num(seconds) + " s"
+	case m < 60:
+		return fmt.Sprintf("%d min", m)
+	}
+	return fmt.Sprintf("%d h %d min", m/60, m%60)
 }
 
 // curveLine is the points of a line in a chart of 720 by 120, over 10 seconds.

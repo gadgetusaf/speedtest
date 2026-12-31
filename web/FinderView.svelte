@@ -1,6 +1,6 @@
 <script lang="ts">
   import { lasted } from "./drops.ts";
-  import { detailText, faultText, type Found, foundText, namesText, placeText, type Side, SIDES, sideOf, since, testNote, testsText, troubles, troubleText, useText } from "./finder.ts";
+  import { covered, detailText, faultText, type Found, foundText, keptText, namesText, placeText, type Side, SIDES, sideOf, since, testNote, testsText, troubles, troubleText, useText } from "./finder.ts";
   import { dateTime, ms, speed } from "./format.ts";
 
   // What the problem finder found: here for its own file, and for each of "My homes".
@@ -29,6 +29,12 @@
   const from = $derived(shown.hours.length ? Math.max(shown.hours[0]!.at, days ? found.made - days * 86_400_000 : 0) : 0);
   const to = $derived(Math.max(found.made, from + 1));
   const x = $derived((at: number) => LEFT + ((Math.min(to, Math.max(from, at)) - from) / (to - from)) * (width - LEFT));
+  /** The time lost on each side. With only one, the sentence above has it all. */
+  const sides = $derived(SIDES.flatMap((s) => {
+    const own = shown.outages.filter((o) => sideOf(o) === s.side);
+    return own.length ? [{ ...s, n: own.length, ms: own.reduce((t, o) => t + o.end - o.start, 0) }] : [];
+  }));
+  const missing = $derived(keptText(shown));
   const slow = $derived(troubleText(shown, found));
   const names = $derived(namesText(shown));
   const used = $derived(useText(shown, found));
@@ -57,7 +63,13 @@
   <svg class="mark" width="10" height="26" viewBox="0 0 10 26" aria-hidden="true"><rect class={side} width="10" y={SPOT[side].y} height={SPOT[side].height} rx="1.5" /></svg>
 {/snippet}
 
-<p>{foundText(shown)}</p>
+<p class="found">{foundText(shown)}</p>
+{#if shown.hours.length && sides.length > 1}
+  <ul class="sides" aria-label="Time lost, by where the problem was">
+    {#each sides as s (s.side)}<li><span>{@render mark(s.side)}{s.name}</span><b>{lasted(s.ms)}</b><span>{s.n} {s.n === 1 ? "outage" : "outages"}</span></li>{/each}
+  </ul>
+{/if}
+{#if missing}<p class="note">{missing}</p>{/if}
 {#if shown.hours.length}
   <div class="plot" bind:clientWidth={width}>
     <svg {width} height={LANE * rows + 20} role="img" aria-label="Timeline of outages{lanes.length ? ", lost pings and slow pings" : ""} by where the problem was. The lists below have each one.">
@@ -65,7 +77,7 @@
         <text class="lane" y={LANE * i + 17}>{s.name}</text>
         {#each stretches as w (w.from)}<rect class="watched" x={x(w.from)} y={LANE * i + 11} width={wide(w.from, w.to)} height="4" />{/each}
       {/each}
-      {#each shown.outages as o (o.start + o.fault)}
+      {#each covered(shown) as o (o.start + o.fault)}
         <rect class={sideOf(o)} x={Math.min(width - wide(o.start, o.end), x(o.start))} y={LANE * SIDES.findIndex((s) => s.side === sideOf(o)) + SPOT[sideOf(o)].y} width={wide(o.start, o.end)} height={SPOT[sideOf(o)].height} rx="1.5">
           <title>{dateTime(o.start)}, {lasted(o.end - o.start)}. {faultText(o)}</title>
         </rect>
@@ -132,6 +144,11 @@
 
 <style>
   .note { font-size: 0.875rem; color: var(--ink-2); max-width: 46rem; }
+  .found { max-width: 46rem; }
+  .sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr)); gap: 0.625rem; max-width: 46rem; margin: 0.75rem 0; padding: 0; list-style: none; }
+  .sides li { display: flex; flex-direction: column; min-width: 0; padding: 0.625rem 0.75rem; border: 1px solid var(--grid); border-radius: 0.875rem; }
+  .sides span { font-size: 0.8125rem; line-height: 1.4; color: var(--ink-2); }
+  .sides b { font-size: 1.25rem; font-weight: 600; line-height: 1.4; font-variant-numeric: tabular-nums; }
   table + button, .plot + .note { margin-bottom: 0.75rem; }
   .plot { margin-top: 0.75rem; min-width: 0; }
   svg { display: block; max-width: 100%; }
@@ -145,7 +162,7 @@
   .line { margin-block: 0.4rem; max-width: 46rem; }
   .key { white-space: nowrap; margin-right: 0.5rem; }
   .key .mark { margin-right: 0.3rem; }
-  summary { cursor: pointer; padding-block: 0.4rem; font-size: 0.875rem; }
+  summary { cursor: pointer; padding-block: 0.625rem; font-size: 0.875rem; }
   table { width: 100%; max-width: 46rem; margin-block: 0.75rem; border-collapse: collapse; font-variant-numeric: tabular-nums; }
   th, td { padding: 0.35rem 0.4rem; text-align: left; font-weight: 400; border-bottom: 1px solid var(--grid); }
   th:first-child { padding-left: 0; }

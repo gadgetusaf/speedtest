@@ -30,7 +30,7 @@ The base for 4 and 5.
 
 - `finder test -site=https://…` runs one test with the site's usual `/api/test` routes; `-json` prints it for scripts.
 - `finder run|install -tests=4 -monthly-gb=20` tests up to 24 times a day, spread out at random. 0 is the default.
-- **Measures like the page:** 5 connections, 2 + 8 seconds, the same formula as `engine/stats.ts`, checked with the same numbers.
+- **Measures like the page:** 5 connections, 2 + up to 8 seconds (ending early like the page since wave 14), the same formula as `engine/stats.ts`, checked with the same numbers.
 - **Waits for quiet:** if the router's counter (3) shows more than 5% of the line in use, it waits up to an hour, then
   skips. Without a counter it tests anyway, and marks the result "home use unknown".
 - **Low results** are tested once more after 10 minutes before they count as low. Both are kept.

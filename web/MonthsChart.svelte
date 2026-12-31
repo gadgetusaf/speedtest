@@ -1,15 +1,20 @@
 <script lang="ts">
   import { axisTicks, speed } from "./format.ts";
   import { type Month, monthName } from "./trends.ts";
+  import { across, leave, outside, steer } from "./tap.ts";
 
   /** Oldest first. */
   let { months }: { months: Month[] } = $props();
+  const hint = $props.id();
 
   const HEIGHT = 150;
   const M = { top: 10, right: 4, bottom: 24, left: 46 };
+  /** Room for a month's name. The last one is wider than its narrow bars, so it moves in from the edge. */
+  const LABEL = 42;
   const SERIES = ["download", "upload"] as const;
   let width = $state(600);
   let hover = $state<number | null>(null);
+  let tip = $state(0); // its width, rounded
 
   const ticks = $derived(axisTicks(Math.max(...months.flatMap((m) => [m.download, m.upload]))));
   const slot = $derived(Math.min(120, (width - M.left - M.right) / months.length));
@@ -25,14 +30,19 @@
     return `M${left} ${base}V${top + r}q0 ${-r} ${r} ${-r}h${bar - 2 * r}q${r} 0 ${r} ${r}V${base}Z`;
   }
   function onmove(e: PointerEvent) {
-    const i = Math.floor((e.offsetX - M.left) / slot);
+    const i = Math.floor((across(e) - M.left) / slot);
     hover = i >= 0 && i < months.length ? i : null;
   }
 </script>
 
 <p class="title">Typical speed by month, at all hours, Mbps <span><i class="download"></i>Download</span> <span><i class="upload"></i>Upload</span></p>
-<div class="plot" bind:clientWidth={width}>
-  <svg viewBox="0 0 {width} {HEIGHT}" preserveAspectRatio="xMinYMid" role="img" aria-label="Typical download and upload speed for each month, in Mbps. The table below has every value." onpointermove={onmove} onpointerdown={onmove} onpointerleave={() => (hover = null)}>
+<div class="plot" bind:clientWidth={width} {@attach outside(() => (hover = null))}>
+  <span id={hint} hidden>The left and right arrow keys read each value.</span>
+  <!-- Focusable so the arrow keys can read values, like the pointer does. -->
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+  <svg viewBox="0 0 {width} {HEIGHT}" preserveAspectRatio="xMinYMid" role="img" aria-label="Typical download and upload speed for each month, in Mbps. The table below has every value." aria-describedby={hint} tabindex="0"
+    onpointermove={onmove} onpointerdown={onmove} onpointerleave={leave(() => (hover = null))} onpointercancel={() => (hover = null)}
+    onblur={() => (hover = null)} onkeydown={(e) => (hover = steer(e, hover, months.length - 1))}>
     <!-- Striped, so that color is never the only difference. -->
     <pattern id="stripes" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect class="upload" width="6" height="6" /><rect class="gap" width="2" height="6" /></pattern>
     {#each ticks as t (t)}
@@ -40,12 +50,12 @@
       <text class="ytick" x={M.left - 8} y={y(t)} dy="4">{t >= 10000 ? `${t / 1000}K` : t.toLocaleString("en-US")}</text>
     {/each}
     {#each months as m, i (m.month)}
-      {#if slot >= 44 || (months.length - 1 - i) % 3 === 0}<text class="month" x={x(i)} y={HEIGHT - 5}>{monthName(m.month, true)}</text>{/if}
+      {#if slot >= 44 || (months.length - 1 - i) % 3 === 0}<text class="month" x={Math.min(x(i), width - LABEL / 2)} y={HEIGHT - 5}>{monthName(m.month, true)}</text>{/if}
       {#each SERIES as s, side (s)}<path class={[s, { dim: hover !== null && hover !== i }]} d={shape(i, side, m[s])} />{/each}
     {/each}
   </svg>
   {#if at}
-    <div class="tip" style:left="{Math.max(90, Math.min(width - 90, x(hover!)))}px">
+    <div class="tip" role="status" bind:offsetWidth={tip} style:left="{Math.max(tip / 2 + 1, Math.min(width - tip / 2 - 1, x(hover!)))}px">
       <span>{monthName(at.month, true)}, {at.count} {at.count === 1 ? "test" : "tests"}</span>
       <span>Down <b>{speed(at.download)}</b>, up <b>{speed(at.upload)}</b></span>
     </div>
@@ -77,7 +87,7 @@
   rect.upload { fill: var(--upload); }
   rect.gap { fill: var(--surface); }
   i.upload { background: repeating-linear-gradient(45deg, var(--surface) 0 1.5px, var(--upload) 1.5px 4.5px); border: 1px solid var(--upload); }
-  .title span { margin-left: 0.75rem; white-space: nowrap; }
+  .title span { display: inline-block; margin-right: 0.75rem; white-space: nowrap; }
   .title i { display: inline-block; width: 10px; height: 10px; margin-right: 0.4rem; border-radius: 2px; }
   .dim { opacity: 0.5; }
   .tip {
@@ -88,7 +98,7 @@
   .tip span { display: block; }
   .tip b { color: var(--ink); }
   details { margin-block: 0.5rem 0.75rem; font-size: 0.875rem; color: var(--ink-2); }
-  summary { cursor: pointer; padding-block: 0.4rem; }
+  summary { cursor: pointer; padding-block: 0.6rem; }
   table { width: 100%; max-width: 30rem; border-collapse: collapse; font-variant-numeric: tabular-nums; }
   th, td { padding: 0.3rem 0.4rem; text-align: right; font-weight: 400; border-bottom: 1px solid var(--grid); }
   th:first-child { text-align: left; padding-left: 0; }

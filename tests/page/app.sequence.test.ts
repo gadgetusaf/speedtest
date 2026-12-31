@@ -132,7 +132,7 @@ test("closing a shared result moves focus, and it stays closed after a reload", 
     assert.equal(await address(p), "/?from=mail");
     await p.reload();
     assert.equal(await p.count("#opened"), 0);
-    assert.equal(await p.text(STATUS), "Takes about 25 seconds.");
+    assert.equal(await p.text(STATUS), "Takes 15 to 25 seconds.");
     assert.equal(await p.saved("speedtest.history"), null, "looking at it doesn't save it");
   }));
 

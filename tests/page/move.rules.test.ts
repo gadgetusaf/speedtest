@@ -118,7 +118,7 @@ test("the waiting screen shows one code as text and as a readable QR code, and u
     assert.equal(drawn.box, `0 0 ${dots.length + 8} ${dots.length + 8}`);
     const dark = [...drawn.d.matchAll(/M(\d+) (\d+)/g)].map((m) => `${+m[1]! - 4},${+m[2]! - 4}`);
     assert.deepEqual(dark, dots.flatMap((row, y) => row.flatMap((on, x) => (on ? [`${x},${y}`] : []))), "the QR code holds this page's address and the code");
-    assert.equal(drawn.name, "QR code that opens this page with the code above");
+    assert.equal(drawn.name, "QR code that opens this page with this code");
     // 10 minutes after 13:55.
     assert.match((await p.text(MOVE)).replace(/\s/g, " "), /The code works once, until 2:05 PM\./);
     await toggle(p);

@@ -91,7 +91,7 @@ test("nothing is claimed about being busy when it wasn't measured, or the site h
   assert.equal(await under(usual, "What to try"), "Nothing to fix. Your connection is fast, steady and holds up when busy.", "one direction measured");
   await show(usual, steady({ downloadPing: null, uploadPing: null }));
   assert.equal(await under(usual, "Busy-ping grade"), "Not graded: ping couldn't be measured while the connection was busy.");
-  assert.equal(await under(usual, "What to try"), "Nothing to fix. Your connection is fast and steady.");
+  assert.equal(await under(usual, "What to try"), "This test found nothing to fix. Your connection is fast and steady.");
   assert.equal((await ratings(usual))["Online games"]![1], "Ping is low when idle.");
   assert.equal(await status(usual), "Fast enough for several 4K streams at once.");
   await usual.close();
@@ -215,7 +215,7 @@ test("the gauge follows a test from ready to done, and starts over when stopped"
   await p.close();
 });
 
-test("a ring ends at its number on the dial, and is full from 2.5G up", async () => {
+test("a ring ends at its number on the dial, and grows for lines beyond 2.5G", async () => {
   const p = await b.page();
   /** Degrees between the end of each ring and a number on the dial, seen from the middle. */
   const off = (label: string) => p.eval((label) => {
@@ -233,7 +233,7 @@ test("a ring ends at its number on the dial, and is full from 2.5G up", async ()
       return Math.abs(angle(tip.x, tip.y) - angle(+t.getAttribute("x")!, +t.getAttribute("y")!));
     }));
   }, label);
-  for (const [mbps, label] of [[5, "5"], [10, "10"], [50, "50"], [100, "100"], [250, "250"], [500, "500"], [1000, "1G"], [2500, "2.5G"], [9000, "2.5G"]] as const) {
+  for (const [mbps, label] of [[5, "5"], [10, "10"], [50, "50"], [100, "100"], [250, "250"], [500, "500"], [1000, "1G"], [2500, "2.5G"], [5000, "5G"], [10000, "10G"], [40000, "10G"]] as const) {
     await show(p, steady({ download: mbps, upload: mbps }));
     const degrees = await off(label);
     assert.ok(typeof degrees === "number" && degrees < 1, `${mbps} Mbps is ${degrees} degrees from "${label}"`);
@@ -286,6 +286,7 @@ test("pointing at a time on the chart reads that time, and the box stays inside"
   const p = await b.page();
   await p.click("Start test");
   for (const s of [0.125, 4, 10]) await progress(p, "download", 100 + s * 8, s);
+  await p.eval((s) => document.querySelector(s)!.scrollIntoView({ block: "center" }), CHART);
   const label = (text: string) => p.eval((s, text) => {
     const r = [...document.querySelectorAll(`${s} svg text`)].findLast((t) => t.textContent === text)!.getBoundingClientRect();
     return { x: r.x + r.width / 2, y: r.y - 60 };

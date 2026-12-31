@@ -133,7 +133,7 @@ test("phone to home, then home to internet, then another room", { timeout: 60_00
   const p = await open(f.link);
   assert.equal(await p.eval("location.href"), `${f.origin}/`, "the key stays in the address");
   await p.fill("input", "Kitchen");
-  await p.click("Test phone to home");
+  await p.click("Start the test");
   await untilText(p, "the finder is testing its line", 15);
   assert.equal(await p.text("button.go"), "Stop");
   await untilText(p, "Home to internet\n", 40);
@@ -178,7 +178,7 @@ test("without a site only the first half is there", async () => {
   const f = await finder();
   const p = await open(f.link);
   await untilText(p, "-site=");
-  await p.click("Test phone to home");
+  await p.click("Start the test");
   await untilText(p, "This device gets", 15);
   const text = await p.text("main");
   assert.doesNotMatch(text, /Home to internet\n|same here|undefined|NaN/);
@@ -191,7 +191,7 @@ test("the finder's own computer says nothing about the Wi-Fi", async () => {
   const f = await finder();
   const p = await open(f.link, { same: true });
   await untilText(p, "Open the link on a phone");
-  await p.click("Test phone to home");
+  await p.click("Start the test");
   await untilText(p, "nothing went over your Wi-Fi", 15);
   await p.close();
 });
@@ -200,7 +200,7 @@ test("a site that refuses is explained", async () => {
   const f = await finder(`-site=${siteAddress}`);
   site.refuse = "hourly";
   const p = await open(f.link);
-  await p.click("Test phone to home");
+  await p.click("Start the test");
   await untilText(p, "The finder couldn't test its line: the site allows no more tests from this home for now.", 15);
   assert.match(await p.text("[role=status]"), /This device gets/);
   site.refuse = "";
@@ -210,7 +210,7 @@ test("a site that refuses is explained", async () => {
 test("stopping frees the finder at once", async () => {
   const f = await finder();
   const p = await open(f.link, { duration: 0.6 });
-  await p.click("Test phone to home");
+  await p.click("Start the test");
   await untilText(p, "testing download");
   await p.click("Stop");
   await untilText(p, "Stopped.");
@@ -218,7 +218,7 @@ test("stopping frees the finder at once", async () => {
   const res = await fetch(`${f.origin}/${f.key}/api/test`, { method: "POST" });
   assert.equal(res.status, 201);
   // That one is in the way now.
-  await p.click("Test phone to home");
+  await p.click("Start the test");
   await untilText(p, "Someone else at home is testing");
   p.errors = p.errors.filter((e) => !e.includes("429"));
   await p.close();
@@ -243,7 +243,7 @@ test("a finder that is gone is explained", async () => {
   const p = await open(f.link);
   await untilText(p, "-site=");
   await f.stop();
-  await p.click("Test phone to home");
+  await p.click("Start the test");
   await untilText(p, "The finder doesn't answer");
   p.errors = [];
   await p.close();
@@ -257,7 +257,7 @@ test("small screens, the dark, and the keyboard", async () => {
     await p.key("Tab");
     assert.equal(await p.eval("document.activeElement.tagName"), "INPUT");
     await p.key("Tab");
-    assert.equal(await p.eval("document.activeElement.textContent"), "Test phone to home");
+    assert.equal(await p.eval("document.activeElement.textContent"), "Start the test");
     await p.key("Enter");
     await untilText(p, "This device gets", 15);
     assert.equal(await p.eval("document.activeElement.textContent"), "Test again in another room", "the focus got lost");
@@ -266,4 +266,42 @@ test("small screens, the dark, and the keyboard", async () => {
     if (process.env.SHOTS) await p.screenshot(join(process.env.SHOTS, `home-${dark ? "dark" : "light"}.png`));
     await p.close();
   }
+});
+
+test("a page that leaves the screen stops the phone's test, and says why", async () => {
+  const f = await finder();
+  const p = await open(f.link, { duration: 0.6 });
+  await p.click("Start the test");
+  await untilText(p, "testing download");
+  await p.eval(() => {
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await untilText(p, "this page wasn't on the screen any more");
+  assert.equal(await p.count("main section.card"), 0, "a slowed test was kept");
+  assert.equal(await p.text("button.go"), "Start the test");
+  await p.close();
+  await f.stop();
+});
+
+test("an old question that fails late doesn't disturb a test", async () => {
+  const f = await finder();
+  const p = await open(f.link, { duration: 0.6 });
+  await untilText(p, "-site=");
+  // Opening the link again asks the finder again; that answer is held back.
+  await p.eval((key) => {
+    const ask = window.fetch;
+    window.fetch = () => new Promise<Response>((_, no) => { window.fetch = ask; (window as any).fail = () => no(new TypeError("gone")); });
+    location.hash = key;
+  }, f.key);
+  await p.until(() => typeof (window as any).fail === "function");
+  await p.click("Start the test");
+  await untilText(p, "testing download");
+  await p.eval(() => (window as any).fail());
+  await p.settle();
+  assert.equal(await p.count("[role=alert]"), 0);
+  await untilText(p, "This device gets", 15);
+  assert.equal(await p.count("[role=alert]"), 0);
+  await p.close();
+  await f.stop();
 });

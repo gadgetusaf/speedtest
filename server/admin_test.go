@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/csv"
 	"fmt"
 	"net/http"
@@ -190,7 +191,7 @@ func TestAdminHostileVisitor(t *testing.T) {
 			t.Errorf("%s runs a visitor's script", path)
 		}
 	}
-	if !strings.Contains(o.ask("GET", "/tests", "").Body.String(), "doesn&#39;t add up") && !strings.Contains(o.ask("GET", "/tests", "").Body.String(), "<td>doesn't add up") {
+	if !strings.Contains(o.ask("GET", "/tests", "").Body.String(), "doesn&#39;t add up") && !strings.Contains(o.ask("GET", "/tests", "").Body.String(), ">doesn't add up</span>") {
 		t.Error("a made-up speed isn't marked")
 	}
 	rows, err := csv.NewReader(o.ask("GET", "/tests.csv", "").Body).ReadAll()
@@ -224,6 +225,58 @@ func TestAdminDelete(t *testing.T) {
 	}
 	if o.ask("POST", "/tests/delete", "id=d"); ids() != "c " {
 		t.Errorf("left %s", ids())
+	}
+}
+
+func TestAdminSaysWhatItDid(t *testing.T) {
+	o := newOwner(t, measured(at(today(0), "one", "203.0.113.7"), 40))
+	for _, c := range []struct{ path, form, to, says string }{
+		{"/names", "address=203.0.113.7&name=Home", "/names?done=name", "Name saved."},
+		{"/tests/one/note", "note=slow", "/tests/one?done=note", "Note saved."},
+		{"/tests/one/note", "note=+", "/tests/one?done=no-note", "Note deleted."},
+		{"/names", "address=203.0.113.7&name=&back=one", "/tests/one?done=no-name", "Name deleted."},
+	} {
+		w := o.ask("POST", c.path, c.form)
+		if to := w.Header().Get("Location"); w.Code != http.StatusSeeOther || to != c.to {
+			t.Errorf("%s %s: %d to %q", c.path, c.form, w.Code, to)
+		}
+		if body := o.ask("GET", c.to, "").Body.String(); !strings.Contains(body, `role="status">`+c.says) {
+			t.Errorf("%s doesn't say %q", c.to, c.says)
+		}
+	}
+	for _, path := range []string{"/names", "/names?done=%3Cb%3Eevil", "/tests/one"} {
+		if strings.Contains(o.ask("GET", path, "").Body.String(), `role="status"`) {
+			t.Errorf("%s says that something was done", path)
+		}
+	}
+}
+
+func TestAdminShortcuts(t *testing.T) {
+	o := newOwner(t, measured(at(today(0), "one", "203.0.113.7"), 40))
+	o.n.setName("203.0.113.7", "Home")
+	body := o.ask("GET", "/tests?address=home&slower=50", "").Body.String()
+	for _, want := range []string{">Today</a>", `aria-current="true">Last 7 days</a>`, "Last 30 days", "slower=50&amp;to=" + today(0), "<details open>", "Page 1 of 1"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("lacks %q", want)
+		}
+	}
+	// Deleting goes by address, so a name would find nothing.
+	if strings.Contains(body, "Delete everything from") || !strings.Contains(o.ask("GET", "/tests?address=203.0.113.7", "").Body.String(), "Delete everything from 203.0.113.7") {
+		t.Error("deleting is offered for the wrong thing")
+	}
+	if body := o.ask("GET", "/trends", "").Body.String(); !strings.Contains(body, `aria-current="true">Last 30 days</a>`) {
+		t.Error("the trends don't mark their month")
+	}
+	if body := o.ask("GET", "/trends?address=home", "").Body.String(); !strings.Contains(body, "<dt>Results</dt><dd>1</dd>") {
+		t.Error("the trends don't know a name")
+	}
+	for seconds, want := range map[float64]string{17.5: "17.5 s", 119: "119 s", 120: "2 min", 3600: "1 h 0 min"} {
+		if got := lasted(seconds); got != want {
+			t.Errorf("%v seconds: %q, want %q", seconds, got, want)
+		}
+	}
+	if smallSize(0) != "0 MB" || smallSize(20_000) != "<1 MB" || smallSize(5e6) != "5 MB" {
+		t.Error("a little data is shown wrongly")
 	}
 }
 
@@ -287,5 +340,157 @@ func TestReadSwitch(t *testing.T) {
 		if got := fmt.Sprint(on); err == nil && got != want || err != nil && want != "error" {
 			t.Errorf("%q: %v, %v", v, on, err)
 		}
+	}
+}
+
+func TestAdminWrongFilters(t *testing.T) {
+	o := newOwner(t, measured(at(today(0), "one", "203.0.113.7"), 12))
+	for _, bad := range []string{"kind=all", "end=well", "slower=1,000", "slower=,5"} {
+		for _, path := range []string{"/tests?", "/tests.csv?"} {
+			if w := o.ask("GET", path+bad, ""); w.Code != http.StatusBadRequest {
+				t.Errorf("%s%s: %d", path, bad, w.Code)
+			}
+		}
+	}
+	if body := o.ask("GET", "/tests?slower=12,5", "").Body.String(); !strings.Contains(body, `"/tests/one"`) {
+		t.Error("a decimal comma isn't understood")
+	}
+	if body := o.ask("GET", "/trends?slower=5&browser=none&end=well", "").Body.String(); !strings.Contains(body, "<dt>Results</dt><dd>1</dd>") {
+		t.Error("the trends use a filter that they don't show")
+	}
+	for s, want := range map[string]float64{"": 0, " 2 ": 2, "+5:30": 5.5, "-3:30": -3.5, "-0:30": -0.5, "5,5": 5.5, "5.75": 5.75} {
+		if got, err := readZone(s); err != nil || got != want {
+			t.Errorf("zone %q: %v, %v", s, got, err)
+		}
+	}
+	for _, bad := range []string{"5:3", "5:60", "5.5:30", "5:-1", ":30", "14:30", "-12:30", "x:30", "NaN:30", "Inf"} {
+		if got, err := readZone(bad); err == nil {
+			t.Errorf("zone %q: %v", bad, got)
+		}
+	}
+	if body := o.ask("GET", "/tests?address=ofice", "").Body.String(); !strings.Contains(body, "“ofice” isn&#39;t an address") {
+		t.Error("a misspelled name looks like a visitor without tests")
+	}
+	o.l.form = "short"
+	if body := o.ask("GET", "/tests?address=198.51.100.7", "").Body.String(); !strings.Contains(body, "Search for 198.51.100.0/24 instead") {
+		t.Error("a whole address can't be found in a log of short ones, and it doesn't say so")
+	}
+	if body := o.ask("GET", "/tests?address=198.51.100.0/24", "").Body.String(); strings.Contains(body, "instead") {
+		t.Error("the right search is corrected too")
+	}
+}
+
+// A visitor can make up a speed, but not what is typical.
+func TestAdminTypicalLeavesOutTheMadeUp(t *testing.T) {
+	made := measured(at(today(0), "made", "203.0.113.8"), 9000)
+	made.Sent = 5
+	o := newOwner(t, measured(at(today(0), "one", "203.0.113.7"), 40), made)
+	if body := o.ask("GET", "/tests", "").Body.String(); !strings.Contains(body, "<dt>With a result</dt><dd>2</dd>") || !strings.Contains(body, "<dt>Typical download</dt><dd>40 Mbps</dd>") {
+		t.Error("a made-up speed counts as typical")
+	}
+	if body := o.ask("GET", "/tests?address=203.0.113.8", "").Body.String(); !strings.Contains(body, "<dt>With a result</dt><dd>1</dd>") || strings.Contains(body, "Typical download") {
+		t.Error("only made-up speeds, and one is typical")
+	}
+}
+
+func TestAdminFarPagesAndDays(t *testing.T) {
+	o := newOwner(t, measured(at(today(1), "one", "203.0.113.7"), 40), measured(at(today(0), "two", "203.0.113.7"), 40))
+	if body := o.ask("GET", "/tests?page=900", "").Body.String(); !strings.Contains(body, ">Newer<") || strings.Contains(body, "page=899") {
+		t.Error("a page far too high leads through hundreds of empty ones")
+	}
+	// The log keeps 30 days: nothing is known of those before, and tomorrow hasn't come.
+	body := o.ask("GET", "/tests?from=2020-01-01&to=2099-01-01", "").Body.String()
+	if n := strings.Count(body, `<g class="bar">`); n != 30 || !strings.Contains(body, "from "+today(29)+" to "+today(0)) {
+		t.Errorf("%d days in the chart", n)
+	}
+	old := measured(at(today(20), "old", "203.0.113.9"), 40)
+	o.l.write([]record{old}, time.Now())
+	if body := o.ask("GET", "/tests/old", "").Body.String(); !strings.Contains(body, "from="+today(20)+"&amp;address=203.0.113.9") {
+		t.Error("the link to more tests from there doesn't even find this one")
+	}
+}
+
+// Browsers count a new line in a note as one character, but send two.
+func TestAdminNoteWithManyLines(t *testing.T) {
+	o := newOwner(t, at(today(0), "one"))
+	note := strings.Repeat("a\r\n", 249) + "ab"
+	if w := o.ask("POST", "/tests/one/note", url.Values{"note": {note}}.Encode()); w.Code != http.StatusSeeOther {
+		t.Fatalf("500 characters are too many: %d", w.Code)
+	}
+	if got := o.n.note("one"); got != strings.ReplaceAll(note, "\r\n", "\n") {
+		t.Errorf("saved %q", got)
+	}
+}
+
+func TestAdminSearchesNobodyWaitsFor(t *testing.T) {
+	l := newLog(t, "full")
+	l.write([]record{at(today(0), "one")}, time.Now())
+	a := newAdmin(Config{Log: l, Names: &names{&saved[label]{}}}, testPassword)
+	gone, leave := context.WithCancel(context.Background())
+	leave()
+	a.search <- struct{}{} // another search is running
+	for _, path := range []string{"/tests", "/tests/one", "/trends", "/tests/delete?id=one"} {
+		r := httptest.NewRequest("GET", path, nil).WithContext(gone)
+		r.SetBasicAuth("me", testPassword)
+		w := httptest.NewRecorder()
+		if a.handler().ServeHTTP(w, r); w.Body.Len() != 0 { // and doesn't hang
+			t.Errorf("%s searched for a browser that is gone", path)
+		}
+	}
+	<-a.search
+	n := 0
+	if err := a.read(httptest.NewRequest("GET", "/", nil).WithContext(gone), today(0), func(record) bool { n++; return true }); err == nil || n != 0 {
+		t.Errorf("read %d records for nobody: %v", n, err)
+	}
+	if len(a.search) != 0 {
+		t.Error("a search kept its turn")
+	}
+}
+
+// slowPage looks at whose turn it is while a page is being sent.
+type slowPage struct {
+	*httptest.ResponseRecorder
+	a    *admin
+	held bool
+}
+
+func (s *slowPage) Write(b []byte) (int, error) {
+	s.held = s.held || len(s.a.search) > 0
+	return s.ResponseRecorder.Write(b)
+}
+
+func TestAdminSlowPhoneHoldsNobodyUp(t *testing.T) {
+	l := newLog(t, "full")
+	l.write([]record{measured(at(today(0), "one", "203.0.113.7"), 40)}, time.Now())
+	a := newAdmin(Config{Log: l, Names: &names{&saved[label]{}}}, testPassword)
+	for _, path := range []string{"/tests", "/tests/one", "/trends", "/tests/delete?id=one"} {
+		r := httptest.NewRequest("GET", path, nil)
+		r.SetBasicAuth("me", testPassword)
+		w := &slowPage{ResponseRecorder: httptest.NewRecorder(), a: a}
+		if a.handler().ServeHTTP(w, r); w.Code != http.StatusOK || w.held {
+			t.Errorf("%s: %d, still has its turn while it is sent: %v", path, w.Code, w.held)
+		}
+	}
+}
+
+// The port gives up on reading after a while. That must not look like a browser that left.
+func TestAdminSearchOutlastsThePort(t *testing.T) {
+	l := newLog(t, "full")
+	l.write([]record{at(today(0), "one")}, time.Now())
+	a := newAdmin(Config{Log: l, Names: &names{&saved[label]{}}, OpenAdmin: true}, "")
+	s := httptest.NewUnstartedServer(a.handler())
+	s.Config.ReadTimeout, s.Config.WriteTimeout = 200*time.Millisecond, 200*time.Millisecond
+	s.Start()
+	defer s.Close()
+	a.search <- struct{}{}
+	free := time.AfterFunc(600*time.Millisecond, func() { <-a.search })
+	defer free.Stop()
+	res, err := http.Get(s.URL + "/tests/one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Errorf("%d", res.StatusCode)
 	}
 }

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { Result } from "../../engine/index.ts";
 import { cleanPlan, loadPlan, NO_PLAN, type Plan, planText, savePlan, share } from "../../web/plan.ts";
 import { CHOICES, dataText, gb, HOURS, testGB } from "../../web/repeat.ts";
-import { type Check, loadCheck, nearName, NEW_CHECK, roomName, saveCheck, wifiVerdict } from "../../web/wifi.ts";
+import { type Check, isOld, kindOf, loadCheck, nearName, NEW_CHECK, roomName, saveCheck, wifiVerdict } from "../../web/wifi.ts";
 
 const ping = { median: 12, min: 10, max: 15, jitter: 1, spikes: 0, count: 20 };
 const result = (download: number, upload = 20): Result => ({ ping, download, upload, downloadPing: null, uploadPing: null });
@@ -13,7 +13,7 @@ type Speeds = number | [down: number, up: number];
 const results = (speeds: Speeds[]) => speeds.map((s) => (typeof s === "number" ? result(s) : result(...s)));
 
 const MOVE = "Try moving the router closer or into the open, or add a mesh unit or access point near that room.";
-const NO_PLAN_NOTE = "Enter your plan's speeds under Results to see whether your provider delivers them.";
+const NO_PLAN_NOTE = "Enter your plan's speeds under “All the numbers” to see whether your provider delivers them.";
 const FINE = "You got close to your plan's speed by the router, so your provider looks fine.";
 const LOST = "Your Wi-Fi loses speed on the way to “Attic”.";
 const SAME = "“Attic” is about as fast as beside the router.";
@@ -113,6 +113,26 @@ for (const c of cases) {
   });
 }
 
+test("Wi-Fi check: a room faster than the cable points to the cable, never to the provider", () => {
+  const v = wifiVerdict(results([[94, 20], [95, 20]]), results([[400, 20], [420, 20]]), cabled, { download: 500, upload: 20 })!;
+  assert.deepEqual(v, {
+    headline: "“Attic” was faster than the cable.",
+    notes: [
+      "Download reached 410 Mbps on Wi-Fi there, against 94.5 on the cable.",
+      "Suspect the cable, its adapter or the port, as some stop at about 100 Mbps. Try another cable or port before you judge your provider.",
+    ],
+  });
+  assert.equal(kindOf(v), "unclear", "the guide takes “same” on a cable as a sign against the provider");
+  const both = wifiVerdict(results([[94, 40], [95, 40]]), results([[400, 10], [420, 10]]), cabled, { download: 500, upload: 40 })!;
+  assert.equal(both.headline, LOST);
+  assert.doesNotMatch(both.notes.join(" "), /points to your provider/);
+});
+
+test("Wi-Fi check: tests are too old to compare with after an hour, also if the clock was set back", () => {
+  const hour = 3_600_000;
+  assert.deepEqual([[], [10 * hour], [1, 10 * hour], [9 * hour - 1], [11 * hour + 1]].map((ats) => isOld(ats, 10 * hour)), [false, false, false, true, true]);
+});
+
 test("Wi-Fi check: one test in the room is no verdict, however slow", () => {
   assert.equal(wifiVerdict(results([100, 100]), results([1]), attic, NO_PLAN), null);
 });
@@ -206,5 +226,5 @@ test("repeating offers 15, 30 and 60 minutes for 12 hours, and halving the wait 
   assert.deepEqual([CHOICES, HOURS], [[15, 30, 60], 12]);
   // 960 Mbps in all for 10.5 s is 1.26 GB: 48, 24 or 12 times.
   const totals = CHOICES.map((m) => dataText(result(480, 480), m));
-  assert.deepEqual(totals, ["60 GB", "30 GB", "15 GB"].map((t) => `At your last speeds, that's about 1.3 GB a test, or ${t} over 12 hours.`));
+  assert.deepEqual(totals, ["60 GB", "30 GB", "15 GB"].map((t) => `At your last speeds, that's up to 1.3 GB a test, or ${t} over 12 hours.`));
 });

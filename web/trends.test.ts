@@ -71,8 +71,8 @@ test("marks of crowded tests are kept apart, backed up and exported", () => {
   for (const bad of [null, "{", "5", '["x",null,-1,1.5,{}]']) assert.equal(loadCrowded({ ...store, getItem: () => bad }, es).size, 0);
   const file = toBackup(es, NO_PLAN, c);
   assert.deepEqual(restore(file, [])!.crowded, [es[1]!.at]);
-  assert.deepEqual(restore(file.replace(/"crowded": \[[^\]]*\]/, '"crowded": "<b>"'), [])!.crowded, []);
-  assert.deepEqual(restore(toBackup(es, NO_PLAN).replace(/"crowded": \[\],/, ""), [])!.entries, es); // an older backup
+  assert.deepEqual(restore(file.replace(/"crowded":\[[^\]]*\]/, '"crowded": "<b>"'), [])!.crowded, []);
+  assert.deepEqual(restore(toBackup(es, NO_PLAN).replace(/"crowded":\[\],/, ""), [])!.entries, es); // an older backup
   assert.deepEqual(toCsv(es, c).split("\r\n").map((l) => l.split(",").at(-1)), ["other_tests_running", "", "yes", "", ""]);
 });
 

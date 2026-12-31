@@ -1,6 +1,6 @@
-import { elapsed, latency, recent, throughput } from "./stats.ts";
+import { elapsed, latency, recent, steadyPing, steadySpeed, throughput } from "./stats.ts";
 import { probe, sleep, watchPing } from "./ping.ts";
-import { socketDownload, socketUpload } from "./sockets.ts";
+import { gather, socketDownload, socketUpload } from "./sockets.ts";
 import type { Latency, Sample, Session } from "./types.ts";
 
 const SAMPLE_MS = 100;
@@ -11,12 +11,31 @@ const DOWNLOAD_BYTES = 1 << 30;
 // Safari reads each upload into memory first: bigger pieces cost gigabytes
 // across the streams and add pauses that understate fast links.
 const UPLOAD_BYTES = 4 << 20;
-// Each piece is followed by a wait for its answer. On a distant link that adds
+// Each piece is followed by a wait for its answer, and all streams began together,
+// so they often wait together and leave the link idle. On a distant link that adds
 // up, so there they grow, unless something in between won't take them.
 const UPLOAD_MOST = 16 << 20;
+/**
+ * Ms from which on a server is distant. Even the biggest pieces read low there, so
+ * uploads go over WebSockets if those work: they never wait for an answer, and keep
+ * less in memory. Uploads also take their whole time, as pieces would still be
+ * growing when the speed looks settled.
+ */
+export const DISTANT_MS = 80;
+// Browsers open WebSockets to one server one after another, each taking several
+// round trips. On a distant link the last would still be speeding up after the
+// warm-up, so there they start together, but don't wait longer than this.
+const GATHER_MS = 4_000;
+// How long one may take to open before its stream uses plain requests. Longer than
+// that wait, as the last ones may only be slow, but well within STALL_MS.
+const OPEN_MS = 7_000;
 /** How often one stream may break in a transfer, and the first pause before it goes on. */
 const RETRIES = 3;
 const RETRY_MS = 250;
+
+/** Whether a direction has been measured for long enough. */
+const enough = (o: Session, samples: Sample[], rtts: number[]) =>
+  elapsed(samples) >= (o.warmup + o.duration) * 1000 || (o.early === true && steadyPing(rtts) && steadySpeed(samples, o.warmup * 1000));
 
 type OnValue = (mbps: number, elapsedMs: number) => void;
 
@@ -91,7 +110,8 @@ export async function measureDownload(o: Session, onValue: OnValue): Promise<Tra
   });
 
   const samples: Sample[] = [];
-  const ping = watchPing(o, stop.signal, () => elapsed(samples) >= o.warmup * 1000);
+  const rtts: number[] = [];
+  const ping = watchPing(o, stop.signal, () => elapsed(samples) >= o.warmup * 1000, rtts);
   let timer: ReturnType<typeof setInterval> | undefined;
   const sampling = new Promise<void>((resolve, reject) => {
     const begun = performance.now();
@@ -104,7 +124,7 @@ export async function measureDownload(o: Session, onValue: OnValue): Promise<Tra
       }
       samples.push({ t: performance.now(), bytes });
       onValue(recent(samples), elapsed(samples));
-      if (elapsed(samples) >= (o.warmup + o.duration) * 1000) resolve();
+      if (enough(o, samples, rtts)) resolve();
       else if (bytes === 0 && performance.now() - begun > STALL_MS) reject(new Error("Download stalled"));
     }, SAMPLE_MS);
   });
@@ -129,14 +149,31 @@ export async function measureUpload(o: Session, onValue: OnValue): Promise<Trans
   const pieces = new Map([[UPLOAD_MOST, all]]);
   for (let n = UPLOAD_BYTES; n < UPLOAD_MOST; n *= 2) pieces.set(n, all.slice(0, n));
   let most = UPLOAD_MOST;
-  const first = await probe(o.test);
+  const first = await report(o.test, stop.signal);
   const samples: Sample[] = [JSON.parse(first.body)];
+  // One ping may be off, so what the pings before the test said counts as well.
+  const far = o.distant === true || first.rtt >= DISTANT_MS;
+  if (far) o = { ...o, early: false };
   const rtts: number[] = [];
+  const start = o.sockets && far ? gather(o.streams, GATHER_MS) : undefined;
 
   const streams = runStreams(o.streams, stop.signal, () => {
     let size = UPLOAD_BYTES;
+    let sockets = o.sockets;
+    // A stream counts once, however often it breaks, or the others would start too soon.
+    let came: Promise<void> | undefined;
+    const come = start && (() => (came ??= start.come()));
     return async () => {
-      if (o.sockets) return socketUpload(o.test, stop.signal);
+      if (sockets) {
+        try {
+          return await socketUpload(o.test, stop.signal, come, o.distant ? OPEN_MS : undefined);
+        } catch (e) {
+          // One trial got through, but several at once, or this much data, may not.
+          if (o.distant) sockets = false;
+          throw e;
+        }
+      }
+      if (come) await come();
       size = Math.min(size, most);
       const begun = performance.now();
       const r = await fetch(`${o.test}/upload`, { method: "POST", body: pieces.get(size)!, signal: stop.signal }).catch((e) => {
@@ -164,7 +201,7 @@ export async function measureUpload(o: Session, onValue: OnValue): Promise<Trans
   const sampling = (async () => {
     let moved = performance.now();
     let asked = moved;
-    while (elapsed(samples) < (o.warmup + o.duration) * 1000) {
+    while (!enough(o, samples, rtts)) {
       const warm = elapsed(samples) >= o.warmup * 1000;
       const { rtt, body } = await report(o.test, stop.signal);
       pulse.beat(); // the timer may be later than this
@@ -189,6 +226,7 @@ export async function measureUpload(o: Session, onValue: OnValue): Promise<Trans
   } finally {
     clearInterval(timer);
     stop.abort();
+    start?.end();
     await Promise.allSettled([sampling, ...streams]);
   }
   return { mbps: throughput(samples, o.warmup * 1000), ping: rtts.length > 0 ? latency(rtts) : null, crowded };

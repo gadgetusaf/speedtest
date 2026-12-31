@@ -53,16 +53,20 @@ async function subscribe(key: string): Promise<string> {
   return (await worker.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: mine })).endpoint;
 }
 
+const forget = (id: string) => table("readwrite", (t) => t.delete(id)).catch(() => {});
+
 /** Only call this from a click, as it may ask for permission. */
 export async function turnOn(home: Home, s: Secrets, v: View): Promise<{ how: Outcome; endpoint?: string }> {
   if (!canPush()) return { how: "unsupported" };
   if ((await askPermission()) !== "granted") return { how: "denied" };
   try {
     const endpoint = await subscribe(v.push);
-    const how = await setPush(s, endpoint, true);
-    if (how !== "ok") return { how };
+    // Before the site knows, or it would send messages that this page says are off.
     await table("readwrite", (t) => t.put({ id: s.id, read: s.read, name: nameOf(home), news: newsKey(v) } satisfies Watched));
-    return { how, endpoint };
+    const how = await setPush(s, endpoint, true).catch(() => "failed" as const);
+    if (how === "ok") return { how, endpoint };
+    await forget(s.id);
+    return { how };
   } catch {
     return { how: "failed" };
   }
@@ -71,20 +75,28 @@ export async function turnOn(home: Home, s: Secrets, v: View): Promise<{ how: Ou
 /** `last` says that no other home here has messages. Unless `anyway`, it fails if the site
  * can't be told, as the messages would still come. */
 export async function turnOff(home: Home, s: Secrets, last: boolean, anyway: boolean): Promise<void> {
-  if (home.push) await setPush(s, home.push, false).catch((e: unknown) => {
-    if (!anyway && !(e instanceof HomeError && e.why === "gone")) throw e;
-  });
-  await table("readwrite", (t) => t.delete(s.id)).catch(() => {});
+  if (home.push) {
+    // The worker may have told the site a newer address while the page was open.
+    const now = await navigator.serviceWorker?.getRegistration().then((w) => w?.pushManager?.getSubscription()).then((x) => x?.endpoint).catch(() => undefined);
+    await Promise.all([...new Set([home.push, now ?? home.push])].map((endpoint) => setPush(s, endpoint, false).catch((e: unknown) => {
+      if (!anyway && !(e instanceof HomeError && e.why === "gone")) throw e;
+    })));
+  }
+  await forget(s.id);
   if (last) await navigator.serviceWorker?.getRegistration().then((w) => w?.pushManager?.getSubscription()).then((x) => x?.unsubscribe()).catch(() => {});
 }
 
 /** Browsers change the address now and then, and a site may have lost its key. Returns the
  * address that works now, or null if messages have ended. */
 export async function renew(home: Home, s: Secrets, v: View): Promise<string | null> {
-  if (!v.push || !canPush() || Notification.permission !== "granted") return null;
+  if (!v.push || !canPush() || Notification.permission !== "granted") {
+    await forget(s.id); // or the worker could turn them on again with its next address
+    return null;
+  }
   const endpoint = await subscribe(v.push);
   const how = await setPush(s, endpoint, true); // also if it is the same: the site may have lost it
   if (how === "ok" && endpoint !== home.push) await setPush(s, home.push!, false).catch(() => {});
+  if (how !== "ok") await forget(s.id);
   return how === "ok" ? endpoint : null;
 }
 export async function rename(id: string, name: string): Promise<void> {

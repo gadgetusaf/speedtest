@@ -20,25 +20,50 @@ type asset struct {
 	zipped    []byte // nil if compressing doesn't help
 }
 
-// assets serves the built page. Files are compressed once, here at startup.
+// newAsset compresses a file once, so that no visitor waits for it.
+func newAsset(kind string, data []byte) asset {
+	a := asset{kind: kind, tag: fmt.Sprintf("%x", sha256.Sum256(data))[:16], plain: data}
+	if a.kind == "" {
+		a.kind = http.DetectContentType(data)
+	}
+	var b bytes.Buffer
+	z, _ := gzip.NewWriterLevel(&b, gzip.BestCompression)
+	z.Write(data)
+	z.Close()
+	if b.Len() < len(data) {
+		a.zipped = b.Bytes()
+	}
+	return a
+}
+
+// serve answers with the file, or with 304 if the browser still has it.
+func (a asset) serve(w http.ResponseWriter, r *http.Request, cache string) {
+	h := w.Header()
+	h.Set("Content-Type", a.kind)
+	h.Set("Vary", "Accept-Encoding")
+	h.Set("Cache-Control", cache)
+	body, tag := a.plain, a.tag
+	if a.zipped != nil && acceptsGzip(r) {
+		h.Set("Content-Encoding", "gzip")
+		body, tag = a.zipped, a.tag+"-gz"
+	}
+	h.Set("ETag", `"`+tag+`"`)
+	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(body))
+}
+
+const (
+	cacheForever = "public, max-age=31536000, immutable" // the name changes with the content
+	cacheAsk     = "no-cache"                            // keep it, but ask if it changed
+)
+
+// assets serves the built page.
 func assets(files fs.FS, c Config) http.Handler {
 	all := map[string]asset{}
 	add := func(name, kind string, data []byte) {
-		a := asset{kind: kind, tag: fmt.Sprintf("%x", sha256.Sum256(data))[:16], plain: data}
-		if a.kind == "" {
-			a.kind = http.DetectContentType(data)
-		}
-		var b bytes.Buffer
-		z, _ := gzip.NewWriterLevel(&b, gzip.BestCompression)
-		z.Write(data)
-		z.Close()
-		if b.Len() < len(data) {
-			a.zipped = b.Bytes()
-		}
 		if path.Base(name) == "index.html" {
 			name = strings.TrimSuffix(name, "index.html")
 		}
-		all["/"+name] = a
+		all["/"+name] = newAsset(kind, data)
 	}
 	err := fs.WalkDir(files, ".", func(name string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || strings.HasPrefix(path.Base(name), ".") {
@@ -71,21 +96,11 @@ func assets(files fs.FS, c Config) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		h := w.Header()
-		h.Set("Content-Type", a.kind)
-		h.Set("Vary", "Accept-Encoding")
+		cache := cacheAsk
 		if strings.HasPrefix(r.URL.Path, "/assets/") {
-			h.Set("Cache-Control", "public, max-age=31536000, immutable") // the name changes with the content
-		} else {
-			h.Set("Cache-Control", "no-cache") // keep it, but ask if it changed
+			cache = cacheForever
 		}
-		body, tag := a.plain, a.tag
-		if a.zipped != nil && acceptsGzip(r) {
-			h.Set("Content-Encoding", "gzip")
-			body, tag = a.zipped, a.tag+"-gz"
-		}
-		h.Set("ETag", `"`+tag+`"`)
-		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(body))
+		a.serve(w, r, cache)
 	})
 }
 

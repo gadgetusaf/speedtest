@@ -1,4 +1,4 @@
-# Settings for one server go in a .env file next to this one; see the README.
+# Settings for one server go in a .env file next to this one; the README's tables explain each.
 services:
   speedtest:
     # `docker compose pull` gets the ready-made image; `up --build` makes one here.

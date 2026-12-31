@@ -33,7 +33,7 @@ test("after a test: the numbers, one answer and nothing to fix", async () => {
   await runs(p);
   assert.match(await p.text(ANSWER), /Your internet is fine/);
   assert.equal(await p.count(`${ANSWER} button`), 0);
-  assert.match((await p.text("ul[aria-label=Speeds]")).replace(/\s+/g, " "), /300 Mbps down 40\.0 Mbps up 12\.?0? ms ping/);
+  assert.match((await p.text("ul[aria-label=Speeds]")).replace(/\s+/g, " "), /Download 300 Mbps Upload 40\.0 Mbps Ping 12\.?0? ms/);
   assert.deepEqual(await layers(p), [false, false], "nothing opens by itself");
   await p.click("Run again");
   assert.equal(await p.count(ANSWER), 0, "an old answer isn't shown during a test");
@@ -114,6 +114,7 @@ test("someone else's result gets no verdict about this connection", async () => 
   const q = await b.page({ open: null, path: "/#r=1_t2k8j4_60_40_12,12,14,1,0,40_n_n", storage: { "speedtest.wifi-result": lost, "speedtest.plan": PLAN } });
   assert.equal(await q.count("section[aria-labelledby=opened]"), 1, await q.text("main"));
   assert.equal(await q.count(ANSWER), 0);
+  assert.ok(await q.eval(() => !!(document.querySelector("#opened")!.compareDocumentPosition(document.querySelector(".meter")!) & Node.DOCUMENT_POSITION_FOLLOWING)), "whose result it is comes before its numbers");
   await q.close();
 });
 

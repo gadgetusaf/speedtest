@@ -170,7 +170,7 @@ test("the largest numbers that can be saved still fit the charts and the report"
 
 test("a plan that makes no sense is left out of the report, one direction at a time", async () => {
   const p = await visit({ storage: { "speedtest.history": history([entry(NOW - HOUR, { download: 50, upload: 30 })]) } });
-  const hint = "Enter your plan's speeds under Results to include them.";
+  const hint = "Enter your plan's speeds under “All the numbers” to include them.";
   for (const [saved, down, up] of [
     ['{"download":"500","upload":40}', "–", "40.0"], ['{"download":100,"upload":-40}', "100", "–"], ['{"download":1e999,"upload":[40]}', "–", "–"],
     ['{"download":1000001,"upload":true}', "–", "–"], ["[500,40]", "–", "–"], ['"500"', "–", "–"], ['{"download":500,"upl', "–", "–"],

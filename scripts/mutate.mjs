@@ -10,9 +10,9 @@
 // time and memory, and is stopped with everything it started. At most two
 // copies of this tool run at a time on a computer; others wait for them.
 import { spawn } from "node:child_process";
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "..");
 const [source] = process.argv.slice(2).filter((a) => !a.startsWith("--"));
@@ -141,11 +141,11 @@ let invalid = 0;
 try {
   const copies = Array.from({ length: Math.min(option("jobs", 2), 4, chosen.length || 1) }, (_, i) => {
     const copy = join(work, String(i));
-    cpSync(join(root, "engine"), join(copy, "engine"), { recursive: true });
-    if (!go) {
-      for (const d of ["web", "tests"]) cpSync(join(root, d), join(copy, d), { recursive: true });
-      cpSync(join(root, "server/cmd/finder/testdata"), join(copy, "server/cmd/finder/testdata"), { recursive: true });
-      cpSync(join(root, "package.json"), join(copy, "package.json"));
+    if (go) mkdirSync(copy);
+    else {
+      // All of it, as tests also read the README, the server's settings and the like.
+      const skip = [".git", "node_modules", ".env", "server/data"];
+      cpSync(root, copy, { recursive: true, filter: (from) => !skip.includes(relative(root, from)) });
       symlinkSync(join(root, "node_modules"), join(copy, "node_modules"));
     }
     return copy;

@@ -3,15 +3,18 @@ import { DropLog, EVERY, steady } from "./drops.ts";
 // In a worker, because browsers slow down the timers of pages in the background.
 
 export type ToMonitor = "pause" | "resume" | "stop" | "froze";
-/** `failed` means it never connected at all. */
-export type FromMonitor = { watch: DropLog["watch"]; failed?: true };
+/** `failed` means it never connected at all; `waking`, that nothing has answered since the device slept. */
+export type FromMonitor = { watch: DropLog["watch"]; failed?: true; waking?: true };
 
 /** How long a new connection may take before trying another. Short at first, to
  * notice quickly when a brief dropout ends; then long enough for a slow link. */
 const patience = () => (counts && retries <= 4 ? 1500 : 5000);
 let retries = 0;
+/** The timer fires every 250 ms, so a gap this long means we were held up. */
+const HELD_UP = 2000;
 
 const send = (m: FromMonitor) => postMessage(m);
+const report = () => send({ watch: log.watch, ...(log.waking && { waking: true }) });
 const clock = steady();
 const log = new DropLog(clock());
 let paused = false;
@@ -21,13 +24,14 @@ let tries = 0;
  * ourselves, until a new try fails. */
 let counts = false;
 
-interface Line { ws: WebSocket; opened: number; asked: number; made: number }
+/** `late`: its answer may have waited for us, so it says nothing about the ping. */
+interface Line { ws: WebSocket; opened: number; asked: number; made: number; late: boolean }
 /** The connection in use, and while that one is silent, one more to replace it. */
 let lines: Line[] = [];
 
 function connect(): void {
   const url = new URL("/api/monitor", location.origin.replace(/^http/, "ws"));
-  const line: Line = { ws: new WebSocket(url), opened: 0, asked: 0, made: clock() };
+  const line: Line = { ws: new WebSocket(url), opened: 0, asked: 0, made: clock(), late: false };
   line.ws.onopen = () => {
     ever = counts = true;
     line.opened = clock();
@@ -36,13 +40,14 @@ function connect(): void {
   line.ws.onmessage = () => {
     const now = clock();
     if (paused || !line.asked) return;
-    if (log.reply(now, now - line.asked)) return hangUp();
+    notice(now);
+    if (log.reply(now, line.late ? null : now - line.asked)) return hangUp();
     line.asked = 0;
     retries = 0;
     // It works, so the others aren't needed.
     for (const l of lines) if (l !== line) l.ws.close();
     lines = [line];
-    send({ watch: log.watch });
+    report();
   };
   line.ws.onclose = () => {
     if (ever && !line.opened && lines.includes(line)) {
@@ -57,7 +62,22 @@ function ask(line: Line): void {
   const now = clock();
   log.ping(now);
   line.asked = now;
+  line.late = false;
   line.ws.send(new Uint8Array(1));
+}
+/** When this code last ran. */
+let ran = clock();
+/** A busy or half frozen device, or a clock put forward, can hold up everything here for
+ * seconds, answers included. That isn't silence on the line. */
+function notice(now: number): void {
+  if (now - ran > HELD_UP) {
+    log.heldUp(now);
+    for (const l of lines) if (l.asked && !l.late) {
+      l.late = true;
+      l.asked = now;
+    }
+  }
+  ran = now;
 }
 function hangUp(): void {
   for (const l of lines) l.ws.close();
@@ -69,8 +89,9 @@ function hangUp(): void {
 let next = 0;
 let told = 0;
 function tick(): void {
-  if (paused) return;
   const now = clock();
+  notice(now);
+  if (paused) return;
   if (log.tick(now, navigator.onLine)) hangUp(); // after sleep the old connection is probably dead
   if (!ever && lines.length === 0 && tries >= 3) {
     clearInterval(timer);
@@ -98,7 +119,7 @@ function tick(): void {
   }
   if (now - told > 2000) {
     told = now;
-    send({ watch: log.watch });
+    report();
   }
 }
 let lastTry = 0;
@@ -107,6 +128,7 @@ tick();
 
 onmessage = (e: MessageEvent<ToMonitor>) => {
   const now = clock();
+  notice(now);
   if (e.data === "froze") {
     if (!paused) log.froze(now);
   } else if (e.data === "resume") {
@@ -123,5 +145,5 @@ onmessage = (e: MessageEvent<ToMonitor>) => {
     clearInterval(timer);
     log.stop(now);
   }
-  send({ watch: log.watch });
+  report();
 };

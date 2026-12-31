@@ -51,6 +51,17 @@ function verdict(parts: { name: string; es: Entry[] }[], key: Key): { slow: bool
   };
 }
 
+/** How far the parts of the day have got, while there are too few tests to compare them. */
+export function soFar(entries: Entry[], crowded: Crowded): string {
+  const groups = groupBy(alone(entries, crowded), (e) => partOf(e.at));
+  const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
+  const parts = PARTS.flatMap((p) => {
+    const es = groups.get(p);
+    return es ? [`${p.toLowerCase()} ${count(es.length, "test")} on ${count(days(es), "day")}`] : [];
+  });
+  return parts.length ? `So far: ${parts.join(", ")}.` : "";
+}
+
 export const NO_SLOW = "No slow time of day stands out";
 /** Says when the connection is slow, or what is missing to tell. */
 export function slowTimes(entries: Entry[], crowded: Crowded): { enough: boolean; text: string; /** In a few words. */ brief: string } {

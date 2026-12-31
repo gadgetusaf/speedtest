@@ -165,12 +165,16 @@ test("the gauge never runs backwards or past its end", async () => {
   const seen = await visit(p, speeds.map((download, i) => toHash(entry(AT, { download, upload: speeds.at(-1 - i)! }))), () =>
     [...document.querySelectorAll("section[aria-label=Test] svg path[pathLength]")].map((e) => ({ filled: 100 - Number(e.getAttribute("stroke-dashoffset")), seen: e.getAttribute("opacity") === "1" })));
   for (const [ring, order] of [[0, seen], [1, seen.toReversed()]] as const) {
+    const before = { usual: 0, fast: 0 };
     order.forEach((s, i) => {
       const { filled, seen } = s[ring]!;
-      const which = `ring ${ring} at ${speeds[i]} Mbps: ${filled}`;
-      assert.ok(filled >= (i ? order[i - 1]![ring]!.filled : 0) && filled <= 100, which);
+      // The faster of the two picks the dial for both.
+      const dial = Math.max(speeds[i]!, speeds.at(-1 - i)!) > 2500 ? "fast" : "usual";
+      const which = `ring ${ring} at ${speeds[i]} Mbps on the ${dial} dial: ${filled}`;
+      assert.ok(filled >= before[dial] && filled <= 100, which);
+      before[dial] = filled;
       assert.equal(seen, speeds[i]! > 0, `${which}, visible`);
-      assert.equal(filled === 100, speeds[i]! >= 2500, `${which}, full`);
+      assert.equal(filled === 100, speeds[i]! >= (dial === "fast" ? 10_000 : 2500), `${which}, full`);
     });
   }
   await p.close();
@@ -335,7 +339,7 @@ test("a broken link is explained, and starting a test gets rid of it", async () 
     download: document.querySelector<HTMLElement>("section[aria-labelledby=results] dd")!.innerText,
     made: document.querySelectorAll("main img, main script").length,
   });
-  const want = { status: BROKEN, buttons: ["Start test"], headings: ["Speed over time (Mbps)", "Results"], download: "–", made: 0 };
+  const want = { status: BROKEN, buttons: ["Start test"], headings: ["All the numbers", "Speed over time (Mbps)"], download: "–", made: 0 };
   assert.deepEqual(await p.eval(read), want, "opened with a cut-off link");
   const broken = ["#r=", "#r=<img src=x onerror=alert(1)>", `${good}_Kitchen`, `${good}%20`, good.replace("_480_", "_1e5_"), good.replace("_480_", "_-480_"), good.replace("_480_", "_1000001_"), good.replace("#r=1_", "#r=2_"), `#r=${"9".repeat(200_000)}`];
   for (const h of broken) {

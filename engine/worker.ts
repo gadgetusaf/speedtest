@@ -1,7 +1,7 @@
 import { measurePing } from "./ping.ts";
 import { measureSingle } from "./single.ts";
-import { measureDownload, measureUpload } from "./transfer.ts";
-import { sharesConnection, socketsWork } from "./sockets.ts";
+import { DISTANT_MS, measureDownload, measureUpload } from "./transfer.ts";
+import { sharesConnection, socketsAnswer, socketsWork } from "./sockets.ts";
 import { closeTest, Curve, logTest, openTest, RefusedError } from "./session.ts";
 import type { Options, Phase, Result, WorkerMessage } from "./types.ts";
 
@@ -27,9 +27,12 @@ self.onmessage = async ({ data }: MessageEvent<Options>) => {
     }
     const ping = await measurePing(session, report("ping"));
     const [down, up] = [new Curve(), new Curve()];
+    // For the upload, but asked during the download's warm-up, so it takes no extra time.
+    const distant = !shared && ping.median >= DISTANT_MS;
+    const answers = distant ? socketsAnswer(test) : null;
     const download = await measureDownload(session, report("download", down));
     await settle();
-    const upload = await measureUpload(session, report("upload", up));
+    const upload = await measureUpload({ ...session, distant, sockets: sockets || (await answers) === true }, report("upload", up));
     const result: Result = {
       ping,
       download: download.mbps,

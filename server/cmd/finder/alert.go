@@ -301,6 +301,7 @@ func removeAlerts(dir string, out io.Writer) error {
 	remove := func(name string) error { // a running finder may be reading it
 		return patient(func() error { return os.Remove(filepath.Join(dir, name)) })
 	}
+	remove(alertName + ".new") // left by a crash, and it holds the address
 	err := remove(alertName)
 	remove(queueName) // a running finder does that too
 	if errors.Is(err, fs.ErrNotExist) {

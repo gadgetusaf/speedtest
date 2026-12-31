@@ -1,6 +1,7 @@
 <script lang="ts">
   import { type Single, type SingleStep } from "../engine/index.ts";
   import { speed } from "./format.ts";
+  import { least } from "./limit.ts";
   import { about } from "./repeat.ts";
   import { singleGB, singleVerdict, STEPS } from "./single.ts";
 
@@ -23,6 +24,13 @@
   let { download, found, step, value, problem, busy, run, stop }: Props = $props();
 
   const verdict = $derived(found === undefined ? null : singleVerdict(found));
+  /** The three downloads, side by side. The words below say the same. */
+  const bars = $derived.by(() => {
+    if (!found || found.crowded) return [];
+    const all = [found.first, found.all, found.again];
+    const best = Math.max(...all);
+    return all.map((v, i) => ({ name: STEPS[i]!, text: `${least(v, "download")} Mbps`, share: best > 0 ? (v / best) * 100 : 0 }));
+  });
 </script>
 
 <div class="single">
@@ -30,6 +38,7 @@
   <div class="row">
     <!-- One button for both, so that it keeps the focus. -->
     <button class="quiet" disabled={step === null && busy} onclick={() => (step === null ? run() : stop())}>{step !== null ? "Stop comparing" : verdict ? "Compare again" : "Compare with a single download"}</button>
+    {#if step !== null}<span class="parts" aria-hidden="true">{#each STEPS as s, i (s)}<i class={{ done: i + 1 < step, at: i + 1 === step }}></i>{/each}</span>{/if}
     {#if step}<span class="now">{speed(value)} Mbps</span>{/if}
   </div>
   <div role="status">
@@ -38,6 +47,11 @@
     {:else if verdict}
       <div class="verdict">
         <h3>{verdict.headline}</h3>
+        {#if bars.length}
+          <div class="bars" aria-hidden="true">
+            {#each bars as b (b.name)}<span>{b.name}</span><svg viewBox="0 0 100 1" preserveAspectRatio="none"><path d="M0 0H{b.share.toFixed(1)}V1H0z" /></svg><b>{b.text}</b>{/each}
+          </div>
+        {/if}
         {#each verdict.notes as n (n)}<p>{n}</p>{/each}
       </div>
     {/if}
@@ -48,9 +62,17 @@
   .single { margin-top: 1.25rem; }
   p { max-width: 46rem; overflow-wrap: anywhere; }
   .note { font-size: 0.875rem; color: var(--ink-2); }
-  h3 { margin: 0 0 0.25rem; font-size: 1rem; font-weight: 600; }
   .row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; margin-block: 0.75rem; }
   .now { font-weight: 600; font-variant-numeric: tabular-nums; }
-  .verdict { max-width: 46rem; padding: 1rem; background: var(--surface); border-radius: 0.75rem; }
-  .verdict p + p { margin-top: 0.5rem; }
+  .parts { display: inline-flex; gap: 0.25rem; }
+  .parts i { width: 1.75rem; height: 0.375rem; border-radius: 1rem; background: var(--axis); }
+  .parts .done { background: var(--accent); }
+  .parts .at { background: var(--accent); animation: pulse 1.4s ease-in-out infinite alternate; }
+  @keyframes pulse { to { opacity: 0.25; } }
+  @media (prefers-reduced-motion: reduce) { .parts .at { animation: none; opacity: 0.5; } }
+  .bars { display: grid; grid-template-columns: auto minmax(2rem, 1fr) auto; align-items: center; gap: 0.375rem 0.75rem; max-width: 34rem; margin-block: 0.75rem; font-size: 0.875rem; }
+  .bars span { color: var(--ink-2); }
+  .bars b { font-weight: 600; font-variant-numeric: tabular-nums; }
+  svg { display: block; width: 100%; height: 0.5rem; border-radius: 1rem; background: var(--grid); }
+  path { fill: var(--download); }
 </style>

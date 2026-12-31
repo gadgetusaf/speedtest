@@ -83,7 +83,7 @@ test("it asks before it passes the data limit", () => on({ storage: { "speedtest
   const n = await workers(p);
   await p.click(GO);
   await p.until(() => document.querySelector("dialog")?.open);
-  assert.match(await p.text("dialog"), /needs about 990 MB, and you've used 4\.2 GB of the 5\.0 GB/);
+  assert.match(await p.text("dialog"), /needs up to 990 MB, and you've used 4\.2 GB of the 5\.0 GB/);
   await p.click("Don't test");
   await p.until(() => !document.querySelector("dialog"));
   assert.equal(await workers(p), n);

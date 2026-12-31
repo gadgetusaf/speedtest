@@ -2,6 +2,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"embed"
 	"errors"
@@ -9,7 +10,9 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -81,8 +84,23 @@ func main() {
 	if c.OpenAdmin && *metricsAddr != "" {
 		log.Print("warning: SECUREADMIN is on, so the owner's pages ask for no password. Whoever reaches their port can read and change everything there: let only a proxy that asks for a sign-in reach it")
 	}
+	// Before the folder is opened, which deletes what is too old: another copy with other settings
+	// may be using it.
+	public, err := listen(*addr)
+	if err != nil {
+		log.Fatalf("-addr: %v", err)
+	}
+	var private net.Listener
+	if *metricsAddr != "" {
+		if private, err = listen(*metricsAddr); err != nil {
+			log.Fatalf("-metrics-addr: %v", err)
+		}
+	}
 	if err := c.openData(*dataDir, *logDays, *logMaxMB, *logAddresses, *linkDays, *metricsAddr, password); err != nil {
 		log.Fatal(err)
+	}
+	if _, err := fs.Stat(static, "index.html"); err != nil {
+		log.Print("warning: the page hasn't been built, so visitors get an error. Run \"npm run build\", then build this program again")
 	}
 	handler, tests := newHandler(static, c)
 	keeping, kept := make(chan struct{}), make(chan struct{})
@@ -112,7 +130,6 @@ func main() {
 	protocols := new(http.Protocols)
 	protocols.SetHTTP1(true)
 	srv := &http.Server{
-		Addr:              *addr,
 		Handler:           handler,
 		Protocols:         protocols,
 		ReadHeaderTimeout: 10 * time.Second,
@@ -120,10 +137,11 @@ func main() {
 		MaxHeaderBytes:    16 << 10,
 	}
 
-	if *metricsAddr != "" {
-		private := &http.Server{Addr: *metricsAddr, Handler: ownersPages(tests, c, password), ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second}
-		go func() { log.Fatal(private.ListenAndServe()) }()
-		log.Printf("metrics on http://%s/metrics", *metricsAddr)
+	if private != nil {
+		owners := &http.Server{Handler: ownersPages(tests, c, password), ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second}
+		go func() { log.Fatal(owners.Serve(private)) }()
+		log.Printf("status page on %s", siteAt(private.Addr(), "/"))
+		log.Printf("metrics on %s", siteAt(private.Addr(), "/metrics"))
 	}
 	log.Printf("limits: %d tests at once, %d per visitor per hour, %g GB per day (0 = no limit)", c.MaxTests, c.PerHour, *dailyGB)
 	if c.Operator == "" || c.Contact == "" {
@@ -135,18 +153,19 @@ func main() {
 	stop, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	failed := make(chan error, 1)
-	go func() { failed <- srv.ListenAndServe() }()
-	log.Printf("listening on http://%s", *addr)
+	go func() { failed <- srv.Serve(public) }()
+	log.Printf("listening on %s", siteAt(public.Addr(), ""))
 	select {
 	case err := <-failed:
 		log.Fatal(err)
 	case <-stop.Done():
 	}
+	cancel() // so that a second Ctrl-C ends it at once
 	// Tests end at once. Data on its way between two devices gets a moment, but
 	// Docker kills the process after 10 s, so give up slightly sooner.
 	log.Print("stopping")
-	wait, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-	defer cancel()
+	wait, done := context.WithTimeout(context.Background(), 8*time.Second)
+	defer done()
 	if err := srv.Shutdown(wait); errors.Is(err, context.DeadlineExceeded) {
 		log.Print("stopped with requests still running")
 	}
@@ -158,6 +177,18 @@ func main() {
 	case <-kept:
 	case <-time.After(500 * time.Millisecond): // Docker is about to lose patience
 	}
+}
+
+// listen reads an empty address as port 80, as Go's own server does.
+func listen(addr string) (net.Listener, error) { return net.Listen("tcp", cmp.Or(addr, ":http")) }
+
+// siteAt is a link that works on this computer. "All addresses" isn't one.
+func siteAt(a net.Addr, path string) string {
+	host, port, _ := net.SplitHostPort(a.String())
+	if ip, err := netip.ParseAddr(host); err == nil && ip.IsUnspecified() {
+		return "http://localhost:" + port + path + " and all other addresses of this computer"
+	}
+	return "http://" + a.String() + path
 }
 
 // openData opens what the server keeps, and refuses settings that can't work.

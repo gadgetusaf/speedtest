@@ -155,7 +155,11 @@ export function byName(entries: Entry[]): Group[] {
   if (groups.size < 2) return [];
   return [...groups]
     .map(([name, es]) => {
-      const busy = es.flatMap((e) => diagnose(e.result).busy?.ping ?? []);
+      // As `diagnose` has it, but without writing its advice for each of thousands of tests.
+      const busy = es.flatMap((e) => {
+        const { downloadPing: down, uploadPing: up } = fair(e.result);
+        return down || up ? Math.max(down?.median ?? 0, up?.median ?? 0) : [];
+      });
       return {
         name, count: es.length, busy: busy.length ? median(busy) : null,
         download: median(es.map((e) => e.result.download)), upload: median(es.map((e) => e.result.upload)),

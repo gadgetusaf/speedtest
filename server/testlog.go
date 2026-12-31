@@ -101,6 +101,7 @@ type testLog struct {
 	monitors     map[*record]struct{} // open now
 	monitorDay   string
 	monitorCount int
+	roomFrom     string // the days before it were deleted to make room
 }
 
 var logName = regexp.MustCompile(`^tests-(\d{4}-\d\d-\d\d)\.jsonl$`)
@@ -319,9 +320,16 @@ func (l *testLog) addMonitor(m record, now time.Time) {
 }
 
 // oldest is the first day that is still kept. A record is deleted at the latest
-// when it is as old as the owner promised.
+// when it is as old as the owner promised. Days that made room are gone too, and so
+// are the notes on their tests: see sweepData.
 func (l *testLog) oldest(now time.Time) string {
-	return now.UTC().AddDate(0, 0, 1-l.days).Format(time.DateOnly)
+	day := now.UTC().AddDate(0, 0, 1-l.days).Format(time.DateOnly)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.roomFrom > now.UTC().Format(time.DateOnly) {
+		return day // the clock was wrong then, and must not stop the log now
+	}
+	return max(day, l.roomFrom)
 }
 
 // write adds records to the files of the days they began on.
@@ -346,7 +354,11 @@ func (l *testLog) write(rs []record, now time.Time) {
 	defer l.files.Unlock()
 	for day, b := range lines {
 		// Making room only ever deletes older days.
-		if s, err := os.Stat(l.path(day)); err == nil && s.Size()+int64(b.Len()) > l.maxBytes {
+		size := int64(b.Len())
+		if s, err := os.Stat(l.path(day)); err == nil {
+			size += s.Size()
+		}
+		if size > l.maxBytes {
 			l.lost(counts[day], errors.New("one day's records reached -log-max-mb"))
 			continue
 		}
@@ -362,21 +374,36 @@ func appendTo(path string, b []byte) error {
 	if err != nil {
 		return err
 	}
+	return cmp.Or(addAtEnd(f, b), f.Close())
+}
+
+type logEnd interface {
+	io.ReaderAt
+	io.WriteSeeker
+	Sync() error
+	Truncate(int64) error
+}
+
+// addAtEnd adds all of it or nothing.
+func addAtEnd(f logEnd, b []byte) error {
 	end, err := f.Seek(0, io.SeekEnd)
 	if err == nil && end > 0 {
-		// A crash or a full disk may have left half a line.
+		// A crash may have left half a line.
 		var last [1]byte
 		if _, err = f.ReadAt(last[:], end-1); err == nil && last[0] != '\n' {
 			b = append([]byte{'\n'}, b...)
 		}
 	}
-	if err == nil {
-		_, err = f.Write(b)
+	if err != nil {
+		return err
 	}
-	if err == nil {
+	if _, err = f.Write(b); err == nil {
 		err = f.Sync()
 	}
-	return cmp.Or(err, f.Close())
+	if err != nil {
+		f.Truncate(end) // a full disk takes a part, though all of it counts as lost
+	}
+	return err
 }
 
 type logFile struct {
@@ -401,10 +428,24 @@ func (l *testLog) list() []logFile {
 	return fs // ReadDir sorts by name
 }
 
+// dropCopies deletes what a crash left of a file that was being replaced. It has
+// records too, but no day's end would ever delete it. l.files must be held.
+func (l *testLog) dropCopies() {
+	entries, _ := os.ReadDir(l.dir)
+	for _, e := range entries {
+		if name, ok := strings.CutSuffix(e.Name(), ".new"); ok && logName.MatchString(name) {
+			if err := os.Remove(filepath.Join(l.dir, e.Name())); err != nil {
+				log.Printf("a leftover copy of the test log couldn't be deleted: %v", err)
+			}
+		}
+	}
+}
+
 // expire deletes the days whose time is over.
 func (l *testLog) expire(now time.Time) {
 	l.files.Lock()
 	defer l.files.Unlock()
+	l.dropCopies()
 	for _, f := range l.list() {
 		if f.day < l.oldest(now) {
 			if err := os.Remove(l.path(f.day)); err != nil {
@@ -428,6 +469,11 @@ func (l *testLog) makeRoom(now time.Time) {
 		}
 		if os.Remove(l.path(f.day)) == nil {
 			total -= f.size
+			if day, err := time.Parse(time.DateOnly, f.day); err == nil {
+				l.mu.Lock()
+				l.roomFrom = day.AddDate(0, 0, 1).Format(time.DateOnly)
+				l.mu.Unlock()
+			}
 			log.Printf("the test log reached -log-max-mb, so %s was deleted", f.day)
 		}
 	}
@@ -440,6 +486,9 @@ func (l *testLog) read(day string, each func(record) bool) error {
 		var r record
 		if json.Unmarshal(line, &r) != nil || r.ID == "" {
 			return true, nil
+		}
+		if m := r.Result; m != nil && (m.Ping == nil || m.Download == nil || m.Upload == nil) {
+			r.Result = nil // not ours: readResult never lets one pass
 		}
 		return each(r), nil
 	})
@@ -637,10 +686,17 @@ func readResult(body io.Reader) (*result, error) {
 }
 
 // Doubtful says if a result needs more data than the server saw move. Speeds are
-// averages over 8 seconds, and a Mbps for 8 seconds is a million bytes.
+// averages over what came after 2 seconds of warm-up: 8 seconds, or down to 3 if the
+// speed settled. The curve has a point every half second. A Mbps for 8 seconds is a million bytes.
 func (r record) Doubtful() bool {
-	short := func(mbps float64, moved int64) bool { return mbps*1e6 > float64(moved)*1.05+1e5 }
-	return r.Result != nil && (short(*r.Result.Download, r.Sent) || short(*r.Result.Upload, r.Received))
+	short := func(mbps float64, curve []float64, moved int64) bool {
+		seconds := 8.0
+		if len(curve) > 0 {
+			seconds = min(max(float64(len(curve)-1)/2-2, 3), 8)
+		}
+		return mbps*1e6*seconds/8 > float64(moved)*1.05+1e5
+	}
+	return r.Result != nil && (short(*r.Result.Download, r.Result.DownloadCurve, r.Sent) || short(*r.Result.Upload, r.Result.UploadCurve, r.Received))
 }
 
 // logState is what the status page says about the log.
@@ -676,5 +732,7 @@ func (l *testLog) between(from, to string) []string {
 
 // leftOver says if a log that was turned off left something, which nothing deletes.
 func leftOver(dir string) bool {
-	return len((&testLog{dir: dir}).list()) > 0 || holdsData(filepath.Join(dir, namesFile))
+	l := &testLog{dir: dir}
+	l.dropCopies()
+	return len(l.list()) > 0 || holdsData(filepath.Join(dir, namesFile))
 }

@@ -202,6 +202,7 @@ test("both come back after a reload or a lost connection, with all that happened
   await helped.eval("window.WebSocket = class { close() {} }; __ws.close()");
   await says(helped, CARD, /Your connection was lost\. Trying again/);
   await says(helper, HELP, /The other person's connection was lost/);
+  assert.match(await helper.text(HELP), /If they closed the page, this code won't let them back in/);
   await helper.eval("window.WebSocket = class { close() {} }; __ws.close()");
   await says(helper, HELP, /Your connection was lost\. Trying again/);
   await helped.click("Stop", BAR); // also without a connection
@@ -376,5 +377,21 @@ test("a test that already ran when they agreed stays private", async () => {
   await helped.click("Run again");
   await runs(helped);
   await has(helper, 1);
+  await end(helper, helped);
+});
+
+test("someone whose connection fails at first can try the same link again, and is asked again", async () => {
+  const { helper, code } = await offer();
+  const down = "{ const W = WebSocket; window.__down = true; window.WebSocket = function (...a) { if (!window.__down) return new W(...a); const s = { readyState: 0, close() {} }; setTimeout(() => s.onclose?.({ code: 1006 }), 10); return s; }; }";
+  const helped = await open({ path: `/#help=${code}`, before: down });
+  await helped.click("Let them watch", CARD);
+  await sleep(4000); // its four tries take about seven seconds
+  await says(helped, CARD, /This site couldn't be reached/);
+  await helped.eval("window.__down = false");
+  await helped.click("Try again", CARD);
+  await says(helped, CARD, /Go on only if you know this person/);
+  assert.equal(await helped.eval(() => document.activeElement?.getAttribute("aria-label")), "Help from someone else");
+  await helped.click("Let them watch", CARD);
+  await says(helper, HELP, /Pick the first step/);
   await end(helper, helped);
 });

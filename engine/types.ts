@@ -11,6 +11,8 @@ export interface Options {
   pings: number;
   /** The site keeps a log of tests, so tell it what was measured. */
   log?: boolean;
+  /** End each direction as soon as its speed and ping have settled. `duration` is then the longest. */
+  early?: boolean;
   /** Compare one connection with all of them, instead of the usual test. */
   single?: boolean;
 }
@@ -20,6 +22,8 @@ export type Session = Options & {
   test: string;
   /** Send data over WebSockets instead of plain requests. */
   sockets: boolean;
+  /** Far away, and plain requests work too: they take over if a socket fails. */
+  distant?: boolean;
 };
 
 export type Phase = "ping" | "download" | "upload";

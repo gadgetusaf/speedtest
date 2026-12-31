@@ -4,7 +4,10 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light dark">
-    <meta name="description" content="Test your download speed, upload speed and ping.">
+    <!-- The page's own background, so that a phone's bars don't stand out: see --page in app.css. -->
+    <meta name="theme-color" content="#f9f9f9" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#0b0b0b" media="(prefers-color-scheme: dark)">
+    <meta name="description" content="See how fast your internet is and what it's good enough for, and find out what slows it down. No ads, no account.">
     <!-- The server fills these in, and the names below: see server/brand.go. -->
     <meta name="application-name" content="Speed test">
     <meta name="accent" content="">
@@ -16,15 +19,15 @@
     <meta name="homes" content="">
     <title>Speed test</title>
     <meta property="og:title" content="Speed test">
-    <meta property="og:description" content="Test your download speed, upload speed and ping.">
+    <meta property="og:description" content="See how fast your internet is and what it's good enough for, and find out what slows it down. No ads, no account.">
     <link rel="icon" href="/icon.svg">
     <link rel="apple-touch-icon" href="/icon-180.png">
     <link rel="manifest" href="/site.webmanifest">
   </head>
   <body>
     <div id="app"></div>
-    <!-- Shows after a few seconds if the page didn't open, and without JavaScript. -->
-    <p id="old">This page needs JavaScript and a browser from 2023 or later, such as Safari 16, Chrome 110 or Firefox 115. If nothing appears, update your browser or try another one.</p>
+    <!-- Shows after a few seconds if the page hasn't opened yet, and without JavaScript. -->
+    <p id="old">This page is taking a while to open. On a slow connection, give it a little longer. If nothing appears, turn on JavaScript, and update your browser or try another one: it has to be from 2023 or later, such as Safari 16, Chrome 110 or Firefox 115.</p>
     <script type="module" src="./main.ts"></script>
   </body>
 </html>

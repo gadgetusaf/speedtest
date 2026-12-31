@@ -1,7 +1,10 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { onMount, tick } from "svelte";
+  import { median } from "../engine/stats.ts";
+  import { keepAwake } from "./awake.ts";
   import type { Crowded } from "./crowded.ts";
   import { type Device, deviceVerdict, EACH, fromHash, isFresh, nameOf, toHash } from "./device.ts";
+  import { least } from "./limit.ts";
   import { qr } from "./qr.ts";
   import Qr from "./Qr.svelte";
   import { type Entry, MAX_NAME, tidyName } from "./record.ts";
@@ -46,6 +49,8 @@
   let said = $state("");
   let box = $state<HTMLDivElement>();
   let copied = $state("");
+  let showLink = $state(false);
+  let named = $state<HTMLInputElement>();
 
   function set(change: Partial<Kept>) {
     kept = { ...kept, ...change };
@@ -67,13 +72,17 @@
     // A long name in another script may not fit a small code.
     return qr(page + toHash(d)) ? page + toHash(d) : page + toHash({ ...d, name: "" });
   });
+  const usual = (key: "download" | "upload") => least(median(mine.map((e) => e.result[key])), key);
   const dots = $derived(link ? qr(link) : null);
 
   async function measure() {
     if (kept.other && !isFresh(kept.other, Date.now())) return void old();
     if (!(await allowed(EACH)) || busy || step) return;
-    said = "";
-    set({ tests: [] });
+    said = copied = "";
+    showLink = false;
+    // Tapping a button on an iPhone leaves the field focused, so its change may not have been told.
+    set({ tests: [], ...(named && { name: tidyName(named.value) }) });
+    const rest = keepAwake(() => {}); // two tests take longer than some phones stay on
     for (step = 1; step <= EACH; step++) {
       const e = await run(kept.name);
       if (!e) {
@@ -82,6 +91,7 @@
       }
       set({ tests: [...kept.tests, e.at] });
     }
+    rest();
     step = 0;
     await tick();
     box?.scrollIntoView({ block: "center" });
@@ -90,8 +100,21 @@
     set({ other: null, tests: [] });
     said = "That link is over an hour old, and the network may have changed since. Start again on the slow device.";
   }
+  /** The other device would refuse a code this old. */
+  function look(): boolean {
+    if (!done || kept.other || isFresh({ at: Math.max(...mine.map((e) => e.at)), name: "", tests: [] }, Date.now())) return false;
+    set({ tests: [] });
+    copied = "";
+    showLink = false;
+    return true;
+  }
+  onMount(() => void look());
+  function seen() {
+    if (!document.hidden && look()) said = "The tests here are over an hour old, and the network may have changed since. Test this device again.";
+  }
   async function restart() {
-    said = "";
+    said = copied = "";
+    showLink = false;
     set({ other: null, tests: [] });
     await tick(); // the button just pressed disappears
     box?.focus({ preventScroll: true });
@@ -101,7 +124,9 @@
       await navigator.clipboard.writeText(link);
       copied = "Copied.";
     } catch {
-      copied = "Couldn't copy.";
+      // Browsers only allow copying on secure (https) pages.
+      showLink = true;
+      copied = "Copy the link below.";
     }
   }
 
@@ -125,17 +150,20 @@
   }));
 </script>
 
+<svelte:document onvisibilitychange={seen} />
+
 <div bind:this={box} tabindex="-1">
   {#if kept.other}
     <p>Compare this device with {kept.other.name ? `“${nameOf(kept.other)}”` : nameOf(kept.other)}. Hold it in the same spot, on the same Wi-Fi.</p>
   {:else}
-    <p class="note">Is one device slow, or everything here? Test the slow device {EACH} times, then scan its code with another device in the same spot and test there.</p>
-    <label>Name of this device <input value={kept.name} maxlength={MAX_NAME} placeholder="Laptop" autocomplete="off" disabled={step > 0} onchange={(e) => set({ name: tidyName(e.currentTarget.value) })} /></label>
+    <p class="note">Is one device slow, or everything here? Start on the slow one. Then scan its code with another device in the same spot, and test there too. Each device takes {EACH} tests, about a minute.</p>
+    <label>Name of this device <input bind:this={named} value={kept.name} maxlength={MAX_NAME} placeholder="Laptop" autocomplete="off" disabled={step > 0} onchange={(e) => set({ name: tidyName(e.currentTarget.value) })} /></label>
   {/if}
   <div class="row">
     <!-- One button for both, so that it keeps the focus. -->
-    <button class="quiet" disabled={!step && busy} onclick={() => (step ? stop() : measure())}>{step ? "Stop" : done ? "Test this device again" : "Test this device"}</button>
-    <span class="note">{step ? `Testing, ${step} of ${EACH}. Leave it where it is.` : ""}</span>
+    <button class={["quiet", { go: !step && !done }]} disabled={!step && busy} onclick={() => (step ? stop() : measure())}>{step ? "Stop" : done ? "Test this device again" : "Test this device"}</button>
+    {#if step}<span class="parts" aria-hidden="true">{#each { length: EACH }, i}<i class={{ done: i + 1 < step, at: i + 1 === step }}></i>{/each}</span>{/if}
+    <span class="note" role="status">{step ? `Testing, ${step} of ${EACH}. Leave it where it is.` : ""}</span>
   </div>
   <div role="status">
     {#if said}<p>{said}</p>{/if}
@@ -145,11 +173,12 @@
         {#each verdict.notes as n (n)}<p>{n}</p>{/each}
       </div>
     {:else if done && busyServer && !kept.other}<p>Other people's tests ran during some of yours, which can slow them. Test again in a few minutes.</p>
-    {:else if link}<p>Now scan this with another device in the same spot, within an hour:</p>{/if}
+    {:else if link}<p>This device got {usual("download")} Mbps down and {usual("upload")} up.</p><p class="next">Now scan this with another device in the same spot, within an hour:</p>{/if}
   </div>
   {#if link}
     {#if dots}<Qr {dots} label="QR code that opens this page on another device with these speeds" />{/if}
     <div class="row"><button class="quiet" onclick={copy}>Copy the link</button><span class="note" role="status">{copied}</span></div>
+    {#if showLink}<input class="link" readonly value={link} aria-label="Link for the other device" onfocus={(e) => e.currentTarget.select()} />{/if}
     <p class="note">The link holds only these speeds, the time and the name. Our server never gets them.</p>
   {/if}
   {#if !step && (kept.other || kept.tests.length)}<div class="row"><button class="quiet" onclick={restart}>Start again</button></div>{/if}
@@ -158,11 +187,16 @@
 <style>
   div:focus { outline: none; }
   p { max-width: 46rem; overflow-wrap: anywhere; }
-  h3 { margin: 0 0 0.25rem; font-size: 1rem; font-weight: 600; }
   .note, label { font-size: 0.875rem; color: var(--ink-2); }
   label { display: grid; gap: 0.4rem; max-width: 16rem; margin-top: 0.75rem; }
   input { min-height: 2.5rem; padding: 0.4rem 0.6rem; font: inherit; font-size: 1rem; color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 0.5rem; }
+  .link { width: 100%; max-width: 30rem; margin-bottom: 0.75rem; }
   .row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; margin-block: 0.75rem; }
-  .verdict { max-width: 46rem; margin-bottom: 1rem; padding: 1rem; background: var(--surface); border-radius: 0.75rem; }
-  .verdict p + p { margin-top: 0.5rem; }
+  .next { margin-block: 0.25rem 0.75rem; font-weight: 600; }
+  .parts { display: inline-flex; gap: 0.25rem; }
+  .parts i { width: 1.75rem; height: 0.375rem; border-radius: 1rem; background: var(--axis); }
+  .parts .done { background: var(--accent); }
+  .parts .at { background: var(--accent); animation: pulse 1.4s ease-in-out infinite alternate; }
+  @keyframes pulse { to { opacity: 0.25; } }
+  @media (prefers-reduced-motion: reduce) { .parts .at { animation: none; opacity: 0.5; } }
 </style>

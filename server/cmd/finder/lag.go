@@ -91,8 +91,11 @@ func showLag(ctx context.Context, p prober, out io.Writer) error {
 		return len(v) - len(slices.DeleteFunc(slices.Clone(v), func(x float64) bool { return x != unsent }))
 	}
 	from, worst := lagQuiet, 0.0
+	gone := false // for a while, too few pings came back to tell how slow they were
 	for i := lagQuiet; i+lagWindow <= lagPings; i++ {
-		if v := answers(steps[2][i : i+lagWindow]); len(v)*3 >= lagWindow && median(v) > worst {
+		if v := answers(steps[2][i : i+lagWindow]); len(v)*3 < lagWindow {
+			gone = true
+		} else if median(v) > worst {
 			from, worst = i, median(v)
 		}
 	}
@@ -109,13 +112,16 @@ func showLag(ctx context.Context, p prober, out io.Writer) error {
 		}
 		quiet[i], busy[i] = median(before), median(during)
 		added[i] = max(0, busy[i]-quiet[i])
-		gone := 1 - float64(len(answers(steps[i])))/float64(sent(steps[i]))
-		fmt.Fprintf(out, "%-10s %6.1f ms %6.1f ms %6.1f%%\n", name, quiet[i], busy[i], 100*gone)
+		missing := 1 - float64(len(answers(steps[i])))/float64(sent(steps[i]))
+		fmt.Fprintf(out, "%-10s %6.1f ms %6.1f ms %6.1f%%\n", name, quiet[i], busy[i], 100*missing)
 	}
 	fmt.Fprintln(out)
 	switch {
 	case !known[2]:
 		fmt.Fprintln(out, "Too many pings to the internet got lost to say more.")
+	case added[2] < slowBy && gone:
+		// Pings that wait longer than a second count as lost, so this may be the worst delay of all.
+		fmt.Fprintf(out, "Ping rose by %.0f ms at most in the pings that came back. That is little, but for a while most got lost. A very busy connection can do that, so this doesn't show that all is well.\n", added[2])
 	case added[2] < slowBy:
 		fmt.Fprintf(out, "Ping rose by %.0f ms at most. That is little, if the speed test ran during these 50 seconds.\n", added[2])
 	default:

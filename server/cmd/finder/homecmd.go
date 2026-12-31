@@ -69,9 +69,16 @@ func saveHome(dir string, n homeNote) error {
 func listenHome(port int) (net.Listener, error) {
 	ln, err := net.Listen("tcp4", fmt.Sprintf(":%d", port))
 	if err != nil {
-		return nil, fmt.Errorf("port %d is taken by another program, or not allowed; -port=%d would use another", port, port+1)
+		return nil, fmt.Errorf("port %d is taken by another program, or not allowed; -port=%d would use another", port, otherPort(port))
 	}
 	return ln, nil
+}
+
+func otherPort(port int) int {
+	if port >= 65535 {
+		return port - 1
+	}
+	return port + 1
 }
 
 // homeKeeper opens the page in a finder that runs all the time.
@@ -329,12 +336,15 @@ func (c homeCommand) ask(ctx context.Context, own netip.Prefix) error {
 	if n.Error != "" || n.Port == 0 || n.Key == "" {
 		if n.Error == "" {
 			n.Error = "it isn't open yet; try again in a minute"
+		} else if strings.Contains(n.Error, "-port=") {
+			// That one doesn't hear what "finder home" is told.
+			n.Error += ". The finder that runs here needs to be told: add that to its \"finder install\" or \"finder run\""
 		}
 		return errors.New(n.Error)
 	}
 	c.show(own, n, "")
-	if c.site != "" {
-		fmt.Fprintln(c.out, "The finder that runs here uses its own -site and -monthly-gb, not the ones given now.")
+	if c.site != "" || c.port != homePort && c.port != n.Port {
+		fmt.Fprintln(c.out, "The finder that runs here uses its own -site, -monthly-gb and -port, not the ones given now.")
 	}
 	return nil
 }

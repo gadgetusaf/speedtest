@@ -158,7 +158,7 @@ test("a period without tests says so and can't be printed", async () => {
 });
 
 test("a test at exactly 70% of the plan isn't under it, and a missing plan leaves dashes", async () => {
-  const hint = "Enter your plan's speeds under Results to include them.";
+  const hint = "Enter your plan's speeds under “All the numbers” to include them.";
   const entries = [350, 349.99, 351, 1000].map((download, i) => entry(utc(6, 10 + i), { download, upload: 41 + i }));
   await each([
     [{ download: 500, upload: 0 }, ["Download", "500", "351 (70%)", "350", "1 of 4"], ["Upload", "–", "42.5", "41.0", "–"], false],
@@ -326,14 +326,14 @@ test("with a report open only the report prints, in light colors", async () => {
   const p = await visit({ entries: [entry(utc(6, 14), { ping: { ...result().ping, median: 9.94, min: 9 } }), entry(utc(6, 13), { ping: { ...result().ping, median: 9.96, min: 9 } })], dark: true });
   await report(p);
   const look = async () => ({ page: tidy(await p.text("body")), report: tidy(await p.text(REPORT)), scheme: await p.eval(() => getComputedStyle(document.documentElement).colorScheme) });
-  const hint = "Enter your plan's speeds under Results to include them.";
+  const hint = "Enter your plan's speeds under “All the numbers” to include them.";
   assert.ok((await look()).report.includes(hint));
   await p.send("Emulation.setEmulatedMedia", { media: "print", features: [{ name: "prefers-color-scheme", value: "dark" }] });
   const paper = await look();
   assert.equal(paper.page, paper.report);
   assert.equal(paper.scheme, "light");
   assert.ok(!paper.report.includes(hint), "a hint for the screen isn't for the provider");
-  assert.match(paper.report, /^Internet speed report 2 tests, .* Typical ping: 10 ms\. .* Measured in a web browser at 127\.0\.0\.1:\d+, about 8 seconds each way over 5 connections\./);
+  assert.match(paper.report, /^Internet speed report 2 tests, .* Typical ping: 10 ms\. .* Measured in a web browser at 127\.0\.0\.1:\d+, 3 to 8 seconds each way over 5 connections\./);
   await p.click("Close the report", TOOL);
   assert.match((await look()).page, /Month by month/, "without a report the page itself prints");
   await p.close();
@@ -350,4 +350,39 @@ test("dropouts in the period are in the report, even if the monitor was started 
   const row = [["Jun 8, 2026, 10:00 PM", "1 min 30 s"]];
   assert.deepEqual(all, row, "all tests");
   assert.deepEqual(week, row, "last 7 days");
+});
+
+test("tests that others slowed don't count against the provider, and are marked among the slowest", async () => {
+  const es = [30, 480, 490].map((download, i) => entry(utc(6, 14 - i), { download }));
+  const p = await visit({ entries: es, crowded: [es[0]!.at], plan: { download: 500, upload: 0 } });
+  await report(p);
+  assert.deepEqual((await table(p, "Mbps", REPORT))![0], ["Download", "500", "485 (97%)", "480", "0 of 2"]);
+  const text = (await says(p, REPORT)).join("\n");
+  assert.match(text, /^3 tests, .* 1 of 3 ran while others were testing/);
+  assert.match(text, /These figures leave out the 1 that ran while others were testing\./);
+  assert.match(text, /No test was under 70% of it\./);
+  assert.deepEqual((await table(p, "Time", REPORT))!.map((r) => r[0]), ["Jun 14, 2026, 9:05 AM Others were testing", "Jun 13, 2026, 9:05 AM", "Jun 12, 2026, 9:05 AM"]);
+  // With nothing else to go by, they do count.
+  await put(p, es, es.map((e) => e.at));
+  assert.equal((await table(p, "Mbps", REPORT))![0]![4], "1 of 3");
+  assert.doesNotMatch((await says(p, REPORT)).join("\n"), /These figures/);
+  await p.close();
+});
+
+test("what a helper's link shows above the page doesn't print with the report", async () => {
+  const p = await visit({ entries: [entry(utc(6, 14))] });
+  await p.eval(() => { location.hash = "#help=damaged"; });
+  await p.until(() => document.querySelector("[aria-label='Help from someone else']"));
+  await report(p);
+  await p.send("Emulation.setEmulatedMedia", { media: "print" });
+  assert.equal(tidy(await p.text("body")), tidy(await p.text(REPORT)));
+  await p.close();
+});
+
+test("the report fits the smallest phones", async () => {
+  const p = await visit({ entries: [entry(utc(6, 14), { download: 1200 }), entry(utc(6, 13), { download: 1100 })], plan: { download: 1000, upload: 40 } });
+  await p.resize(320);
+  await report(p);
+  assert.equal(await p.eval(() => document.documentElement.scrollWidth), 320);
+  await p.close();
 });

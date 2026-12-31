@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"math"
 	"net/http"
 	"strconv"
@@ -213,7 +214,7 @@ func (a *api) putResults(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "that has the wrong size", http.StatusBadRequest)
 		return
 	}
-	got, err := h.putResults(id, sealed{version, data}, h.clock())
+	got, err := h.putResults(id, sealed{version, data})
 	answerPut(w, got, err)
 }
 
@@ -296,8 +297,13 @@ func (a *api) getResults(w http.ResponseWriter, r *http.Request) {
 	}
 	// Straight from the disk, so that slow readers don't fill the memory.
 	f, version, size, err := openResults(a.homes.resultsPath(id))
-	if err != nil {
+	if errors.Is(err, fs.ErrNotExist) {
 		http.Error(w, "no results yet", http.StatusNotFound)
+		return
+	}
+	if err != nil { // there may well be some
+		w.Header().Set("Retry-After", "300")
+		http.Error(w, "the results can't be read", http.StatusServiceUnavailable)
 		return
 	}
 	defer f.Close()

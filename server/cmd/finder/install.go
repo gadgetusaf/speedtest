@@ -76,20 +76,34 @@ func installNow(site string, more ...string) error {
 	if err != nil {
 		return err
 	}
-	if err := end(); err != nil { // an older version
+	_, err = os.Stat(program)
+	older := err == nil
+	// The older version goes on until the new one is on the disk, which may be full.
+	put, drop, err := stage(self, program)
+	if err != nil {
+		return err
+	}
+	defer drop()
+	if err := end(); err != nil {
+		return err
+	}
+	stopped := func(err error) error {
+		if older {
+			return fmt.Errorf("%w. The finder that was installed is stopped now, so install again once that is solved", err)
+		}
 		return err
 	}
 	for wait := 0; running(dir); wait++ {
 		if wait == 50 {
-			return errors.New("a finder is already running; stop it with Ctrl+C first")
+			return stopped(errors.New("a finder is already running; stop it with Ctrl+C first"))
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	if err := copyProgram(self, program); err != nil {
-		return err
+	if err := put(); err != nil {
+		return stopped(err)
 	}
 	if err := begin(program, site, more...); err != nil {
-		return err
+		return stopped(err)
 	}
 	for wait := 0; !running(dir); wait++ {
 		if wait == 100 {
@@ -115,6 +129,9 @@ func uninstallNow() error {
 	}
 	if err := os.Remove(program); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
+	}
+	for _, left := range []string{".new", ".next"} { // by an install that was cut short
+		os.Remove(program + left)
 	}
 	fmt.Println("The finder is stopped and removed.")
 	if _, err := os.Stat(filepath.Join(dir, logName)); err == nil {
@@ -149,6 +166,21 @@ func command(name string, args ...string) error {
 		return fmt.Errorf("%s: %w: %s", filepath.Base(name), err, bytes.TrimSpace(out))
 	}
 	return nil
+}
+
+// stage copies the program next to where it goes. put then only renames it, which needs no
+// room, and drop removes it if that didn't happen.
+func stage(from, to string) (put func() error, drop func(), err error) {
+	if a, err := os.Stat(from); err == nil {
+		if b, err := os.Stat(to); err == nil && os.SameFile(a, b) {
+			return func() error { return copyProgram(from, to) }, func() {}, nil // it is there already
+		}
+	}
+	next := to + ".next"
+	if err := copyProgram(from, next); err != nil {
+		return nil, nil, err
+	}
+	return func() error { return patient(func() error { return os.Rename(next, to) }) }, func() { os.Remove(next) }, nil
 }
 
 // copyProgram copies only the contents, so a mark that the file was downloaded

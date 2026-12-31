@@ -28,6 +28,8 @@ const (
 	maxFrame = 256 << 10
 	maxSent  = 16 << 20 // largest frame accepted from a browser
 	maxPings = 1000     // per connection: they aren't counted as data
+
+	bigBuffer = 64 << 10 // for an upload
 )
 
 // wantsSocket answers the request itself if it isn't asking for a WebSocket.
@@ -191,7 +193,8 @@ func readHead(r *bufio.Reader) (h frameHead, ok bool) {
 // pings when the network changes, and takes silence for a lost connection. It
 // says whether the browser said goodbye, which deserves an answer.
 func readFrames(r *bufio.Reader, w io.Writer, received func(int)) (goodbye bool) {
-	buf := make([]byte, 64<<10)
+	// Most connections never send more than a few bytes, and some stay open for hours.
+	buf := make([]byte, 1<<10)
 	pings := 0
 	for {
 		h, ok := readHead(r)
@@ -220,6 +223,9 @@ func readFrames(r *bufio.Reader, w io.Writer, received func(int)) (goodbye bool)
 		}
 		if size == 0 {
 			received(0)
+		}
+		if size > uint64(len(buf)) && len(buf) < bigBuffer {
+			buf = make([]byte, bigBuffer) // an upload
 		}
 		for size > 0 {
 			n, err := r.Read(buf[:min(size, uint64(len(buf)))])

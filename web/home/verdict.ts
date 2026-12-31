@@ -56,6 +56,12 @@ export function judge(s: Seen, key: Key): Kind {
 }
 
 export const SHORT: Record<Kind, string> = { wifi: "Wi-Fi is the limit", line: "line is the limit", same: "about the same", unclear: "not clear" };
+/** The line looks like the limit, but the finder's Wi-Fi or its VPN could be it too. */
+export const unsure = (kind: Kind, s: Seen) => kind === "line" && (s.vpn || s.how !== "cable");
+export function short(kind: Kind, s: Seen): string {
+  if (!unsure(kind, s)) return SHORT[kind];
+  return s.vpn ? "line or VPN is the limit" : "line is probably the limit";
+}
 
 function headline(kind: Kind, s: Seen): string {
   switch (kind) {

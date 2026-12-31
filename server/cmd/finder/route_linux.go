@@ -15,7 +15,7 @@ func defaultRoute() (router netip.Addr, iface int) {
 	b, _ := os.ReadFile("/proc/net/route")
 	return readRoutes(string(b), func(name string) (int, bool) {
 		i, err := net.InterfaceByName(name)
-		if err != nil || i.Flags&net.FlagPointToPoint != 0 {
+		if err != nil || !homeward(i) {
 			return 0, false
 		}
 		return i.Index, true

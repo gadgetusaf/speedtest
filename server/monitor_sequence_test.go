@@ -746,7 +746,7 @@ console.log(JSON.stringify({ ...seen, text: out.textContent, disabled: button.di
 		Text     string
 		Disabled bool
 	}
-	const good = `POST /api/report {"tag":"t1","hidden":false,"result":{"ping":5},"live":{"ping":[1.23],"download":[],"upload":[]}}`
+	const good = `POST /api/report {"tag":"t1","hidden":false,"result":{"ping":5},"live":{"ping":[1.23],"download":[],"upload":[]},"took":{}}`
 	for _, tc := range []struct {
 		name, how string
 		want      outcome
@@ -754,7 +754,7 @@ console.log(JSON.stringify({ ...seen, text: out.textContent, disabled: button.di
 		{"a second click during a run does nothing, and then it can run again", `{}`,
 			outcome{1, "ping 1.2", []string{good}, "", "{\n  \"ping\": 5\n}\n\nSent. Thank you!", false}},
 		{"a run that starts by itself and fails is reported too", `{"engine":false,"search":"?auto&tag=t2"}`,
-			outcome{1, "ping 1.2", []string{`POST /api/report {"tag":"t2","hidden":false,"error":"offline","live":{"ping":[1.23],"download":[],"upload":[]}}`}, "", "\"offline\"\n\nSent. Thank you!", false}},
+			outcome{1, "ping 1.2", []string{`POST /api/report {"tag":"t2","hidden":false,"error":"offline","live":{"ping":[1.23],"download":[],"upload":[]},"took":{}}`}, "", "\"offline\"\n\nSent. Thank you!", false}},
 		{"a report the server turns down", `{"ok":false}`,
 			outcome{1, "ping 1.2", []string{good}, "", "{\n  \"ping\": 5\n}\n\nCould not send the report.", false}},
 		{"a server that is gone when the report is sent", `{"gone":true}`,

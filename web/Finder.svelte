@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from "svelte";
-  import { type Found, MAX_FINDER_FILE, merge, readFinderFile } from "./finder.ts";
+  import { type Found, merge, openFinderFile } from "./finder.ts";
   import FinderView from "./FinderView.svelte";
 
   interface Props {
@@ -19,6 +19,10 @@
   let about = $state.raw<Found | null>(null);
   /** What was here before the last change, to undo it. */
   let before = $state.raw<{ found: Found | null } | null>(null);
+  /** What couldn't be saved. */
+  let unsaved = $state.raw<Found | null>(null);
+  /** Days since the results end. Old ones look like a quiet line. */
+  const old = $derived(found ? Math.floor((Date.now() - found.made) / 86_400_000) : 0);
   let input = $state<HTMLInputElement>();
   let undoButton = $state<HTMLButtonElement>();
   let opener = $state<HTMLButtonElement>();
@@ -32,12 +36,13 @@
     const nth = ++chosen;
     let read: Found | null = null;
     try {
-      if (file.size <= MAX_FINDER_FILE) read = readFinderFile(await file.text());
+      read = await openFinderFile(file);
     } catch {
       // Handled like any other file that isn't ours.
     }
     el.value = ""; // so the same file can be picked again
     if (!read) {
+      if (about !== found) before = null; // others came since, which Undo would throw away
       about = found;
       message = "That file isn't from the problem finder, or it's damaged. Nothing was changed.";
       return;
@@ -49,6 +54,7 @@
     before = other ? { found: had } : null;
     about = merge(had, read);
     const kept = onchange(about);
+    unsaved = kept ? null : about;
     message = [
       other ? "These results are from another finder, so they replaced the ones here." : had ? "Results updated." : "Results added.",
       !kept && UNSAVED,
@@ -64,7 +70,9 @@
   }
   async function undo() {
     about = before!.found;
-    message = onchange(about) ? "" : UNSAVED;
+    const kept = onchange(about);
+    unsaved = kept ? null : about;
+    message = kept ? "" : UNSAVED;
     before = null;
     await tick();
     opener?.focus({ preventScroll: true });
@@ -72,7 +80,7 @@
 </script>
 
 <p class="note">
-  The problem finder is a small free program for a computer at home that is always on. It checks your router, your provider and the internet every 2 seconds, day and night, and tells which one failed. <a href={GUIDE}>How to get it</a>
+  A small free program for a computer at home that is always on. It checks your router, your provider and the internet every 2 seconds and tells which one failed. <a href={GUIDE}>How to get it</a>
 </p>
 <div class="row">
   <button bind:this={opener} class="quiet" onclick={() => input?.click()}>{found ? "Open newer results" : "Open its results"}</button>
@@ -84,12 +92,13 @@
   <span class="note" role="status">{#if about === found}{message}{#if before}{" "}<button bind:this={undoButton} class="undo" onclick={undo}>Undo</button>{/if}{/if}</span>
 </div>
 
-{#if found}<FinderView {found} {days} kept=", saved only in this browser" />{/if}
+{#if old > 1}<p class="note">These results are {old} days old. If the finder is still running, open a newer file to see what happened since.</p>{/if}
+{#if found}<FinderView {found} {days} kept={found === unsaved ? "" : ", saved only in this browser"} />{/if}
 
 <style>
   .note { font-size: 0.875rem; color: var(--ink-2); max-width: 46rem; }
   .row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin-block: 0.75rem; }
   label { display: inline-flex; align-items: center; gap: 0.6rem; font-size: 0.875rem; color: var(--ink-2); }
   select { min-height: 2.5rem; padding: 0.4rem 0.6rem; font: inherit; font-size: 1rem; color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 0.5rem; }
-  .undo { padding: 0.2rem; border: 0; background: none; font: inherit; color: var(--ink); text-decoration: underline; cursor: pointer; }
+  .undo { min-height: 2.5rem; padding: 0.2rem 0.4rem; border: 0; background: none; font: inherit; color: var(--ink); text-decoration: underline; cursor: pointer; }
 </style>

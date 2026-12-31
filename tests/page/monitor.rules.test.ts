@@ -141,7 +141,7 @@ on("watching goes on just before 12 hours, and stops after", {}, async (p) => {
   assert.ok(!(await p.asked("monitor")).includes("stop"), "a second before");
   await p.tell("monitor", { watch: watch({ end: T + 12 * HOUR + 1000 }) });
   assert.equal((await p.asked("monitor")).at(-1), "stop", "a second after");
-  assert.equal(await status(p), "");
+  assert.equal(await status(p), "Finished after 12 hours.");
   assert.deepEqual(await buttons(p), ["Start watching", "Delete monitor history"]);
   assert.equal(await row(p), "Last time: no dropouts and no lag spikes");
   assert.equal(await summary(p), "Watched for 12 h: no dropouts and no lag spikes. Usual ping 12 ms.");
@@ -233,12 +233,38 @@ on("history can be deleted only while not watching, and then all of it goes", { 
   assert.deepEqual(await buttons(p), ["Stop watching", "It just froze"]);
   await p.click("Stop watching");
   await p.click("Delete monitor history");
-  assert.deepEqual(await buttons(p), ["Start watching"]);
+  assert.deepEqual(await buttons(p), ["Start watching", "Undo"]);
+  assert.equal(await status(p), "Monitor history deleted.");
   assert.equal(await row(p), "Catches short dropouts that a speed test misses");
   assert.doesNotMatch(await p.text(MONITOR), /Earlier sessions|Watched for/);
   await p.reload();
   assert.deepEqual(await p.saved("speedtest.watches"), []);
   assert.equal(await summary(p), undefined);
+});
+
+on("deleted history can be put back until watching starts again", { storage: saved(watch({ drops: [dropout(0, 3000)] }), watch({ start: T - HOUR, end: T - 1000 })) }, async (p) => {
+  const before = await p.saved("speedtest.watches");
+  await p.click("Delete monitor history");
+  assert.deepEqual(await p.saved("speedtest.watches"), []);
+  await p.click("Undo", MONITOR);
+  assert.deepEqual(await p.saved("speedtest.watches"), before);
+  assert.deepEqual(await buttons(p), ["Start watching", "Delete monitor history"]);
+  assert.equal(await status(p), "");
+  await p.click("Delete monitor history");
+  await p.click("Start watching");
+  assert.deepEqual(await buttons(p), ["Stop watching", "It just froze"]);
+});
+
+on("a dropout still going on is drawn and timed, and freezes are marked", {}, async (p) => {
+  await p.click("Start watching");
+  await p.tell("monitor", { watch: watch({ since: T + 588_000, froze: [T + 590_000] }) });
+  assert.equal(await status(p), "No answer right now.");
+  const all = plain(await p.text(MONITOR));
+  assert.match(all, /No answer right now\. 12 s so far/);
+  assert.match(all, /and one right now/);
+  assert.match(all, /You said it froze/);
+  assert.equal(await p.count(`${MONITOR} svg[role=img] rect.dropout`), 1);
+  assert.equal(await p.count(`${MONITOR} svg[role=img] path.press`), 1);
 });
 
 on("the timeline puts events at their time, and even a momentary last one is in view", {

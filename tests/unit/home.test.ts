@@ -3,7 +3,7 @@ import { afterEach, test } from "node:test";
 import { fromHash, toHash, type FromHome } from "../../web/home/back.ts";
 import { about, cleanAbout, cleanSite, HomeError, keyFrom, lineRefusal, phoneRefusal, testLine } from "../../web/home/finder.ts";
 import { addRoom, freshLine, loadVisit, saveVisit, type Visit } from "../../web/home/rooms.ts";
-import { howText, judge, numbers, tooSlow, verdict, type Seen } from "../../web/home/verdict.ts";
+import { howText, judge, numbers, short, tooSlow, verdict, type Seen } from "../../web/home/verdict.ts";
 
 const seen = (phone: number, line: number, more: Partial<Seen> = {}): Seen => ({
   phone: { download: phone, upload: phone }, line: { download: line, upload: line },
@@ -160,6 +160,20 @@ test("the line's test: what can go wrong", async () => {
   await fails(/can't test right now/, [200, "<html>"]);
   finder([500, "x"]);
   await assert.rejects(about("http://f/K"), HomeError);
+});
+
+test("the line's test: a phone that is out of reach for a moment still gets the result", async () => {
+  finder([202, { id: "ABC" }], [0, ""], [0, ""], [200, { state: "done", down: 94, up: 20 }]);
+  assert.equal((await testLine("http://f/K", never, () => {}, 1)).download, 94);
+  finder([202, { id: "ABC" }], [0, ""]);
+  await assert.rejects(testLine("http://f/K", never, () => {}, 1, 20, 20), /doesn't answer/);
+});
+
+test("the short words are as careful as the headline", () => {
+  const words = (more: Partial<Seen>) => { const s = seen(300, 100, more); return short(judge(s, "download"), s); };
+  assert.equal(words({}), "line is the limit");
+  assert.equal(words({ how: "unknown" }), "line is probably the limit");
+  assert.equal(words({ vpn: true }), "line or VPN is the limit");
 });
 
 test("stopping ends the finder's test too", async () => {

@@ -1,6 +1,6 @@
 import { median } from "../engine/stats.ts";
 import { lasted } from "./drops.ts";
-import { speed } from "./format.ts";
+import { dateTime, speed } from "./format.ts";
 import { PARTS, partOf } from "./hours.ts";
 
 /** Results of the problem finder, a program people run at home. It writes the
@@ -110,7 +110,7 @@ export const SIDES: { side: Side; name: string }[] = [
 export const sideOf = (o: Outage): Side =>
   o.fault === "home" ? "home" : o.fault === "line" || o.fault === "beyond" || (o.fault === "outside" && !o.vpn) ? "provider" : "other";
 
-const num = (v: unknown, max = 8.64e15): v is number => typeof v === "number" && v >= 0 && v <= max;
+const num = (v: unknown, max = 8.64e15): v is number => typeof v === "number" && v >= 0 && v <= max && !Object.is(v, -0); // -0 is never written, so it is damage
 
 const goodSteps = (s: unknown): s is Steps =>
   Array.isArray(s) && s.length === 3 && s.every((c) => Array.isArray(c) && c.length === 3 && c.every((n) => num(n, 1e5) && Number.isInteger(n)) && c[1] + c[2] <= c[0]);
@@ -184,6 +184,14 @@ export function readFinderFile(text: string): Found | null {
   }
 }
 
+/** The same for a file that someone picked. Windows PowerShell saves what `finder export -o -`
+ * prints as UTF-16, whose first two bytes can't be read as anything else. */
+export async function openFinderFile(file: Blob): Promise<Found | null> {
+  if (file.size > MAX_FINDER_FILE) return null;
+  const text = await file.text();
+  return readFinderFile(text.startsWith("\ufffd\ufffd") ? new TextDecoder("utf-16le").decode(await file.arrayBuffer()) : text);
+}
+
 /** Adds a file to what is here. Where they overlap, the newer one knows more. */
 export function merge(have: Found | null, file: Found): Found {
   if (have?.id !== file.id) return file;
@@ -197,6 +205,21 @@ export function since(f: Found, days: number, now: number, end = Infinity): Foun
   if (!days) return f;
   const from = now - days * 24 * HOUR;
   return { ...f, outages: f.outages.filter((o) => o.end > from && o.start <= end), hours: f.hours.filter((h) => h.at + HOUR > from && h.at <= end), ...(f.tests && { tests: f.tests.filter((t) => t.at > from && t.at <= end) }) };
+}
+
+/** The outages in the time that was watched. Once the hours are full, the oldest ones go,
+ * and outages from back then can still be here. */
+export const covered = (f: Found): Outage[] =>
+  f.hours.length < MAX_HOURS ? f.outages : f.outages.filter((o) => o.end > f.hours[0]!.at);
+
+/** Where the numbers don't tell all, as only so much is kept. */
+export function keptText(f: Found): string {
+  const [first, oldest] = [f.hours[0], f.outages[0]];
+  if (!first || !oldest) return "";
+  const early = f.outages.length - covered(f).length;
+  if (early) return `${early} of these outages ${early === 1 ? "is" : "are"} older than the hours that are kept here, so the time watched doesn't include ${early === 1 ? "it" : "them"}.`;
+  return f.outages.length >= MAX_OUTAGES && oldest.start > first.at
+    ? `Only the latest ${MAX_OUTAGES} outages are kept here. There may have been more before ${dateTime(oldest.start)}.` : "";
 }
 
 const total = (os: Outage[]) => os.reduce((t, o) => t + o.end - o.start, 0);
@@ -445,7 +468,7 @@ export function providerTroubles(f: Found, all = f): string {
 
 /** For the report: outages the provider can't blame on this home. */
 export function providerOutages(f: Found): { text: string; longest: Outage[] } | null {
-  const theirs = f.outages.filter((o) => sideOf(o) === "provider");
+  const theirs = covered(f).filter((o) => sideOf(o) === "provider");
   const watched = f.hours.reduce((t, h) => t + h.watched, 0);
   if (!watched) return null;
   const text = theirs.length

@@ -285,7 +285,7 @@ test("with storage blocked, rows still open and tests still move both ways", asy
   assert.deepEqual(await buttons(p), [T.start]);
   await get(p, await sealed(file({ tests: packed(entry(NOON), entry(NOON - 1)) })));
   await p.click("Add to this device", MOVE);
-  assert.equal(await says(p), "Added 2 tests.");
+  assert.equal(await says(p), "Added 2 tests. This browser couldn't save them, so they'll be gone when you close the page.");
   await p.click("Done", MOVE);
   assert.deepEqual(await listed(p), [NOON, NOON - 1]);
   // What was only kept in memory can be sent on.

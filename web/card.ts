@@ -9,7 +9,8 @@ const H = 630;
 const PAD = 72;
 const INK = "#efefef";
 const INK_2 = "#a6a6a6";
-const LINE = "#3a3a3a";
+const TILE = "#191919";
+const LINE = "#303030";
 const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
 const COLORS: Record<Level, string> = { Good: "#0aac23", Fair: "#fbb315", Poor: "#dc3c3d" };
 const MARKS: Record<Level, [number, number][][]> = {
@@ -45,29 +46,44 @@ export async function drawCard(entry: Entry): Promise<Blob> {
     c.fill();
   };
 
+  /** A card as on the page. What is in it starts 32 px from its edge, in line with the site's name. */
+  const tile = (left: number, right: number, top: number, bottom: number) => {
+    for (const [edge, color] of [[0, LINE], [2, TILE]] as const) {
+      c.fillStyle = color;
+      c.beginPath();
+      c.roundRect(left + edge, top + edge, right - left - edge * 2, bottom - top - edge * 2, 24 - edge);
+      c.fill();
+    }
+  };
+
   c.fillStyle = "#121212";
   c.fillRect(0, 0, W, H);
+  tile(PAD - 32, 452, 124, 328);
+  // Without a grade, upload takes the room, rather than leave a hole.
+  tile(500 - 32, site.busyPing ? 852 : W - PAD + 32, 124, 328);
+  if (site.busyPing) tile(900 - 32, W - PAD + 32, 124, 328);
+  tile(PAD - 32, W - PAD + 32, 344, 560);
   const date = text(dateTime(at), W - PAD, 92, 26, INK_2, 400, "right");
   text(site.name, PAD, 92, 30, INK, 600, "left", W - PAD * 2 - date - 24);
 
   const figure = (label: string, value: string, unit: string, x: number, color?: string) => {
     if (color) dot(x + 9, 172, 9, color);
     text(label, x + (color ? 30 : 0), 181, 28, INK_2);
-    const width = text(value, x - 4, 288, 104, INK, 600, "left", 300);
-    text(unit, x + width + 8, 288, 30, INK_2);
+    const width = text(value, x - 4, 284, 104, INK, 600, "left", 264);
+    text(unit, x + width + 8, 284, 28, INK_2);
   };
   figure(`Download${atLimit(r.download, "download") ? ", at least" : ""}`, speed(r.download), "Mbps", PAD, "#338ced");
   figure(`Upload${atLimit(r.upload, "upload") ? ", at least" : ""}`, speed(r.upload), "Mbps", 500, "#e76624");
   if (site.busyPing) figure("Busy-ping grade", d.busy?.grade ?? "–", "", 900);
 
   const ping = d.busy ? `Ping ${ms(r.ping.median)} ms idle, ${ms(d.busy.ping)} ms when busy` : `Ping ${ms(r.ping.median)} ms`;
-  text(ping, PAD, 366, 30, INK);
+  text(ping, PAD, 397, 28, INK);
 
   c.fillStyle = LINE;
-  c.fillRect(PAD, 412, W - PAD * 2, 2);
+  c.fillRect(PAD, 420, W - PAD * 2, 2);
   d.ratings.forEach(({ name, level }, i) => {
     const x = [PAD, 500, 900][i]!;
-    text(name, x, 472, 28, INK_2);
+    text(name, x, 470, 26, INK_2);
     dot(x + 17, 518, 17, COLORS[level]);
     c.strokeStyle = level === "Fair" ? "#0b0b0b" : "#ffffff";
     c.lineWidth = 3.5;

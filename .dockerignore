@@ -7,4 +7,6 @@
 !web
 !server
 server/static
+# What a server run from here has kept, which can include visitors' addresses.
+server/data
 **/.DS_Store

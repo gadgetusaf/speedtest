@@ -215,7 +215,7 @@ test("a file that can't be opened is reported, and can be picked again", async (
 test("with storage blocked, tests can be restored, deleted and brought back", async () => {
   const p = await b.page({ before: "Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('no', 'SecurityError'); } });" });
   await restore(p, file([entry(T, {}, "Desk"), entry(T - HOUR)].map((e) => encode(e, true))));
-  assert.equal(await status(p), "Added 2 tests.");
+  assert.equal(await status(p), "Added 2 tests. This browser couldn't save them, so they'll be gone when you close the page.");
   assert.ok((await p.text(LIST)).includes(NOT_SAVED), "says that nothing is saved");
   await p.click("Delete all", LIST);
   assert.deepEqual(await listed(p), []);

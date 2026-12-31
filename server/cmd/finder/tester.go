@@ -297,13 +297,19 @@ func (t *tester) compare(ctx context.Context, r *speedTest, from, to time.Time, 
 		return
 	}
 	own := func(got float64, sent int64) float64 { return got / max(1, float64(sent)) }
+	// A test that ended early moved half the data, but the router is asked as rarely as ever.
+	// So what the home may use beside it is a share of what a whole test moves.
+	much := func(got float64, sent int64, mbps float64) bool {
+		whole := mbps * 125 * (warmup + counted) // 1 Mbps is 125 bytes per ms
+		return got-float64(sent) > 0.25*max(float64(sent), whole)
+	}
 	if own(gotDown, down) < 0.5 || own(gotUp, up) < 0.5 {
 		r.Counter = "missed"
 		return
 	}
 	r.Counter = "ok"
 	// Addresses, checks and answers on the way add up to a tenth.
-	if own(gotDown, down) > 1.25 || own(gotUp, up) > 1.25 {
+	if much(gotDown, down, r.Down) || much(gotUp, up, r.Up) {
 		r.Home = "busy"
 	} else if quiet {
 		r.Home = "quiet"
@@ -375,7 +381,7 @@ func testsText(tests []speedTest) (out []string) {
 // testNow is "finder test".
 func testNow(ctx context.Context, site string, asJSON bool, out io.Writer, by dial) error {
 	if !asJSON {
-		fmt.Fprintln(out, "Testing. This takes about 25 seconds.")
+		fmt.Fprintln(out, "Testing. This takes up to 25 seconds.")
 	}
 	now := clock()
 	r, _, _, err := measure(ctx, site, 0, by)

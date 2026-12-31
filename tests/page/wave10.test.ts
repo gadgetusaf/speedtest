@@ -31,6 +31,7 @@ test("a result near the server's own limit reads as at least that", async () => 
     assert.deepEqual((await rows()).map((r) => r[0]), ["At least 480 Mbps", "41.0 Mbps"]);
     assert.match((await rows())[0]![1]!, /about all this server can deliver/);
     assert.match(await p.eval(() => document.querySelector(".meter svg")!.textContent!), /Download, at least/);
+    assert.match((await p.text("ul[aria-label=Speeds]")).replace(/\s+/g, " "), /480 Mbps or more Upload 41\.0 Mbps Ping/, "the tiles say so too");
   }, limited);
   await on({}, async (p) => {
     await p.click("Start test");
@@ -44,7 +45,7 @@ test("tests are counted, whole and stopped ones", () => on({}, async (p) => {
   await p.click("Start test");
   await p.tell("engine", { type: "done", result: result() });
   assert.ok(Math.abs((await used(p)) - EACH) < 1e-9);
-  assert.match(await p.text(".meter details summary"), /^About 680 MB per test at your last speed\. 680 MB used for tests this month$/);
+  assert.match(await p.text(".meter details summary"), /^Up to 680 MB per test at your last speed\. 680 MB used for tests this month$/);
   await p.click("Run again");
   for (let i = 1; i <= 20; i++) await p.tell("engine", { type: "progress", progress: { phase: "download", value: 400, t: i * 100 } });
   await p.click("Stop");
@@ -56,7 +57,7 @@ test("past the limit it asks first, and no means no", () => on({ storage: guarde
   await p.eval(() => document.querySelector<HTMLElement>(".meter > button")!.focus());
   await p.click("Start test");
   await p.until(() => document.querySelector("dialog")?.open);
-  assert.match(await p.text("dialog"), /needs about 680 MB, and you've used 4\.5 GB of the 5\.0 GB/);
+  assert.match(await p.text("dialog"), /needs up to 680 MB, and you've used 4\.5 GB of the 5\.0 GB/);
   assert.equal(await p.eval(() => (window as any).__workers.engine.length), 0);
   await p.click("Don't test");
   await p.until(() => !document.querySelector("dialog"));
@@ -79,7 +80,7 @@ test("repeated tests stop at the limit and say why", () => on({ storage: guarded
   await p.until(() => (window as any).__workers.engine.length === 1);
   await p.tell("engine", { type: "done", result: result() });
   await p.skew(31 * 60_000);
-  await p.until((s) => /Stopped\. This test needs about 680 MB/.test(document.querySelector(s)!.textContent!), REPEAT);
+  await p.until((s) => /Stopped\. This test needs up to 680 MB/.test(document.querySelector(s)!.textContent!), REPEAT);
   assert.equal(await p.eval(() => (window as any).__workers.engine.length), 1);
   assert.equal(await p.count(`${REPEAT} .on`), 0);
 }));
@@ -88,7 +89,7 @@ test("the Wi-Fi check asks once for all of its tests", () => on({ storage: guard
   const WIFI = "section[aria-labelledby=wifi]";
   await p.click("I'm there, test it", WIFI);
   await p.until(() => document.querySelector("dialog")?.open);
-  assert.match(await p.text("dialog"), /These 4 tests need about 2\.7 GB/);
+  assert.match(await p.text("dialog"), /These 4 tests need up to 2\.7 GB/);
   await p.click("Test anyway");
   for (let spot = 0; spot < 2; spot++) {
     for (let i = 1; i <= 2; i++) {
@@ -122,6 +123,33 @@ test("two tabs share one count, and settings are kept", () => on({ storage: guar
   await p.reload();
   const { limit, day, used } = await p.saved("speedtest.data");
   assert.deepEqual({ limit, day, used }, { limit: 7.5, day: 28, used: 4.9 });
+}));
+
+test("a slip in the data limit is explained and doesn't take the limit off", () => on({ storage: guarded(1, 7.5) }, async (p) => {
+  await p.eval(() => (document.querySelector<HTMLDetailsElement>(".meter details")!.open = true));
+  const field = ".meter .row label:nth-child(2) input";
+  const says = () => p.text(".meter details [role=alert]");
+  for (const typed of ["200000", "-5", "0"]) {
+    await p.fill(field, typed);
+    assert.match(await says(), /Your limit is still 7\.5 GB\./, typed);
+    assert.equal((await p.saved("speedtest.data")).limit, 7.5, typed);
+  }
+  await p.fill(field, "");
+  assert.equal(await says(), "There's no limit until you enter an amount.");
+  assert.equal((await p.saved("speedtest.data")).limit, 0);
+  await p.fill(field, "9");
+  assert.equal(await says(), "");
+  assert.equal((await p.saved("speedtest.data")).limit, 9);
+}));
+
+test("a month that starts on the 31st is explained, not dropped without a word", () => on({ storage: guarded(1, 5) }, async (p) => {
+  await p.eval(() => (document.querySelector<HTMLDetailsElement>(".meter details")!.open = true));
+  await p.fill(".meter .day", "31");
+  assert.equal(await p.text("#data-day"), "The day can be from 1 to 28, as every month has those. It's still 1.");
+  assert.equal(await p.eval(() => document.querySelector<HTMLInputElement>(".meter .day")!.value), "1");
+  await p.fill(".meter .day", "28");
+  assert.equal(await p.count("#data-day"), 0);
+  assert.equal((await p.saved("speedtest.data")).day, 28);
 }));
 
 test("It just froze: the answer waits for a check under way, and trouble shows at once", () => on({}, async (p) => {
@@ -215,6 +243,7 @@ test("a walk with one bad room is ranked, and leads to the Wi-Fi check", () => o
   assert.match(await p.text(`${WALK} .verdict`), /The Wi-Fi is bad in “Bedroom”/);
   assert.match(await p.text(`${WALK} tbody tr:first-child`), /Bedroom\s+Most were slow/);
   await p.click("Test the speed there with the Wi-Fi check", WALK);
+  assert.equal(await p.eval(() => document.querySelector<HTMLInputElement>("section[aria-labelledby=wifi] .room input")!.value), "Bedroom", "the room goes along");
 }));
 test("a walk against the real server gets a reply twice a second", () => on({}, async (p) => {
   await p.click("I'm beside the router, start", WALK);

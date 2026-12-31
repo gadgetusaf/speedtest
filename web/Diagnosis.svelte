@@ -1,6 +1,7 @@
 <script lang="ts">
   import { GRADES, type Diagnosis, type Level } from "./diagnose.ts";
   import { ms } from "./format.ts";
+  import { LIMITED } from "./limit.ts";
   import Mark from "./Mark.svelte";
   import { site } from "./site.ts";
 
@@ -50,7 +51,12 @@
         {/each}
       </ol>
     {:else}
-      <p class="note">Nothing to fix. Your connection is fast{busy ? ", steady and holds up when busy" : " and steady"}.</p>
+      <!-- A slow download without any advice is one that this site's server held back. -->
+      <p class="note">
+        {#if ratings[0]?.level !== "Good"}This test found nothing to fix. {LIMITED}
+        {:else if busy}Nothing to fix. Your connection is fast, steady and holds up when busy.
+        {:else}This test found nothing to fix. Your connection is fast and steady.{/if}
+      </p>
     {/if}
   </div>
 </div>
@@ -89,7 +95,7 @@
   .advice li::before { content: counter(step); position: absolute; left: 0; color: var(--ink-2); font-variant-numeric: tabular-nums; }
   .advice b { display: block; font-weight: 600; }
   details { margin-top: 1.25rem; font-size: 0.875rem; color: var(--ink-2); }
-  summary { cursor: pointer; padding-block: 0.4rem; }
+  summary { cursor: pointer; padding-block: 0.6rem; }
   details ul { list-style: disc; padding-left: 1.25rem; max-width: 46rem; }
   @media (min-width: 56rem) {
     .cols { grid-template-columns: repeat(2, minmax(0, 1fr)); }

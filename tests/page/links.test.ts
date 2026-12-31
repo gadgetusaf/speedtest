@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { toHash } from "../../web/record.ts";
+import { encode, toHash } from "../../web/record.ts";
 import { browser } from "./browser.ts";
 import { entry, history } from "./samples.ts";
 
@@ -47,5 +47,37 @@ test("a short link opens the result for someone else until it is deleted", async
 test("a site without short links doesn't offer them", async () => {
   const p = await off.page({ path: `/${toHash(mine)}` });
   assert.equal(await p.eval(() => [...document.querySelectorAll("button")].some((b) => /short link/.test(b.textContent!))), false);
+  await p.close();
+});
+
+test("a short link deleted or made in another tab is known here at once", async () => {
+  const kept = { data: encode(mine), code: "k7f3qw2m", key: "k", until: Date.now() + 1e8 };
+  const p = await on.page({ path: `/${toHash(mine)}`, storage: { "speedtest.links": [kept] } });
+  const has = (name: string) => p.until((n) => [...document.querySelectorAll(".meter button")].some((b) => b.textContent === n), name);
+  const otherTab = (links: unknown[]) => p.eval((newValue) => {
+    const [key, oldValue] = ["speedtest.links", localStorage.getItem("speedtest.links")];
+    localStorage.setItem(key, newValue);
+    window.dispatchEvent(new StorageEvent("storage", { key, oldValue, newValue }));
+  }, JSON.stringify(links));
+  await has("Delete short link");
+  await otherTab([]);
+  await has("Make a short link");
+  assert.match(await p.text(".meter"), /The short link was deleted in another tab\./);
+  await otherTab([kept]);
+  await has("Delete short link");
+  assert.match(await p.text(".meter"), /Your short link works until/);
+  await p.close();
+});
+
+test("a short link whose time ended while the page was open isn't copied", async () => {
+  const kept = { data: encode(mine), code: "k7f3qw2m", key: "k", until: Date.now() + 60_000 };
+  const p = await on.page({
+    path: `/${toHash(mine)}`, storage: { "speedtest.links": [kept] },
+    before: `window.copied = []; Object.defineProperty(navigator, "clipboard", { value: { writeText: async (t) => void window.copied.push(t) } });`,
+  });
+  await p.click("Copy link");
+  await p.skew(120_000);
+  await p.click("Copy link");
+  assert.deepEqual(await p.eval("window.copied"), [`${on.base}/r/k7f3qw2m`, `${on.base}/${toHash(mine)}`]);
   await p.close();
 });

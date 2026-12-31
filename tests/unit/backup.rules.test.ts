@@ -50,12 +50,18 @@ test("the fullest history, with the longest names, is within the size limit for 
   }));
   const drops = Array.from({ length: 300 }, (_, i): Drop => ({ kind: "spike", start: now + i * 1000, end: now + i * 1000 + 999, worst: 999 }));
   const steps = [[1800, 100, 100], [1800, 100, 100], [1800, 100, 100]];
+  const names = { skipped: 100, services: Array.from({ length: 4 }, () => [1800, 100, 12.34, 123.45]) };
   const text = toBackup(saved({
     entries, crowded: new Set(times(entries)),
     watches: Array.from({ length: 20 }, (_, i) => watch(now - i * 1e6, { drops })),
     found: finder("a".repeat(64), now, {
       outages: Array.from({ length: 2000 }, (_, i) => ({ ...outage(now + i * 1000, now + i * 1000 + 500), offline: true, vpn: true })),
-      hours: Array.from({ length: 24 * 91 }, (_, i) => hour(now + i * 3_600_000, { watched: 3_600_000, rounds: 1800, router: 1800, provider: 1800, providerPing: 12.34, steps })),
+      hours: Array.from({ length: 24 * 91 }, (_, i) => hour(now + i * 3_600_000, { watched: 3_600_000, rounds: 1800, router: 1800, provider: 1800, providerPing: 12.34, steps, names, use: [3600, 1234.5, 1234.5, 3600, 3600, 100, 100, 100] })),
+      // Newer finders have name lookups, the home's use and speed tests too.
+      tests: Array.from({ length: 2 * 24 * 91 }, (_, i) => ({
+        at: now + i * 1_800_000, down: 12345.67, up: 12345.67, ping: 12.34, jitter: 12.34, downPing: 123.45, upPing: 123.45,
+        data: 12_345_678_901, home: "unknown" as const, low: true, again: true, crowded: true, port: 10_000,
+      })),
     }),
   }));
   const size = Buffer.byteLength(text);
@@ -204,6 +210,18 @@ test("restoring one's own backup isn't news when the provider never answered the
   // The finder leaves providerPing out of its file when there is none (omitempty in watch.go).
   const have = saved({ found: finder("a", 9, { hours: [hour(1, { provider: 0, steps: [[10, 0, 0], [10, 10, 0], [10, 1, 0]] })] }) });
   assert.deepEqual(combine(have, read(have)).news, []);
+});
+
+test("what is left out of a backup is said, and nothing is if all of it is here", () => {
+  const mine = Array.from({ length: 19 }, (_, i) => watch(100 - i));
+  const have = saved({ watches: mine, found: finder("a", 5) });
+  const r = read(saved({ watches: [mine[0]!, watch(7), watch(6), watch(5)], found: finder("b", 9) }));
+  const { next, news, left } = combine(have, r);
+  assert.equal(next.found, have.found);
+  assert.equal(restoredText(r, news, true, left),
+    "Added 1 drop monitor session. 2 drop monitor sessions didn't fit. Its problem finder results weren't added, because the ones here are from another finder.");
+  assert.deepEqual(combine(have, read(have)).left, []);
+  assert.deepEqual(combine(saved(), r).left, []);
 });
 
 // Taking it back.

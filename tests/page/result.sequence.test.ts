@@ -111,7 +111,7 @@ test("the chart keeps what a stopped test measured, until the next test starts",
   await p.click("Stop", METER);
   assert.deepEqual(await says(p), ["Test stopped."]);
   const stopped = await table(p);
-  assert.deepEqual([stopped[2], stopped[3], stopped[4]], [["80.0", "–"], ["120", "–"], ["–", "–"]]);
+  assert.deepEqual([stopped[2], stopped[3], stopped[4]], [["80.0", "–"], ["120", "–"], undefined], "and it ends where the test did");
   await start(p);
   for (const [second, cells] of Object.entries(await table(p))) assert.deepEqual(cells, ["–", "–"], `second ${second} of the new test`);
   await p.close();
@@ -210,6 +210,7 @@ test("cancelling the share sheet is no error; a failure is, until sharing works"
     ["AbortError", ""],
     ["NotAllowedError", "Sharing didn't work. Try copying the link."],
     [null, ""],
+    ["InvalidStateError", ""], // a second tap, while the sheet is on its way
   ] as const) {
     await p.click("Share…", METER);
     assert.deepEqual(await p.eval("window.__asked"), { title: "Speed test result", url: `${b.base}/${hash}` });
@@ -388,6 +389,7 @@ test("a plan speed the page can't keep isn't shown as your plan", async () => {
       await p.fill(plan(1), value);
       assert.deepEqual(await p.saved("speedtest.plan"), { download: 0, upload: 0 }, value);
       shown.push([value, await p.text(`${RESULTS} summary`)]);
+      assert.match(await p.eval((s) => document.querySelector(s)!.textContent!, `${RESULTS} #plan-wrong`), /^Enter a speed from 0\.01 to 1,000,000 Mbps/, value);
     }
     assert.deepEqual(shown, [["-5", "Compare with the plan you pay for"], ["2000000", "Compare with the plan you pay for"]]);
   } finally {

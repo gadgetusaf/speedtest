@@ -4,7 +4,7 @@ import { before, test } from "node:test";
 import type { TestContext } from "node:test";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { MAX_FILE } from "../../web/backup.ts";
-import { MoveError, fromLink, newCode, readCode, receive, seal, secrets, send, showCode, toLink, unseal } from "../../web/move.ts";
+import { MoveError, fromLink, newCode, readCode, readTyped, receive, seal, secrets, send, showCode, toLink, unseal } from "../../web/move.ts";
 
 const CODE = "ABCDEFGHJKMNPQRS";
 const TEXT = '{"name":"Küche 🏠"}';
@@ -98,6 +98,12 @@ test("every letter a code can have is accepted in lower case", () => {
 });
 for (const [name, gap] of [["en dashes", "–"], ["em dashes", "—"]] as const)
   test(`a code pasted with ${name} is read`, () => assert.equal(readCode(CODE.match(/.{4}/g)!.join(gap)), CODE));
+test("the whole link pasted in place of the code is read, and a broken one isn't", () => {
+  assert.equal(readTyped(toLink("https://speed.example.com/", CODE)), CODE);
+  assert.equal(readTyped(` ${showCode(CODE).toLowerCase()} `), CODE);
+  assert.equal(readTyped(toLink("https://speed.example.com/", CODE.slice(1))), null);
+  assert.equal(readTyped("https://speed.example.com/"), null);
+});
 test("dashes don't count towards the 16 letters", () => assert.equal(readCode("ABCD-EFGHJKMNPQR"), null));
 test("a link keeps the page's path and puts the code only after the #", () => {
   const link = toLink("https://speed.example/test/", CODE);
@@ -174,6 +180,7 @@ for (const [name, answer, w] of [
   ["410", () => status(410), "expired"],
   ["429, even without a time to retry", () => status(429), "busy"],
   ["503 with a time to retry", () => status(503, { "Retry-After": "60" }), "busy"],
+  ["403, as for a blocked network,", () => status(403), "blocked"],
 ] as const)
   test(`${name} while waiting ends it as ${w}`, async (t) => {
     const n = net(t, answer);
@@ -249,6 +256,7 @@ for (const [name, answer, w] of [
   ["404", () => status(404), "nothing"],
   ["503 with a time to retry", () => status(503, { "Retry-After": "60" }), "busy"],
   ["503 without one", () => status(503), "lost"],
+  ["403", () => status(403), "blocked"],
   ["no connection", offline, "lost"],
 ] as const)
   test(`${name} while receiving means ${w}, and isn't tried again`, async (t) => {

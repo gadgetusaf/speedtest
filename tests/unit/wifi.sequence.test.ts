@@ -166,7 +166,7 @@ test("a direction that moved nothing is 0% of the plan, not left out", () => {
 
 const verdict = (near: Result[], far: Result[], check: Partial<Check> = {}, plan = NO_PLAN) => wifiVerdict(near, far, { ...NEW_CHECK, room: "Attic", ...check }, plan);
 const TIP = "Try moving the router closer or into the open, or add a mesh unit or access point near that room.";
-const ASK = "Enter your plan's speeds under Results to see whether your provider delivers them.";
+const ASK = "Enter your plan's speeds under “All the numbers” to see whether your provider delivers them.";
 
 test("there is no verdict until both spots are finished, whichever is short", () => {
   for (const near of [0, 1, 2]) for (const far of [0, 1, 2]) {
@@ -251,7 +251,7 @@ test("a loss of exactly a fifth counts as a loss", () => {
 
 test("the estimate follows the interval: 48, 24 or 12 tests in 12 hours", () => {
   const said = [15, 30, 60, 15].map((m) => dataText(result(400, 100), m));
-  const text = (total: string) => `At your last speeds, that's about 660 MB a test, or ${total} over 12 hours.`;
+  const text = (total: string) => `At your last speeds, that's up to 660 MB a test, or ${total} over 12 hours.`;
   assert.deepEqual(said, [text("32 GB"), text("16 GB"), text("7.9 GB"), text("32 GB")]);
 });
 
@@ -356,7 +356,7 @@ test("page: a reload on a cable still says to unplug it before the room", () => 
 
 test("page: the data estimate covers all four tests, and waits for a first one", () => {
   // 400 + 100 Mbps for 10.5 s is 0.65625 GB.
-  assert.match(plain(reload({}, { entries: [entry(1000, 400, 100)] })), /about a minute\. At your last speeds, all of it uses about 2\.6 GB\./);
+  assert.match(plain(reload({}, { entries: [entry(1000, 400, 100)] })), /about a minute\. At your last speeds, all of it uses up to 2\.6 GB\./);
   assert.doesNotMatch(plain(reload({}, { entries: [] })), /last speeds/);
 });
 

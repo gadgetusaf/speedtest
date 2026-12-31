@@ -1,7 +1,9 @@
 // Compares the engine with iperf3 over simulated links, about 50 s per set.
-// Usage: node scripts/accuracy.mjs [basic|fast|far|bloat|rough|http2] [chrome|firefox|simulator]
+// Usage: node scripts/accuracy.mjs [basic|fast|far|bloat|rough|http2] [chrome|firefox|simulator] [full]
+// Tests may end early, as on the page; `full` measures all 8 seconds.
 // The simulator must already be booted; it runs one link at a time, so slower.
 import { execFile, spawn } from "node:child_process";
+import { rmSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -58,14 +60,21 @@ const BROWSERS = {
   simulator: { oneAtATime: true },
 };
 
-const [setName = "basic", browserName = "chrome"] = process.argv.slice(2);
+const [setName = "basic", browserName = "chrome", length = "early"] = process.argv.slice(2);
 const links = SETS[setName]?.flatMap((l) => Array.from({ length: l.repeat ?? 1 }, () => ({ ...l })));
 const browser = BROWSERS[browserName];
-if (!links || !browser) throw new Error("Usage: accuracy.mjs [basic|fast|far|bloat|rough|http2] [chrome|firefox|simulator]");
+if (!links || !browser || !["early", "full"].includes(length)) throw new Error("Usage: accuracy.mjs [basic|fast|far|bloat|rough|http2] [chrome|firefox|simulator] [full]");
 // Each set has its own ports, so different sets can run side by side.
 const base = 18000 + Object.keys(SETS).indexOf(setName) * 50 + Object.keys(BROWSERS).indexOf(browserName) * 300;
 
 const children = [];
+let tmp = "";
+// Otherwise stopping this early would leave browsers and links running.
+process.on("exit", () => {
+  for (const p of children) p.kill("SIGKILL");
+  if (tmp) try { rmSync(tmp, { recursive: true, force: true }); } catch { /* The system clears it one day. */ }
+});
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => process.exit(1));
 const startQuiet = (cmd, args) => {
   const p = spawn(cmd, args, { stdio: "ignore" });
   children.push(p);
@@ -75,6 +84,7 @@ const start = (cmd, args) => {
   const p = spawn(cmd, args, { stdio: ["ignore", "ignore", "pipe"] });
   p.log = "";
   p.stderr.on("data", (d) => (p.log += d));
+  p.on("error", () => {}); // a program that is missing is told of by who waits for it
   children.push(p);
   return p;
 };
@@ -101,22 +111,23 @@ async function iperf(port, reverse) {
 }
 
 async function engine(link, i) {
-  const url = `${setName === "http2" ? "https" : "http"}://127.0.0.1:${link.web}/bench?auto&tag=link${i}`;
+  const url = `${setName === "http2" ? "https" : "http"}://127.0.0.1:${link.web}/bench?auto${length === "full" ? "" : "&early"}&tag=link${i}`;
+  let missing = new Promise(() => {});
   if (browserName === "simulator") await run("xcrun", ["simctl", "openurl", process.env.SIMULATOR ?? "booted", url]);
   else {
     const dir = join(tmp, `profile${i}`);
     await run("mkdir", [dir]);
     // Chrome's updater outlives it and would keep a stderr pipe open.
     const p = startQuiet(browser.path, browser.args(dir, url));
-    p.on("error", (e) => console.error(e.message));
+    missing = new Promise((_, no) => p.on("error", no));
   }
-  const [, line] = await waitFor(server, new RegExp(`report (.*"tag":"link${i}".*)`), TIMEOUT);
+  const [, line] = await Promise.race([waitFor(server, new RegExp(`report (.*"tag":"link${i}".*)`), TIMEOUT), missing]);
   const { agent, report } = JSON.parse(line);
   if (report.error) throw new Error(`${link.name}: ${report.error}`);
   return { agent, ...report };
 }
 
-const tmp = await mkdtemp(join(tmpdir(), "speedtest-"));
+tmp = await mkdtemp(join(tmpdir(), "speedtest-"));
 let server;
 let failed = false;
 try {
@@ -178,6 +189,7 @@ try {
         "engine Mbps": +mean(ours).toFixed(2),
         "error %": +error.toFixed(2),
         pass,
+        seconds: +mean(runs.map((x) => x.took[key] / 1000)).toFixed(1),
         "live updates": Math.min(...runs.map((x) => x.live[key].length)),
         ...(l.repeat && { "iperf3 range": range(ref), "engine range": range(ours) }),
       });
@@ -201,7 +213,8 @@ try {
   failed = true;
   console.error(`${setName} / ${browserName} failed: ${e.message}`);
 } finally {
-  const exits = children.map((p) => p.exitCode ?? p.signalCode ?? new Promise((r) => p.once("exit", r)));
+  // One that never started never ends either.
+  const exits = children.filter((p) => p.pid).map((p) => p.exitCode ?? p.signalCode ?? new Promise((r) => p.once("exit", r)));
   for (const p of children) p.kill();
   await Promise.all(exits);
   await rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });

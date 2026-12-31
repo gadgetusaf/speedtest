@@ -96,6 +96,19 @@ describe("data guard", () => {
     saveData(s, use({ used: 1, limit: 5 }));
     assert.deepEqual(loadData(s, at(2026, 12, 3)), use({ used: 1, limit: 5 }));
   });
+  test("what a full storage refuses is remembered until it can be saved", () => {
+    let full = true;
+    const s = store(use({ used: 1 }));
+    const tight = { getItem: s.getItem, setItem: (k: string, v: string) => { if (full) throw new DOMException("full", "QuotaExceededError"); s.setItem(k, v); } };
+    assert.throws(() => saveData(tight, use({ used: 1, limit: 5 })));
+    assert.equal(loadData(tight, at(2026, 12, 3)).limit, 5, "the limit just set still holds");
+    assert.deepEqual(loadData(tight, at(2027, 1, 1)), use({ from: "2027-01-01", before: 1, limit: 5 }), "and moves on with the month");
+    assert.equal(loadData(s, at(2026, 12, 3)).limit, 0, "another storage has its own");
+    full = false;
+    saveData(tight, use({ used: 2, limit: 5 }));
+    s.setItem("", JSON.stringify(use({ used: 3 }))); // another tab
+    assert.deepEqual(loadData(tight, at(2026, 12, 3)), use({ used: 3 }), "once saved, what is stored counts again");
+  });
   test("a stopped test counts for the part that ran, a whole one for all of it", () => {
     const run = (mbps: number, s: number) => Array.from({ length: s * 10 }, (_, i) => ({ s: (i + 1) / 10, mbps }));
     assert.ok(Math.abs(movedGB(run(800, 3)) - 0.3) < 1e-9);
@@ -111,8 +124,8 @@ describe("data guard", () => {
     assert.equal(tooMuch(use({ used: 100 }), 50), false);
     assert.equal(tooMuch(use({ used: 4, limit: 5 }), 1), false);
     assert.equal(tooMuch(use({ used: 4, limit: 5 }), 1.01), true);
-    assert.equal(askText(use({ used: 4.2, limit: 5 }), 1.3, 1), "This test needs about 1.3 GB, and you've used 4.2 GB of the 5.0 GB you set for this month.");
-    assert.equal(useText(use({ used: 3.4 }), 1.2), "About 1.2 GB per test at your last speed. 3.4 GB used for tests this month");
+    assert.equal(askText(use({ used: 4.2, limit: 5 }), 1.3, 1), "This test needs up to 1.3 GB, and you've used 4.2 GB of the 5.0 GB you set for this month.");
+    assert.equal(useText(use({ used: 3.4 }), 1.2), "Up to 1.2 GB per test at your last speed. 3.4 GB used for tests this month");
     assert.equal(useText(use(), null), "");
   });
 });

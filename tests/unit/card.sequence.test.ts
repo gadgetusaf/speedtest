@@ -43,6 +43,7 @@ class FakeCanvas {
       measureText: (s: string) => ({ width: s.length * size() * 0.5 }),
       beginPath: () => { path = []; },
       arc: (x: number, y: number, r: number) => void path.push(["arc", x, y, r]),
+      roundRect: (x: number, y: number, w: number, h: number) => void path.push(["round", x, y, w, h]),
       moveTo: (x: number, y: number) => void path.push(["move", x, y]),
       lineTo: (x: number, y: number) => void path.push(["line", x, y]),
       fill: () => void ops().push({ op: "fill", path: [...path], color: c.fillStyle }),

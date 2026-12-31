@@ -348,3 +348,31 @@ test("an outage still going on, or after a clock set back, is drawn inside the t
     await p.close();
   }
 });
+
+test("a wrong file doesn't bring back an Undo that would throw away a backup's results", async () => {
+  const p = await open(results("PI", 2));
+  await p.click("Remove results", ROW);
+  const { hours, ...rest } = results("PI", 6);
+  const packed = { ...rest, hours: hours.map((h) => [h.at, h.watched, h.rounds, h.lost, h.router, h.provider, h.vpn, h.routerPing, h.internetPing]) };
+  await p.upload("section[aria-labelledby=history] input[type=file]", JSON.stringify({ app: "speedtest", version: 1, tests: [], finder: packed }));
+  await p.until((s) => document.querySelector<HTMLElement>(s)!.innerText.includes("Watched for"), ROW);
+  await p.upload(INPUT, "{}");
+  await untilStatus(p, DAMAGED);
+  assert.equal(await p.count(`${STATUS} button`), 0);
+  assert.equal(await summary(p), watched(6));
+  await p.close();
+});
+
+test("results that couldn't be saved aren't called saved", async () => {
+  const p = await open(null, { before: NO_ROOM });
+  const claims = () => p.eval((s) => document.querySelector<HTMLElement>(s)!.innerText.includes("saved only in this browser"), ROW);
+  await p.eval(() => void ((window as any).full = true));
+  await p.upload(INPUT, file(results("PI", 3)));
+  await untilSaid(p);
+  assert.equal(await claims(), false);
+  await p.eval(() => void ((window as any).full = false));
+  await p.upload(INPUT, file(results("PI", 3)));
+  await untilStatus(p, "Results updated.");
+  assert.equal(await claims(), true);
+  await p.close();
+});

@@ -19,8 +19,13 @@ export function readCode(typed: string): string | null {
 export const toLink = (page: string, code: string) => page + HASH + code;
 /** Undefined if the address has no code; null if it has a broken one. */
 export const fromLink = (hash: string) => (hash.startsWith(HASH) ? readCode(hash.slice(HASH.length)) : undefined);
+/** A code as typed, or the whole link pasted in its place. */
+export function readTyped(typed: string): string | null {
+  const at = typed.indexOf(HASH);
+  return readCode(at < 0 ? typed : typed.slice(at + HASH.length));
+}
 
-type Why = "expired" | "nothing" | "busy" | "lost" | "unreadable";
+type Why = "expired" | "nothing" | "busy" | "blocked" | "lost" | "unreadable";
 export class MoveError extends Error {
   readonly why: Why;
   constructor(why: Why) {
@@ -118,6 +123,7 @@ export async function send(code: string, text: string, signal: AbortSignal, onwa
     if (r?.status === 200) break;
     if (r?.status === 410) throw new MoveError("expired");
     if (r && busy(r)) throw new MoveError("busy");
+    if (r?.status === 403) throw new MoveError("blocked"); // asking for 10 minutes wouldn't change that
     if (r?.status !== 204) await new Promise((next) => setTimeout(next, 1500));
   }
   onway();
@@ -134,6 +140,7 @@ export async function receive(code: string, signal: AbortSignal): Promise<string
     const r = await post(room, "receive", signal, 150_000);
     if (r.status === 404) throw new MoveError("nothing");
     if (busy(r)) throw new MoveError("busy");
+    if (r.status === 403) throw new MoveError("blocked");
     if (!r.ok) throw new MoveError("lost");
     data = await r.arrayBuffer();
   } catch (e) {

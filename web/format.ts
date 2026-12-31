@@ -1,24 +1,31 @@
 import type { Refusal } from "../engine/index.ts";
 
+/** By number of decimals. Made once, as making one takes far longer than using it and a long history has thousands of speeds. */
+const DIGITS = [0, 1, 2].map((n) => new Intl.NumberFormat("en-US", { minimumFractionDigits: n, maximumFractionDigits: n }));
 /** Speed with sensible precision: 0.94, 9.4, 94, 1,435. */
 export function speed(mbps: number): string {
-  const digits = mbps < 0.995 ? 2 : mbps < 99.95 ? 1 : 0;
-  return mbps.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  return DIGITS[mbps < 0.995 ? 2 : mbps < 99.95 ? 1 : 0]!.format(mbps);
 }
 
 export function ms(value: number): string {
   return value < 9.95 ? value.toFixed(1) : Math.round(value).toLocaleString("en-US");
 }
 
-const STOPS = [0, 5, 10, 50, 100, 250, 500, 1000, 2500];
-export const GAUGE_TICKS = STOPS;
+export const GAUGE_TICKS = [0, 5, 10, 50, 100, 250, 500, 1000, 2500];
+/** For lines beyond the end of that. */
+export const FAST_TICKS = [0, 50, 100, 250, 500, 1000, 2500, 5000, 10000];
+/** The dial that has room for this speed. */
+export const gaugeTicks = (mbps: number): number[] => (mbps > GAUGE_TICKS.at(-1)! ? FAST_TICKS : GAUGE_TICKS);
 
-/** Position on the gauge, 0 to 1. Stops are evenly spaced so slow links are readable too. */
-export function gaugePosition(mbps: number): number {
-  const last = STOPS.length - 1;
+/** Position on the usual dial, 0 to 1. */
+export const gaugePosition = (mbps: number): number => dialPosition(mbps, GAUGE_TICKS);
+
+/** Position on a dial with these stops, 0 to 1. Stops are evenly spaced so slow links are readable too. */
+export function dialPosition(mbps: number, stops: number[]): number {
+  const last = stops.length - 1;
   for (let i = 1; i <= last; i++) {
-    const from = STOPS[i - 1]!;
-    const to = STOPS[i]!;
+    const from = stops[i - 1]!;
+    const to = stops[i]!;
     if (mbps <= to) return (i - 1 + Math.max(0, mbps - from) / (to - from)) / last;
   }
   return 1;

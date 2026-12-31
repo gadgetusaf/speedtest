@@ -1,6 +1,6 @@
 // Opens the built page in Chrome for the tests in this folder. Needs no packages:
 // it talks to Chrome over its own debugging connection. Run with `npm run test:page`.
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -9,6 +9,11 @@ import assert from "node:assert/strict";
 
 const SITE = process.env.SITE ?? join(import.meta.dirname, "../../node_modules/.cache/speedtest-site");
 const CHROME = process.env.CHROME ?? ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium"].find(existsSync);
+
+/** MB for one Chrome with all its pages, and for the scripts of one page. A fault in the page can
+ * make it grow without end, and that takes the whole computer down. */
+const MEMORY = 4096;
+const SCRIPTS = 1024;
 
 export const ALL = ["guide", "history", "times", "wifi", "walk", "device", "monitor", "finder", "repeat", "move", "help"];
 export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -51,9 +56,32 @@ export class Page {
   errors: string[] = [];
   readonly url: string;
   readonly send: (method: string, params?: object) => Promise<any>;
+  /** Chrome's id for the storage and permissions of this page. */
+  context = "";
+  private looking = new Set<(method: string, params: any) => void>();
   constructor(url: string, send: Page["send"]) {
     this.url = url;
     this.send = send;
+  }
+  /** What `pick` finds in the next events of this kind. Call it before what causes them. */
+  next<T>(method: string, pick: (params: any) => T | undefined): Promise<T> {
+    return new Promise((ok, no) => {
+      const look = (m: string, params: any) => {
+        const found = m === method ? pick(params) : undefined;
+        if (found === undefined) return;
+        clearTimeout(timer);
+        this.looking.delete(look);
+        ok(found);
+      };
+      const timer = setTimeout(() => { this.looking.delete(look); no(new Error(`${method} never came`)); }, 5000);
+      this.looking.add(look);
+    });
+  }
+  /** Chrome sent an event about this page. */
+  heard(method: string, params: any): void {
+    if (method === "Runtime.exceptionThrown") this.errors.push(params.exceptionDetails.exception?.description ?? params.exceptionDetails.text);
+    if (method === "Log.entryAdded" && params.entry.level === "error") this.errors.push(`${params.entry.text} ${params.entry.url ?? ""}`);
+    for (const look of [...this.looking]) look(method, params);
   }
   /** Runs a function (given JSON-able arguments) or an expression in the page. */
   async eval<T = any, A extends unknown[] = unknown[]>(code: string | ((...args: A) => T), ...args: A): Promise<Awaited<T>> {
@@ -148,19 +176,24 @@ export class Page {
     return this.eval(() => new Promise((r) => setTimeout(r, 0)));
   }
   async reload(): Promise<void> {
+    // Until the new page is there, the old one still answers. This tells them apart.
+    await this.eval("window.__left = true").catch(() => {});
     await this.send("Page.reload");
-    await sleep(50);
     await this.ready();
   }
   async ready(): Promise<void> {
     for (let i = 0; i < 400; i++) {
-      if (await this.eval(() => document.readyState === "complete" && !!document.querySelector("main")).catch(() => false)) return void (await this.settle());
+      if (await this.eval(() => !(window as any).__left && document.readyState === "complete" && !!document.querySelector("main")).catch(() => false)) return void (await this.settle());
       await sleep(15);
     }
     throw new Error(`The page never opened: ${this.errors.join("\n")}`);
   }
+  /** For a page that isn't open yet. */
+  size(width: number, height = 900): Promise<unknown> {
+    return this.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width < 600 });
+  }
   async resize(width: number, height = 900): Promise<void> {
-    await this.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width < 600 });
+    await this.size(width, height);
     await sleep(30);
   }
   async screenshot(file: string): Promise<void> {
@@ -179,90 +212,165 @@ const freePort = () => new Promise<number>((ok, no) => {
   });
 });
 
+/** Stops a process and all it started: Chrome has its own group. */
+const kill = (k: ChildProcess) => { try { process.kill(-k.pid!, "SIGKILL"); } catch { k.kill("SIGKILL"); } };
+
 /** Starts the site and one Chrome. Every page gets its own empty storage. */
 export async function browser(...siteArgs: string[]) {
   assert.ok(existsSync(SITE), "Run this with `npm run test:page`, which builds the site first.");
   assert.ok(CHROME, "Chrome wasn't found. Put its path in CHROME.");
   const dir = mkdtempSync(join(tmpdir(), "speedtest-page-"));
-  const port = await freePort();
   const kids: ChildProcess[] = [];
-  const stop = () => kids.forEach((k) => k.kill("SIGKILL"));
-  process.once("exit", stop);
+  const stop = () => kids.forEach(kill);
+  process.once("exit", () => {
+    stop();
+    try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* The system clears it one day. */ }
+  });
   // Otherwise stopping the tests would leave Chrome and the site running.
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.once(signal, () => process.exit(1));
 
-  let log = "";
-  const site = spawn(SITE, [`-addr=127.0.0.1:${port}`, "-max-tests=0", "-tests-per-hour=0", ...siteArgs], { stdio: ["ignore", "ignore", "pipe"] });
-  kids.push(site);
-  site.stderr!.on("data", (d) => (log += d));
-  const base = `http://127.0.0.1:${port}`;
-  for (let i = 0; ; i++) {
-    if (await fetch(`${base}/healthz`).then((r) => r.ok, () => false)) break;
-    if (i > 200 || site.exitCode !== null) throw new Error(`The site didn't start: ${log}`);
-    await sleep(15);
-  }
+  /** Returns the address of a new site. */
+  const start = async (siteArgs: string[]): Promise<string> => {
+    const port = await freePort();
+    let log = "";
+    const site = spawn(SITE, [`-addr=127.0.0.1:${port}`, "-max-tests=0", "-tests-per-hour=0", ...siteArgs], { stdio: ["ignore", "ignore", "pipe"] });
+    kids.push(site);
+    site.stderr!.on("data", (d) => (log += d));
+    const base = `http://127.0.0.1:${port}`;
+    for (let i = 0; ; i++) {
+      if (await fetch(`${base}/healthz`).then((r) => r.ok, () => false)) break;
+      if (i > 200 || site.exitCode !== null) throw new Error(`The site didn't start: ${log}`);
+      await sleep(15);
+    }
+    return base;
+  };
+  const base = await start(siteArgs);
 
-  const chrome = spawn(CHROME, ["--headless=new", "--remote-debugging-port=0", "--no-first-run", "--disable-breakpad", "--disable-crash-reporter", "--disable-component-update", "--disable-background-networking", "--disable-gpu", "--mute-audio", "--hide-scrollbars",
-    ...(process.env.CI ? ["--no-sandbox"] : []), `--user-data-dir=${dir}`, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
+  const chrome = spawn(CHROME, ["--headless=new", "--remote-debugging-port=0", "--no-first-run", "--disable-breakpad", "--disable-crash-reporter", "--disable-component-update", "--disable-background-networking", "--disable-gpu", "--mute-audio", "--hide-scrollbars", `--js-flags=--max-old-space-size=${SCRIPTS}`,
+    ...(process.env.CI ? ["--no-sandbox"] : []), `--user-data-dir=${dir}`, "about:blank"], { detached: true, stdio: ["ignore", "ignore", "pipe"] });
   kids.push(chrome);
   const socket = await new Promise<string>((ok, no) => {
     let out = "";
-    chrome.stderr!.on("data", (d) => { const m = (out += d).match(/ws:\S+/); if (m) ok(m[0]); });
+    chrome.stderr!.on("data", (d) => { if (out.length > 1e6) return; const m = (out += d).match(/ws:\S+/); if (m) ok(m[0]); });
     chrome.once("exit", () => no(new Error(`Chrome didn't start: ${out}`)));
   });
+  let gone = "Chrome has closed";
+  let looking = false;
+  const guard = setInterval(() => {
+    if (looking) return;
+    looking = true;
+    execFile("ps", ["-axo", "pgid=,rss="], (_, out) => {
+      looking = false;
+      if (chrome.exitCode !== null || chrome.signalCode !== null) return;
+      let used = 0;
+      for (const line of out.split("\n")) {
+        const [group, kb] = line.trim().split(/\s+/).map(Number);
+        if (group === chrome.pid) used += kb! / 1024;
+      }
+      if (used <= MEMORY) return;
+      gone = `Chrome was stopped, as it used ${Math.round(used)} MB`;
+      kill(chrome);
+    });
+  }, 1000);
+  guard.unref();
+
   const ws = new WebSocket(socket);
-  await new Promise((ok) => (ws.onopen = ok));
+  await new Promise<void>((ok, no) => {
+    ws.onopen = () => ok();
+    ws.onerror = () => no(new Error("Chrome doesn't answer"));
+  });
   let id = 0;
-  const calls = new Map<number, (m: any) => void>();
-  // Without this, tests would wait forever for a Chrome that is gone.
-  ws.onclose = () => { for (const answer of calls.values()) answer({ error: { message: "Chrome has closed" } }); calls.clear(); };
+  const calls = new Map<number, { sessionId?: string; answer: (m: any) => void }>();
+  /** Without this, tests would wait forever for a Chrome or a page that is gone. */
+  const giveUp = (message: string, of?: string) => {
+    for (const [n, c] of calls) if (!of || c.sessionId === of) { calls.delete(n); c.answer({ error: { message } }); }
+  };
+  ws.onclose = () => giveUp(gone);
+  const crashed = new Set<string>();
   const pages = new Map<string, Page>();
   ws.onmessage = ({ data }) => {
     const m = JSON.parse(data as string);
-    calls.get(m.id)?.(m);
+    calls.get(m.id)?.answer(m);
     calls.delete(m.id);
-    const p = pages.get(m.sessionId);
-    if (m.method === "Runtime.exceptionThrown") p?.errors.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
-    if (m.method === "Log.entryAdded" && m.params.entry.level === "error") p?.errors.push(`${m.params.entry.text} ${m.params.entry.url ?? ""}`);
+    if (!m.method) return;
+    pages.get(m.sessionId)?.heard(m.method, m.params);
+    if (m.method === "Inspector.targetCrashed") {
+      crashed.add(m.sessionId);
+      giveUp("the page has crashed", m.sessionId);
+    }
+    // A closed page leaves its storage and its service worker behind, a process that goes on for
+    // half a minute. With hundreds of tests that adds up.
+    const left = m.method === "Target.detachedFromTarget" ? pages.get(m.params.sessionId) : undefined;
+    if (left?.context) {
+      pages.delete(m.params.sessionId);
+      void call("Target.disposeBrowserContext", { browserContextId: left.context }).catch(() => {});
+    }
   };
   const call = (method: string, params: object = {}, sessionId?: string) => new Promise<any>((ok, no) => {
-    if (ws.readyState !== WebSocket.OPEN) return no(new Error(`${method}: Chrome has closed`));
-    calls.set(++id, (m) => (m.error ? no(new Error(`${method}: ${m.error.message}`)) : ok(m.result)));
+    if (ws.readyState !== WebSocket.OPEN) return no(new Error(`${method}: ${gone}`));
+    if (sessionId && crashed.has(sessionId) && method !== "Page.close") return no(new Error(`${method}: the page has crashed`));
+    calls.set(++id, { sessionId, answer: (m) => (m.error ? no(new Error(`${method}: ${m.error.message}`)) : ok(m.result)) });
     ws.send(JSON.stringify({ id, method, params, sessionId }));
   });
 
+  const opener = (base: string) => async (o: PageOptions = {}): Promise<Page> => {
+    const { browserContextId } = await call("Target.createBrowserContext");
+    const { targetId } = await call("Target.createTarget", { url: "about:blank", browserContextId });
+    const { sessionId } = await call("Target.attachToTarget", { targetId, flatten: true });
+    const p = new Page(base + (o.path ?? "/"), (method, params) => call(method, params, sessionId));
+    p.context = browserContextId;
+    pages.set(sessionId, p);
+    const text = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v));
+    const local = { ...(o.open === null ? {} : { "speedtest.open": o.open ?? ALL, "speedtest.layers": ["numbers", "tools"] }), ...o.storage };
+    const fill = (name: string, all: Record<string, unknown>) =>
+      `for (const [k, v] of ${JSON.stringify(Object.entries(all).map(([k, v]) => [k, text(v)]))}) ${name}.setItem(k, v);`;
+    // Only once, so that a reload keeps what the page saved.
+    const seed = {
+      source: `if (location.origin === ${JSON.stringify(base)}) { if (!sessionStorage.__seeded) { sessionStorage.__seeded = 1; ${fill("localStorage", local)} ${fill("sessionStorage", o.session ?? {})} } (${FAKES})(${JSON.stringify(o.real ?? [])}); ${o.before ?? ""} }`,
+    };
+    await Promise.all([
+      ...["Inspector.enable", "Runtime.enable", "Log.enable", "Page.enable", "Network.enable"].map((m) => p.send(m)),
+      p.size(o.width ?? 1200),
+      p.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: o.dark ? "dark" : "light" }] }),
+      p.send("Page.addScriptToEvaluateOnNewDocument", seed),
+    ]);
+    await p.send("Page.navigate", { url: p.url });
+    await p.ready();
+    // Tests that block storage can't have these open from the start.
+    if (o.open !== null) await p.eval(() => { for (const d of document.querySelectorAll<HTMLDetailsElement>("details.layer")) d.open = true; });
+    await p.settle();
+    return p;
+  };
+
   return {
     base,
-    async page(o: PageOptions = {}): Promise<Page> {
-      const { browserContextId } = await call("Target.createBrowserContext");
-      const { targetId } = await call("Target.createTarget", { url: "about:blank", browserContextId });
-      const { sessionId } = await call("Target.attachToTarget", { targetId, flatten: true });
-      const p = new Page(base + (o.path ?? "/"), (method, params) => call(method, params, sessionId));
-      pages.set(sessionId, p);
-      await Promise.all(["Runtime.enable", "Log.enable", "Page.enable", "Network.enable"].map((m) => p.send(m)));
-      await p.resize(o.width ?? 1200);
-      await p.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: o.dark ? "dark" : "light" }] });
-      const text = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v));
-      const local = { ...(o.open === null ? {} : { "speedtest.open": o.open ?? ALL, "speedtest.layers": ["numbers", "tools"] }), ...o.storage };
-      const fill = (name: string, all: Record<string, unknown>) =>
-        `for (const [k, v] of ${JSON.stringify(Object.entries(all).map(([k, v]) => [k, text(v)]))}) ${name}.setItem(k, v);`;
-      // Only once, so that a reload keeps what the page saved.
-      await p.send("Page.addScriptToEvaluateOnNewDocument", {
-        source: `if (location.origin === ${JSON.stringify(base)}) { if (!sessionStorage.__seeded) { sessionStorage.__seeded = 1; ${fill("localStorage", local)} ${fill("sessionStorage", o.session ?? {})} } (${FAKES})(${JSON.stringify(o.real ?? [])}); ${o.before ?? ""} }`,
-      });
-      await p.send("Page.navigate", { url: p.url });
-      await p.ready();
-      // Tests that block storage can't have these open from the start.
-      if (o.open !== null) await p.eval(() => { for (const d of document.querySelectorAll<HTMLDetailsElement>("details.layer")) d.open = true; });
-      await p.settle();
-      return p;
+    page: opener(base),
+    /** To Chrome itself, not to a page. */
+    send: (method: string, params?: object) => call(method, params),
+    /** Another site for the same Chrome, as a second Chrome takes hundreds of MB. */
+    async also(...siteArgs: string[]) {
+      const base = await start(siteArgs);
+      return { base, page: opener(base) };
+    },
+    /** The running service worker of a page. Only `eval` makes sense there. It stays awake from now on. */
+    async worker(p: Page): Promise<Page> {
+      for (let i = 0; i < 200; i++, await sleep(20)) {
+        const { targetInfos } = await call("Target.getTargets");
+        const t = targetInfos.find((t: any) => t.type === "service_worker" && t.browserContextId === p.context);
+        if (!t) continue;
+        const { sessionId } = await call("Target.attachToTarget", { targetId: t.targetId, flatten: true });
+        return new Page(t.url, (method, params) => call(method, params, sessionId));
+      }
+      throw new Error("No service worker is running");
     },
     async close() {
+      clearInterval(guard);
       ws.close();
       stop();
       // A helper that Chrome leaves behind can hold these open, and the test would never end.
       for (const k of kids) k.stderr!.destroy();
       await Promise.all(kids.map((k) => k.exitCode !== null || k.signalCode !== null || new Promise((r) => k.once("exit", r))));
+      kids.length = 0; // their numbers may go to other programs now
       rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     },
   };

@@ -1,7 +1,7 @@
 // The drop monitor's worker after it hung up by itself, against a made-up network and clock.
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { DropLog, type Watch } from "../../web/drops.ts";
+import { cutOff, DropLog, type Watch } from "../../web/drops.ts";
 
 const T = 1_800_000_000_000;
 let copies = 0;
@@ -13,7 +13,7 @@ async function start(t: TestContext) {
   let now = 0;
   let timer: (() => void) | undefined;
   const socks: Sock[] = [];
-  const said: { watch: Watch; failed?: true }[] = [];
+  const said: { watch: Watch; failed?: true; waking?: true }[] = [];
   class Socket implements Sock {
     made = now;
     opened = false;
@@ -131,4 +131,66 @@ test("only an answer that waited through sleep says so", () => {
   assert.equal(log.reply(T + 3_600_000, 3_598_000), true);
   log.ping(T + 3_600_100);
   assert.equal(log.reply(T + 3_600_120, 20), false, "the first after waking");
+});
+
+// Held up: everything here stood still for some seconds, but not long enough to be sleep.
+
+/** Two answers in 40 ms, the last at 290, then a question at 2290. */
+async function asked(t: TestContext) {
+  const w = await start(t);
+  w.open(10);
+  w.answer(50);
+  await w.tick(250);
+  w.answer(290);
+  await w.run(2290);
+  return w;
+}
+
+test("an answer that waited while everything stood still is neither a dropout nor lag", async (t) => {
+  for (const first of ["the answer", "the timer"]) {
+    const w = await asked(t);
+    if (first === "the timer") await w.tick(7290);
+    w.answer(7300);
+    const { pings, usual, since } = w.said.at(-1)!.watch;
+    assert.deepEqual([w.drops, pings, usual, since, w.socks.length], [[], 3, 40, undefined, 1], first);
+  }
+});
+
+test("a silence that began before everything stood still is a dropout", async (t) => {
+  const w = await asked(t);
+  await w.run(3600);
+  await w.tick(8600);
+  await w.tick(8700);
+  w.socks[0]!.onmessage!();
+  assert.deepEqual(w.drops, [["dropout", 1290, 8700]]);
+});
+
+test("a silence that goes on after everything stood still is a dropout too", async (t) => {
+  const w = await asked(t);
+  await w.tick(7290);
+  await w.run(9600);
+  assert.equal(w.said.at(-1)!.watch.since, T + 3790);
+});
+
+test("a timer that is always late doesn't hide a dropout", async (t) => {
+  const w = await asked(t);
+  for (const at of [5290, 8290, 11_290]) await w.tick(at);
+  assert.notEqual(w.said.at(-1)!.watch.since, undefined);
+  assert.ok(w.socks.length > 1, "a fresh connection is tried");
+});
+
+test("the page hears that nothing has answered yet after waking", async (t) => {
+  const w = await asked(t);
+  assert.equal(w.said.at(-1)!.waking, undefined);
+  await w.tick(3_600_000);
+  assert.equal(w.said.at(-1)!.waking, true);
+  w.open(3_600_020);
+  w.answer(3_600_040);
+  assert.equal(w.said.at(-1)!.waking, undefined);
+});
+
+test("a watch that is cut off keeps the dropout it was in", () => {
+  const w: Watch = { start: 0, end: 9000, pings: 3, usual: 40, paused: 0, drops: [] };
+  assert.deepEqual(cutOff(w), w);
+  assert.deepEqual(cutOff({ ...w, since: 2000 }), { ...w, drops: [{ kind: "dropout", start: 2000, end: 9000 }] });
 });

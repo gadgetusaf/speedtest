@@ -13,7 +13,7 @@ const H = 630;
 // ---------- A canvas that writes down what it is told ----------
 
 interface Drawn { s: string; left: number; right: number; y: number; size: number; color: string }
-interface Shape { kind: "dot" | "line" | "rect"; color: string; x: number; y: number; box?: number[]; points?: number[][] }
+interface Shape { kind: "dot" | "line" | "rect" | "box"; color: string; x: number; y: number; box?: number[]; points?: number[][] }
 
 /** Widths as shares of the font size, measured from macOS's system font. */
 const charWidth = (ch: string) =>
@@ -38,6 +38,7 @@ class Canvas {
     if (!this.hasContext) return null;
     const { texts, shapes, log } = this;
     let path: number[][] = [];
+    let round = false;
     const size = () => +/(\d+)px/.exec(c.font)![1]!;
     const c = {
       font: "10px sans-serif", fillStyle: "#000000", strokeStyle: "#000000", textAlign: "left", lineWidth: 1, lineCap: "butt", lineJoin: "miter",
@@ -52,13 +53,14 @@ class Canvas {
         shapes.push({ kind: "rect", color: c.fillStyle, x: box[0]!, y: box[1]!, box });
         log.push(`rect ${box} ${c.fillStyle}`);
       },
-      beginPath: () => void (path = []),
+      beginPath: () => { path = []; round = false; },
+      roundRect: (...box: number[]) => { path.push(box); round = true; },
       arc: (x: number, y: number) => void path.push([x, y]),
       moveTo: (x: number, y: number) => void path.push([x, y]),
       lineTo: (x: number, y: number) => void path.push([x, y]),
       fill() {
-        shapes.push({ kind: "dot", color: c.fillStyle, x: path[0]![0]!, y: path[0]![1]! });
-        log.push(`dot ${path} ${c.fillStyle}`);
+        shapes.push({ kind: round ? "box" : "dot", color: c.fillStyle, x: path[0]![0]!, y: path[0]![1]! });
+        log.push(`${round ? "box" : "dot"} ${path} ${c.fillStyle}`);
       },
       stroke() {
         shapes.push({ kind: "line", color: c.strokeStyle, x: path[0]![0]!, y: path[0]![1]!, points: path });

@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -64,7 +65,8 @@ func (l *links) sweep(now time.Time) {
 		return
 	}
 	// A shorter time set since then holds for older links too.
-	last := now.AddDate(0, 0, l.days)
+	// In UTC, as add does: where the clocks change, local days have 23 or 25 hours.
+	last := now.UTC().AddDate(0, 0, l.days)
 	l.drop(func(_ string, x link) bool { return !now.Before(x.Until) })
 	early := false
 	for _, x := range l.now() {
@@ -74,12 +76,18 @@ func (l *links) sweep(now time.Time) {
 		l.change(func(m map[string]link) error {
 			for k, x := range m {
 				if x.Until.After(last) {
-					x.Until = last.UTC()
+					x.Until = last
 					m[k] = x
 				}
 			}
 			return nil
 		})
+	}
+	// A damaged file still holds results. It was last written before it was set aside,
+	// so by then all of them are over.
+	damaged := l.path + ".damaged"
+	if s, err := os.Stat(damaged); err == nil && !now.UTC().Before(s.ModTime().UTC().AddDate(0, 0, l.days)) {
+		os.Remove(damaged)
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()

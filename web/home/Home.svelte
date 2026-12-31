@@ -5,9 +5,11 @@
   import { toHash } from "./back.ts";
   import { about, HomeError, keyFrom, phoneRefusal, testLine, type About } from "./finder.ts";
   import { addRoom, freshLine, loadVisit, saveVisit, type Room, type Visit } from "./rooms.ts";
-  import { howText, judge, numbers, SHORT, tooSlow, verdict, type Seen } from "./verdict.ts";
+  import { howText, judge, short, tooSlow, unsure, verdict, type Seen } from "./verdict.ts";
 
   const KEY = "speedtest.home-key";
+  const DIRECTIONS = ["download", "upload"] as const;
+  const clock = (at: number) => new Date(at).toLocaleTimeString(undefined, { timeStyle: "short" });
   const kept = <T,>(from: () => T, or: T): T => { try { return from(); } catch { return or; } };
 
   /** Out of the address at once, so that it isn't in screenshots or the history. The tab
@@ -23,12 +25,19 @@
   let visit = $state.raw<Visit>(kept(() => loadVisit(sessionStorage), { rooms: [], line: null }));
   let info = $state.raw<About | null>(null);
   /** Such as "14:20", or "" if it stays open. */
-  const closes = $derived(info?.left ? new Date(Date.now() + info.left * 1000).toLocaleTimeString(undefined, { timeStyle: "short" }) : "");
+  const closes = $derived(info?.left ? clock(Date.now() + info.left * 1000) : "");
   let problem = $state("");
+  /** Not a problem, as it was asked for. */
+  let stopped = $state("");
   let step = $state<Phase | "start" | "wait" | "line" | null>(null);
   let live = $state({ ping: 0, download: 0, upload: 0 });
   let place = $state("");
+  let go = $state<HTMLButtonElement>();
   let abort: AbortController | null = null;
+  /** The test was stopped because the page went out of sight. */
+  let away = false;
+  /** Only the latest question to the finder counts: an old one can fail during a test. */
+  let looks = 0;
 
   const base = $derived(`${location.origin}/${key}`);
   const last = $derived(visit.rooms.at(-1));
@@ -40,7 +49,27 @@
   // On the finder's own computer nothing went over the Wi-Fi.
   const answer = $derived(now && !info?.same ? verdict(now) : null);
   const back = $derived(info?.site && last && visit.line && now && !info.same ? `${info.site}/${toHash({ ...now, line: visit.line, at: last.at })}` : "");
-  const most = $derived(last ? Math.max(last.phone.download, last.phone.upload, visit.line?.download ?? 0, visit.line?.upload ?? 0) : 1);
+  const fastest = $derived(Math.max(...visit.rooms.map((r) => r.phone.download)));
+  /** The best place, if it is ahead by more than two tests in one place can differ. */
+  const best = $derived.by(() => {
+    const near = visit.rooms.filter((r) => r.phone.download * 1.1 > fastest);
+    return visit.rooms.length > 1 && near.length === 1 ? near[0] : undefined;
+  });
+
+  /** How far each part of the way is, for the drawing. The status line says it in words. */
+  type Leg = "next" | "now" | "done" | "limit" | "none";
+  const legs = $derived.by((): { wifi: Leg; line: Leg } => {
+    const open: Leg = info && !info.site ? "none" : "next";
+    if (step === "line") return { wifi: "done", line: "now" };
+    if (step === "wait") return { wifi: "done", line: "next" };
+    if (step) return { wifi: "now", line: info?.site && freshLine(visit, Date.now()) ? "done" : open };
+    if (!last) return { wifi: "next", line: open };
+    return { wifi: answer?.download === "wifi" ? "limit" : "done", line: !visit.line ? open : answer?.download === "line" ? "limit" : "done" };
+  });
+  const said = (leg: Leg) => ({
+    next: "", now: "testing", done: "tested", none: "not tested",
+    limit: now && answer && unsure(answer.download, now) ? "likely limit" : "the limit",
+  })[leg];
 
   const status = $derived(
     step === "start" ? "Asking the finder…"
@@ -48,11 +77,12 @@
     : step === "download" ? "Phone to home: testing download…"
     : step === "upload" ? "Phone to home: testing upload…"
     : step === "wait" ? "Waiting for another test at home to finish…"
-    : step === "line" ? "Home to internet: the finder is testing its line. That takes about 25 seconds."
+    : step === "line" ? "Home to internet: the finder is testing its line. That takes up to 25 seconds."
+    : stopped ? stopped
     : answer ? answer.headline
     : last && info?.same ? "This is the finder's own computer, so nothing went over your Wi-Fi."
     : last ? `This device gets ${speed(last.phone.download)} Mbps from the finder's computer.`
-    : key && !problem ? "Takes about a minute. Stay in one place while it runs." : "",
+    : key && !problem ? `Takes about ${info && !info.site ? "half a minute" : "a minute"}. Stay in one place and keep this page open while it runs.` : "",
   );
   const gauge = $derived(
     step === "ping" ? { label: "Ping", value: live.ping ? ms(live.ping) : "–", unit: "ms" }
@@ -69,19 +99,29 @@
 
   async function look() {
     if (!key) return;
+    const nth = ++looks;
     problem = "";
     try {
-      info = await about(base);
+      const a = await about(base);
+      if (nth === looks) info = a;
     } catch (e) {
-      problem = say(e);
+      if (nth === looks) problem = say(e);
     }
   }
   void look();
 
+  /** Takes the key out of the address even during a test, which goes on with the old one. */
   function onhashchange() {
-    if (step) return;
     key = takeKey();
-    void look();
+    if (!step) void look();
+  }
+
+  /** Browsers slow down or stop a page that isn't on the screen, which would look like slow
+   * Wi-Fi. The finder's test of its line goes on without the phone. */
+  function onvisibilitychange() {
+    if (!document.hidden || !step || step === "wait" || step === "line") return;
+    away = true;
+    abort?.abort();
   }
 
   function keep(v: Visit) {
@@ -93,14 +133,20 @@
     if (step) return abort?.abort();
     const mine = (abort = new AbortController());
     const { signal } = mine;
-    problem = "";
+    // The key can change meanwhile.
+    const at = base;
+    const before = last;
+    problem = stopped = "";
+    away = false;
+    looks++;
     step = "start";
+    go?.focus(); // the field for the place goes away
     live = { ping: 0, download: 0, upload: 0 };
     try {
-      info = await about(base, signal);
+      info = await about(at, signal);
       const { pace, site } = info;
       const result = await runSpeedTest({
-        server: base, signal,
+        server: at, signal,
         log: true, // so that the finder hears at once when this stops; it keeps nothing
         onProgress: ({ phase, value }) => { step = phase; live[phase] = value; },
       });
@@ -110,75 +156,111 @@
       if (!site || freshLine(visit, Date.now())) return;
       if (visit.line) keep({ ...visit, line: null }); // too old to compare with
       step = "line";
-      const line = await testLine(base, signal, (waiting) => (step = waiting ? "wait" : "line"));
+      const line = await testLine(at, signal, (waiting) => (step = waiting ? "wait" : "line"));
       keep({ ...visit, line: { ...line, at: Date.now() } });
     } catch (e) {
-      problem = signal.aborted ? "Stopped." : say(e);
+      if (away) problem = "The test stopped because this page wasn't on the screen any more. Keep it open and the screen on, then try again.";
+      else if (!signal.aborted) problem = say(e);
+      else stopped = last === before ? "Stopped." : "Stopped. Only the way from this device to the finder was tested.";
     } finally {
       step = null;
       abort = null;
+      if (base !== at) void look();
     }
   }
+  /** What fills a whole bar. */
+  const most = (way: "download" | "upload") => Math.max(last?.phone[way] ?? 0, visit.line?.[way] ?? 0);
 </script>
 
 <svelte:window {onhashchange} />
+<svelte:document {onvisibilitychange} />
 
-{#snippet bar(name: string, value: number, kind: "download" | "upload")}
-  <div class="bar"><span>{name}</span><span class="track"><i class={kind} style:width="{Math.max(1, (value / most) * 100)}%"></i></span><b>{speed(value)} <small>Mbps</small></b></div>
+{#snippet bar(name: string, value: number, most: number, kind: "download" | "upload")}
+  <div class="bar"><span>{name}</span><b>{speed(value)} <small>Mbps</small></b><span class="track"><i class={kind} style:width="{Math.max(1, (value / most) * 100)}%"></i></span></div>
+{/snippet}
+
+{#snippet stop(name: string, d: string)}
+  <span class="stop"><svg viewBox="0 0 24 24"><path {d} /></svg>{name}</span>
+{/snippet}
+
+{#snippet leg(name: string, state: Leg)}
+  <span class={["leg", state]}><span>{name}</span><i></i><span class="said">{said(state)}</span></span>
+{/snippet}
+
+<!-- What changes how much a test here can tell, so it comes before the first one. -->
+{#snippet limits(a: About)}
+  {#if a.same}<p>This page is open on the finder's own computer. Open the link on a phone to test your Wi-Fi.</p>{/if}
+  {#if !a.site}<p>The finder has no speed test site, so it can't test your internet line. Add the site's address where you start or install it: <code>-site=https://…</code></p>{/if}
+  {#if a.how === "wifi"}<p>{howText(a.how, a.port)}</p>{/if}
+  {#if a.vpn}<p>The finder's computer uses a VPN, which can slow the test of its line.</p>{/if}
 {/snippet}
 
 <main>
   <h1>Test at home</h1>
-  <p class="lead">Finds out if your Wi-Fi or your internet line is the limit. First this device tests to the finder's computer, then that computer tests its internet line.</p>
+  <p class="lead">Is your Wi-Fi the limit, or your internet line? This tests both and compares them.</p>
 
   {#if !key}
     <p class="problem" role="alert">This page needs the finder's link. Run “finder home” on its computer, then scan the code it shows.</p>
   {:else}
+    {#if !info?.same}
+      <div class="way" aria-hidden="true">
+        {@render stop("This device", "M8 3h8a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1M11 18h2")}
+        {@render leg("Wi-Fi", legs.wifi)}
+        {@render stop("Finder", "M4 5h16v11H4zM9 20h6M12 16v4")}
+        {@render leg("Line", legs.line)}
+        {@render stop("Internet", "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18")}
+      </div>
+    {/if}
     {#if step === "ping" || step === "download" || step === "upload"}<Gauge download={live.download} upload={live.upload} {...gauge} />{/if}
-    <p class={["status", { answer }]} role="status">{status}</p>
+    <p class={["status", { answer: answer && !step && !stopped }]} role="status">{status}</p>
+    {#if step === "line"}<div class="passing" aria-hidden="true"><i></i></div>{/if}
     {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
 
     {#if last && !step}
-      <section aria-labelledby="latest">
+      <section class="card" aria-labelledby="latest">
         <h2 id="latest">{last.name}</h2>
-        <h3>Phone to home</h3>
-        {@render bar("Down", last.phone.download, "download")}
-        {@render bar("Up", last.phone.upload, "upload")}
-        {#if visit.line}
-          <h3>Home to internet</h3>
-          {@render bar("Down", visit.line.download, "download")}
-          {@render bar("Up", visit.line.upload, "upload")}
-        {/if}
+        {#each DIRECTIONS as way (way)}
+          <h3>{way === "download" ? "Download" : "Upload"}{#if answer && now}<span class="kind">{short(answer[way], now)}</span>{/if}</h3>
+          {@render bar(info?.same ? "This computer to itself" : "Phone to home", last.phone[way], most(way), way)}
+          {#if visit.line}{@render bar("Home to internet", visit.line[way], most(way), way)}{/if}
+        {/each}
+        {#if visit.line && last.at > visit.line.at}<p class="small">The internet line was tested at {clock(visit.line.at)}. As each test uses data, that result is used for half an hour.</p>{/if}
         {#if answer}<ul class="notes">{#each answer.notes as n (n)}<li>{n}</li>{/each}</ul>{/if}
-        {#if back}<p><a href={back} rel="noreferrer">Take both speeds to {new URL(info!.site).host}</a></p>{/if}
+        {#if back}<a class="back" href={back} rel="noreferrer">Take both speeds to {new URL(info!.site).host}</a>{/if}
       </section>
     {/if}
 
     {#if !step}
+      {#if info && !last && (info.same || !info.site || info.how === "wifi" || info.vpn)}<div class="card small">{@render limits(info)}</div>{/if}
       <label>Where are you? <span>(if you like)</span>
-        <input bind:value={place} maxlength="30" placeholder="Kitchen" autocomplete="off" />
+        <input bind:value={place} maxlength="30" placeholder="Kitchen" autocomplete="off" enterkeyhint="go"
+          onkeydown={(e) => { if (e.key === "Enter" && !e.isComposing && !e.repeat) { e.preventDefault(); void run(); } }} />
       </label>
     {/if}
-    <button class="go" onclick={run}>{step ? "Stop" : last ? "Test again in another room" : "Test phone to home"}</button>
+    <button class={["go", { halt: step }]} bind:this={go} onclick={run}>{step ? "Stop" : last ? "Test again in another room" : "Start the test"}</button>
 
-    {#if visit.rooms.length > 1 && info}
-      <section aria-labelledby="rooms">
+    {#if visit.rooms.length > 1 && info && !step}
+      <section class="card" aria-labelledby="rooms">
         <h2 id="rooms">Tested in this visit</h2>
         <ol>
           {#each visit.rooms as r (r.at)}
-            <li><b>{r.name}</b> {numbers({ phone: r.phone, line: null })[0]!.replace("Phone to home: ", "")}{#if visit.line && !info.same}<span class="kind"> For download: {SHORT[judge(seen(r, info), "download")]}.</span>{/if}</li>
+            <li>
+              <span class="room"><b>{r.name}</b>{#if r === best}<span class="kind">fastest download</span>{/if}</span>
+              <span class="track"><i class="download" style:width="{Math.max(1, (r.phone.download / fastest) * 100)}%"></i></span>
+              <span class="small">{speed(r.phone.download)} Mbps down, {speed(r.phone.upload)} Mbps up.{#if visit.line && !info.same} For download: {short(judge(seen(r, info), "download"), seen(r, info))}.{/if}</span>
+            </li>
           {/each}
         </ol>
-        <p>This list is only in this tab. The finder doesn't keep it.</p>
+        <p class="small">This list is only in this tab. The finder doesn't keep it.</p>
       </section>
     {/if}
 
-    {#if info}
+    {#if info && !step}
       <section class="facts" aria-label="About the finder">
-        <p>{howText(info.how, info.port)}{info.vpn ? " It uses a VPN, which can slow its line's test." : ""}</p>
+        {#if last}{@render limits(info)}{/if}
+        {#if info.how !== "wifi"}<p>{howText(info.how, info.port)}</p>{/if}
         {#if !info.pace}<p>It isn't known how much that computer can send. If it is an old or small one, it can be the limit itself.</p>{/if}
-        {#if info.same}<p>This page is open on that computer. Open the link on a phone to test your Wi-Fi.</p>{/if}
-        {#if !info.site}<p>The finder has no speed test site, so it can't test your internet line. Start it with the site's address: <code>finder home -site=https://…</code></p>{/if}
+        {#if info.site}<p>Testing the internet line uses internet data. The test between this device and the finder stays at home and uses none.</p>{/if}
         {#if closes}<p>The finder answers until {closes}.</p>{/if}
       </section>
     {/if}
@@ -188,29 +270,57 @@
 <style>
   main { max-width: 34rem; margin: 0 auto; padding: 1.25rem 1.25rem 3rem; font-size: 1.125rem; overflow-wrap: anywhere; }
   h1 { font-size: 1.75rem; line-height: 1.2; }
-  h2 { margin-top: 1.5rem; font-size: 1.25rem; }
-  h3 { margin: 1rem 0 0.25rem; font-size: 1rem; font-weight: 600; color: var(--ink-2); }
+  h2 { font-size: 1.25rem; }
+  h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.6rem; margin: 1rem 0 0.4rem; font-size: 1rem; font-weight: 600; }
   .lead { margin-top: 0.5rem; color: var(--ink-2); }
+  .way { display: flex; align-items: flex-start; margin-top: 1.5rem; font-size: 0.8125rem; line-height: 1.25; text-align: center; overflow-wrap: normal; }
+  .stop { flex: none; width: 3.75rem; }
+  .stop svg { display: block; width: 2.25rem; height: 2.25rem; margin: 0 auto 0.25rem; fill: none; stroke: var(--ink); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+  .leg { flex: 1; min-width: 0; color: var(--ink-2); }
+  .leg > span { display: block; min-height: 1rem; }
+  .leg i { position: relative; display: block; height: 0.25rem; margin-block: 0.15rem; border-radius: 0.125rem; background: var(--axis); overflow: hidden; }
+  .leg.next i { background: var(--grid); }
+  .leg.none i { height: 0; margin-block: 0.27rem; border-top: 2px dashed var(--axis); border-radius: 0; background: none; }
+  .leg.done i { background: var(--ink-2); }
+  .leg.limit i { background: var(--poor); }
+  .leg.limit .said { font-weight: 600; color: var(--ink); }
+  .leg.now i::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: var(--accent); animation: pass 1.4s ease-in-out infinite; }
+  @keyframes pass { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
   .status { min-height: 3.4rem; margin-top: 1.25rem; }
   .status.answer { min-height: 0; font-size: 1.5rem; font-weight: 600; line-height: 1.25; }
+  /* About as long as the finder takes. It never looks finished before it is. */
+  .passing { height: 0.5rem; margin-top: 0.5rem; border-radius: 0.25rem; background: var(--grid); overflow: hidden; }
+  .passing i { display: block; height: 100%; border-radius: inherit; background: var(--accent); transform-origin: left; animation: fill 27s linear both; }
+  @keyframes fill { from { transform: scaleX(0.02); } to { transform: scaleX(0.95); } }
   .problem { margin-top: 0.75rem; padding: 0.75rem 1rem; border: 2px solid var(--poor); border-radius: 0.5rem; background: var(--surface); }
-  .bar { display: grid; grid-template-columns: 3.25rem 1fr; align-items: center; column-gap: 0.75rem; margin-block: 0.4rem; }
-  .bar b { grid-column: 2; font-variant-numeric: tabular-nums; }
+  .card { margin-top: 1.25rem; padding: 1rem; border: 1px solid var(--grid); border-radius: 0.875rem; background: var(--surface); }
+  .bar { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 0.2rem 0.75rem; margin-block: 0.5rem; }
+  .bar b { font-variant-numeric: tabular-nums; }
   .bar small { font-size: 1rem; font-weight: 400; }
-  .track { height: 0.9rem; border-radius: 0.45rem; background: var(--grid); }
+  .bar .track { grid-column: 1 / -1; }
+  .track { display: block; height: 0.75rem; border-radius: 0.375rem; background: var(--grid); }
   .track i { display: block; height: 100%; border-radius: inherit; }
   .download { background: var(--download); }
   .upload { background: var(--upload); }
-  .notes { margin: 1rem 0; padding-left: 1.25rem; }
+  .kind { display: inline-block; padding: 0.1rem 0.6rem; border: 1px solid var(--axis); border-radius: 1rem; font-size: 0.875rem; font-weight: 400; }
+  .kind::first-letter { text-transform: uppercase; }
+  .notes { margin: 1rem 0 0; padding-left: 1.25rem; }
   .notes li + li { margin-top: 0.5rem; }
+  .back { display: flex; align-items: center; justify-content: center; min-height: 3rem; margin-top: 1rem; padding: 0.5rem 1rem; border: 1px solid var(--axis); border-radius: 0.75rem; text-align: center; }
   label { display: block; margin-top: 1.5rem; }
   label span { color: var(--ink-2); }
   input { display: block; width: 100%; min-height: 3rem; margin-top: 0.25rem; padding: 0.5rem 0.75rem; font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--ink-2); border-radius: 0.5rem; }
   .go { width: 100%; min-height: 3.5rem; margin-top: 1rem; padding: 0.75rem 1rem; font: inherit; font-size: 1.25rem; font-weight: 600; color: var(--accent-ink); background: var(--accent); border: 1px solid var(--accent-edge); border-radius: 0.75rem; cursor: pointer; }
-  ol { margin: 0.5rem 0; padding-left: 1.5rem; }
-  li { padding-block: 0.25rem; }
-  ol + p, .facts { font-size: 1rem; color: var(--ink-2); }
+  .go.halt { color: var(--ink); background: var(--surface); border-color: var(--ink-2); }
+  ol { margin: 0.75rem 0; padding: 0; list-style: none; }
+  ol li + li { margin-top: 0.9rem; }
+  ol .track { height: 0.5rem; margin-block: 0.3rem; }
+  .room { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.6rem; }
+  .small, .facts { font-size: 1rem; color: var(--ink-2); }
   .facts { margin-top: 2rem; padding-top: 1rem; border-top: 1px solid var(--grid); }
-  .facts p + p { margin-top: 0.5rem; }
-  @media (min-width: 30rem) { .bar { grid-template-columns: 3.25rem 1fr 8rem; } .bar b { grid-column: 3; } }
+  .small :global(p + p), .facts :global(p + p) { margin-top: 0.5rem; }
+  @media (prefers-reduced-motion: reduce) {
+    .leg.now i::after { animation: none; }
+    .passing i { animation-timing-function: steps(9); }
+  }
 </style>

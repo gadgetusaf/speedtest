@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Result } from "../../engine/index.ts";
-import { add, ENDED, fromLink, fromMsg, helpVerdict, type Kept, loadKept, MOST, type Msg, type Place, placeAfter, readMsgs, saveKept, type Seen, STEP_NAMES, STEPS, toLink, toMsg } from "../../web/help.ts";
+import { add, ENDED, fromLink, fromMsg, helpVerdict, type Kept, loadKept, MOST, type Msg, nextStep, type Place, placeAfter, readMsgs, readTyped, saveKept, type Seen, STEP_NAMES, STEPS, toLink, toMsg } from "../../web/help.ts";
 import { fromLink as moveFrom, toLink as moveLink } from "../../web/move.ts";
 import { encode, type Entry } from "../../web/record.ts";
 
@@ -109,6 +109,29 @@ test("a cable is the better comparison, once it has enough tests", () => {
   assert.match(helpVerdict([...beside, wired[0]!, ...far]).verdict!.notes[0]!, /by the router/);
   assert.match(helpVerdict([...beside, ...wired, ...far]).verdict!.notes[0]!, /on the cable/);
   assert.match(helpVerdict([wired[0]!, ...far]).need, /1 of 2 on a cable/);
+});
+
+test("the step pointed out leads to an answer, with the least walking", () => {
+  const PLACE = { router: "router", back: "usual" } as const;
+  for (const start of [[], [seen(1, "here")], [seen(1, "usual")], [seen(1, "cable")], [seen(1, "router")], [seen(1, "own")]] as Seen[][]) {
+    let all = start;
+    const said: string[] = [];
+    for (let i = 2; !helpVerdict(all).verdict; i++) {
+      const s = nextStep(all, "test")!;
+      said.push(s);
+      assert.ok(said.length <= 4, said.join());
+      const last = all.findLast((x) => x.place !== "own" && x.place !== "here");
+      all = [...all, seen(i, s === "test" ? last!.place : PLACE[s as "router" | "back"])];
+    }
+    assert.equal(nextStep(all, "test"), null);
+  }
+  for (const done of ["cable", "vpn", "pause"] as const) assert.equal(nextStep([], done), "test");
+});
+
+test("a code can be typed, or its whole link pasted", () => {
+  assert.equal(readTyped(toLink("https://speed.example.com/", CODE)), CODE);
+  assert.equal(readTyped(` ${CODE.toLowerCase()} `), CODE);
+  for (const s of ["", "#help=", "https://speed.example.com/", CODE.slice(1)]) assert.equal(readTyped(s), null, s);
 });
 
 test("why it ended is said on both sides, in different words where it matters", () => {

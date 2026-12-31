@@ -1,0 +1,34 @@
+# Wave 14: a better page
+
+Built December 30, 2026. The owner gave a free hand to make the page better. No new tools; what every visitor sees.
+
+## What changed
+
+- **Shorter tests.** A direction ends once, for 3 seconds after warm-up, the speed neither jumped (10% between half
+  seconds) nor drifted (3%), and at least 20 pings show no queue still filling. Otherwise it takes its full 10 seconds,
+  as before, and so do uploads to a server 80 ms away or more, which would read 2% lower. The rules are `steadySpeed` and `steadyPing` in `engine/stats.ts`.
+- **The dial is the Start button.** The number takes its place during a test. Beyond 2.5 Gbps the dial grows to 10.
+- **Live tiles** draw each curve during the test, and stay as the result.
+- **"What your speed gets done"** gives times for a game, a film and photos, and how many 4K screens fit.
+- **The last test** is shown to those who come back.
+- **Tools are cards** in three groups: find the problem, keep watch, look back.
+- **A color of its own:** the usual button is blue. `ACCENT` still replaces it.
+
+- **Distant uploads** go over WebSockets when those get through. In pieces they read 2 to 9% low; now under 1%.
+- **Whose fault it is** is said more carefully: tests slowed by others on the server, by a page in the background or by
+  this server's own limit no longer count against the home or the provider, also in the printed report.
+- **Every tool** was gone through: Wi-Fi check and walk, drop monitor, repeated tests, sharing, moving, help, My homes,
+  the owner's pages, the finder and the server. `git log` has the details.
+
+## What stays true
+
+- A new visitor sees one button and two closed parts.
+- The phone's test inside the home and the single download still measure for their full time. The problem finder ends
+  early by the page's rule (`server/cmd/finder/speed.go`), which halves the data of scheduled tests.
+- The owner's test log tells short tests by their curve, so they aren't marked "doesn't add up".
+- Data limits still count with a full-length test, so the page says "up to". What was really used is counted afterwards.
+
+## Checked
+
+Against iperf3 on simulated links with `npm run accuracy`, and with `npm run accuracy -- basic chrome full` for tests
+that never end early.

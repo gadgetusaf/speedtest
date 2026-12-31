@@ -144,6 +144,27 @@ test("names are compared from the second name on, fastest first, by their typica
   await two.close();
 });
 
+test("a busy server doesn't make a place look slow", async () => {
+  const p = await list([
+    entry(at(0), { download: 20 }, "Desk"), entry(at(1), { download: 400 }, "Desk"), entry(at(2), { download: 300 }, "Attic"),
+  ], { storage: { "speedtest.crowded": [at(0)] } });
+  assert.deepEqual((await tables(p, LIST))[0]!.slice(1).map((r) => [r[0], r[1], r.at(-1)]), [["Desk", "400", "1"], ["Attic", "300", "1"]]);
+  assert.match(plain(await p.text(LIST)), /1 test made while others were testing is left out here\./);
+  await p.close();
+});
+
+test("going back to the latest ten keeps the button in view", async () => {
+  const p = await b.page({ storage: { "speedtest.history": history(many(110)) } });
+  await p.resize(375, 600);
+  await p.click("Show all 110", LIST);
+  await p.eval((l) => [...document.querySelectorAll(`${l} button`)].find((x) => x.textContent === "Show latest 10")!.scrollIntoView({ block: "center" }), LIST);
+  await p.click("Show latest 10", LIST);
+  assert.equal(await focused(p), "Show all 110");
+  const { top, bottom } = await p.eval(() => { const r = document.activeElement!.getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; });
+  await p.close();
+  assert.ok(top >= 0 && bottom <= 600, `${top} to ${bottom}`);
+});
+
 test("a row's link opens that test, marks only it, and never holds its name", async () => {
   const p = await list([entry(at(0), {}, "Desk"), entry(at(1), { download: 77 }, "Secret"), entry(at(2))]);
   const marked = () => p.eval(() => [...document.querySelectorAll<HTMLElement>("[data-at][aria-current=true]")].map((a) => +a.dataset.at!));

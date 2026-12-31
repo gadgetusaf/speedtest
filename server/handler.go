@@ -130,13 +130,31 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	json.NewEncoder(w).Encode(v)
 }
 
-// create starts a test, or says why it can't. This is where limits apply.
-func (a *api) create(w http.ResponseWriter, r *http.Request) {
-	if !a.trustProxy && a.limits.PerHour > 0 && r.Header.Get("X-Forwarded-For") != "" {
+// checkProxy tells the owner, once, if -trust-proxy doesn't fit how visitors come.
+func (a *api) checkProxy(r *http.Request) {
+	forwarded := r.Header.Get("X-Forwarded-For") != ""
+	switch {
+	case !a.trustProxy && forwarded && a.limits.PerHour > 0:
 		a.warnProxy.Do(func() {
 			log.Print("warning: requests come through a proxy but -trust-proxy is off, so all visitors may share one hourly limit")
 		})
+	case !a.trustProxy && forwarded && (a.blocks != nil || a.log != nil):
+		a.warnProxy.Do(func() {
+			log.Print("warning: requests come through a proxy but -trust-proxy is off, so the test log and the block list only see the proxy's address, and one block could keep everyone out")
+		})
+	case a.trustProxy && !forwarded && (a.limits.PerHour > 0 || a.blocks != nil || a.log != nil):
+		// Someone trying it out on the same computer is no reason to worry.
+		if ip, _ := clientAddress(r, false); ip.IsValid() && !ip.IsLoopback() {
+			a.warnProxy.Do(func() {
+				log.Print("warning: a visitor came without X-Forwarded-For but -trust-proxy is on, so visitors may be able to fake their address. If there is no proxy, set -trust-proxy=false; if there is one, it must add that header")
+			})
+		}
 	}
+}
+
+// create starts a test, or says why it can't. This is where limits apply.
+func (a *api) create(w http.ResponseWriter, r *http.Request) {
+	a.checkProxy(r)
 	id, no := a.beginFor(a.visitor(r), time.Now())
 	if no != nil {
 		status := http.StatusTooManyRequests

@@ -60,6 +60,11 @@ test("upload: a count that got lost is asked for again", async (t) => {
   assert.ok((await measureUpload(session(), () => {})).mbps > 0);
 });
 
+test("upload: so is the very first one", async (t) => {
+  site(t, { ping: (n) => { if (n === 0) throw new TypeError("Failed to fetch"); } });
+  assert.ok((await measureUpload(session(), () => {})).mbps > 0);
+});
+
 const MB = 1 << 20;
 test("upload: pieces grow where answers take long, up to 16 MB, and only there", async (t) => {
   const far = site(t, { ping: () => wait(60), upload: () => wait(30) });

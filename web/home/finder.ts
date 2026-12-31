@@ -54,14 +54,30 @@ export function cleanAbout(from: unknown): About {
   };
 }
 
-async function ask(url: string, method = "GET", signal?: AbortSignal): Promise<{ status: number; body: Record<string, unknown> }> {
-  const res = await fetch(url, { method, cache: "no-store", signal: signal ?? AbortSignal.timeout(15_000) }).catch(() => {
+/** No answer at all, which may only be the phone changing to another access point. */
+class GoneError extends HomeError {}
+
+/** Gives up after `long`, as a request can hang for minutes where the Wi-Fi ends. */
+async function ask(url: string, method = "GET", signal?: AbortSignal, long = 15_000): Promise<{ status: number; body: Record<string, unknown> }> {
+  signal?.throwIfAborted();
+  const own = new AbortController(); // AbortSignal.any is newer than some phones
+  const stop = () => own.abort(signal?.reason);
+  const timer = setTimeout(stop, long);
+  signal?.addEventListener("abort", stop, { once: true });
+  try {
+    const res = await fetch(url, { method, cache: "no-store", signal: own.signal });
+    if (res.status === 403) throw new HomeError(OLD);
+    const text = await res.text();
+    let body: unknown = null;
+    try { body = JSON.parse(text); } catch { /* not the finder's */ }
+    return { status: res.status, body: typeof body === "object" && body !== null ? body as Record<string, unknown> : {} };
+  } catch (e) {
     signal?.throwIfAborted();
-    throw new HomeError(GONE);
-  });
-  if (res.status === 403) throw new HomeError(OLD);
-  const body: unknown = await res.json().catch(() => null);
-  return { status: res.status, body: typeof body === "object" && body !== null ? body as Record<string, unknown> : {} };
+    throw e instanceof HomeError ? e : new GoneError(GONE);
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", stop);
+  }
 }
 
 export async function about(base: string, signal?: AbortSignal): Promise<About> {
@@ -108,9 +124,11 @@ const PATIENCE = 90_000;
 const LOOK = 1_000;
 /** The finder gives up on a test before this. */
 const LONGEST = 150_000;
+/** How long the finder may be out of reach while it tests. It goes on without the phone. */
+const AWAY = 20_000;
 
 /** Lets the finder test its line, and waits for the result. */
-export async function testLine(base: string, signal: AbortSignal, onwait: (waiting: boolean) => void, look = LOOK, patience = PATIENCE): Promise<Line> {
+export async function testLine(base: string, signal: AbortSignal, onwait: (waiting: boolean) => void, look = LOOK, patience = PATIENCE, away = AWAY): Promise<Line> {
   const begun = performance.now();
   let id = "";
   for (;;) {
@@ -127,9 +145,21 @@ export async function testLine(base: string, signal: AbortSignal, onwait: (waiti
   onwait(false);
   const mine = `${base}/api/line/${id}`;
   try {
-    for (const from = performance.now(); performance.now() - from < LONGEST; ) {
+    let lost = 0; // since when it doesn't answer
+    for (const from = performance.now(); ; ) {
       await pause(look, signal);
-      const { status, body } = await ask(mine, "GET", signal);
+      // A phone that slept through the end still gets this last look.
+      const late = performance.now() - from > LONGEST;
+      let found;
+      try {
+        found = await ask(mine, "GET", signal, 5_000);
+      } catch (e) {
+        lost ||= performance.now();
+        if (!(e instanceof GoneError) || performance.now() - lost > away) throw e;
+        continue;
+      }
+      lost = 0;
+      const { status, body } = found;
       if (status !== 200) break;
       if (body.state === "failed") throw new HomeError(`The finder couldn't test its line: ${String(body.text ?? "it isn't known why").slice(0, 200)}.`);
       const [download, upload] = [amount(body.down), amount(body.up)];
@@ -137,6 +167,7 @@ export async function testLine(base: string, signal: AbortSignal, onwait: (waiti
         if (!download || !upload) break;
         return { download, upload, crowded: body.crowded === true, busy: body.busy === true };
       }
+      if (late) break;
     }
   } catch (e) {
     if (signal.aborted) void fetch(mine, { method: "DELETE", keepalive: true }).catch(() => {});

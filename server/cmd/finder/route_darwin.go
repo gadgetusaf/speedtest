@@ -34,7 +34,7 @@ func defaultRoute() (router netip.Addr, iface int) {
 			continue
 		}
 		i, err := net.InterfaceByIndex(int(r.Header.Index))
-		if err != nil || i.Flags&net.FlagPointToPoint != 0 {
+		if err != nil || !homeward(i) {
 			continue
 		}
 		if own := r.Header.Flags&scoped == 0; own || !router.IsValid() {

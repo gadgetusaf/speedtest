@@ -7,8 +7,10 @@ import (
 	"math"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -93,11 +95,20 @@ func networkOf(address string) string {
 	return netip.PrefixFrom(p.Addr(), bits).Masked().String()
 }
 
+// readZone understands 5.5, 5,5 and 5:30.
 func readZone(s string) (hours float64, err error) {
-	if s == "" {
+	if s = strings.TrimSpace(s); s == "" {
 		return 0, nil
 	}
-	hours, err = strconv.ParseFloat(s, 64)
+	whole, rest, clock := strings.Cut(s, ":")
+	hours, err = decimal(whole)
+	if clock && err == nil {
+		m, bad := strconv.ParseUint(rest, 10, 8)
+		if bad != nil || len(rest) != 2 || m > 59 || hours != math.Trunc(hours) {
+			err = errors.New("not a time")
+		}
+		hours += math.Copysign(float64(m)/60, hours) // -0:30 is behind too
+	}
 	if err != nil || !(hours >= -12 && hours <= 14) {
 		return 0, errors.New("the time difference must be from -12 to 14 hours")
 	}
@@ -106,7 +117,9 @@ func readZone(s string) (hours float64, err error) {
 
 func (a *admin) trends(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	q.Del("kind")
+	for _, k := range []string{"kind", "end", "browser", "slower"} {
+		q.Del(k) // the list's; this page couldn't show that they are on
+	}
 	if q.Get("from") == "" { // a month, not the list's week
 		to, err := time.Parse(time.DateOnly, q.Get("to"))
 		if err != nil {
@@ -120,9 +133,12 @@ func (a *admin) trends(w http.ResponseWriter, r *http.Request) {
 		a.problem(w, http.StatusBadRequest, "That doesn't work: "+err.Error()+".")
 		return
 	}
-	patient(w)
-	a.search <- struct{}{}
-	defer func() { <-a.search }()
+	f = a.byName(f)
+	done, ok := a.turn(w, r)
+	if !ok {
+		return
+	}
+	defer done()
 
 	hours := table{Title: "By hour", First: "Hour"}
 	for h := range 24 {
@@ -143,7 +159,7 @@ func (a *admin) trends(w http.ResponseWriter, r *http.Request) {
 	all, doubtful := &group{}, 0
 	shift := time.Duration(zone * float64(time.Hour))
 	for _, day := range a.log.between(f.From, f.To) {
-		if err := a.log.read(day, func(x record) bool {
+		if err := a.read(r, day, func(x record) bool {
 			if !f.match(x) || x.Result == nil {
 				return true
 			}
@@ -168,6 +184,7 @@ func (a *admin) trends(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	done()
 	usual := 0.0
 	if all.Count > 0 {
 		usual = median(all.down).(float64)
@@ -198,7 +215,7 @@ func (a *admin) trends(w http.ResponseWriter, r *http.Request) {
 		t.finish(usual, nil)
 		tables = append(tables, t)
 	}
-	v := map[string]any{"F": f, "Zone": q.Get("zone"), "Count": all.Count, "Doubtful": doubtful, "Down": median(all.down), "Up": median(all.up), "Ping": median(all.ping)}
+	v := map[string]any{"F": f, "Hint": a.hint(f), "Zone": q.Get("zone"), "Spans": a.spans("/trends", url.Values{"address": {f.Address}, "zone": {q.Get("zone")}}, f, time.Now()), "Count": all.Count, "Doubtful": doubtful, "Down": median(all.down), "Up": median(all.up), "Ping": median(all.ping)}
 	if all.Count > 0 {
 		v["Tables"] = tables
 	}

@@ -7,6 +7,10 @@ import { tidyName } from "./record.ts";
 
 /** Tests at each spot: one alone could be a fluke. */
 export const EACH = 2;
+/** The network changes during the day, so both spots must be tested close together. */
+const FRESH = 3_600_000;
+/** A spot's tests are from too long ago to compare with new ones. */
+export const isOld = (ats: number[], now: number) => ats.length > 0 && Math.abs(now - Math.max(...ats)) > FRESH;
 /** Our own judgment: smaller differences are normal between two tests. */
 const LOSS = 0.2;
 
@@ -45,7 +49,10 @@ const LOSES = "Your Wi-Fi loses speed";
 const SAME = "is about as fast as";
 export const kindOf = (v: WifiVerdict): Kind => (v.headline.startsWith(LOSES) ? "lost" : v.headline.includes(SAME) ? "same" : "unclear");
 
-export const ASK_PLAN = "Enter your plan's speeds under Results to see whether your provider delivers them.";
+export const ASK_PLAN = "Enter your plan's speeds under “All the numbers” to see whether your provider delivers them.";
+
+/** The Wi-Fi walk hands over its worst room here. The check on this page says how to take it. */
+export const handover: { take: (room: string) => void } = { take: () => {} };
 
 /** The last answer, kept for the guide after the check itself is gone. */
 export interface KeptCheck { at: number; cable: boolean; kind: Kind; headline: string }
@@ -76,6 +83,9 @@ export function wifiVerdict(near: Result[], far: Result[], check: Check, plan: P
     const clear = Math.max(...far.map((r) => r[key])) < Math.min(...near.map((r) => r[key]));
     return { key, a, b, loss, clear };
   });
+  // Then the cable itself is in the way, and what came through it says nothing about the provider.
+  const beaten = !check.cable ? [] : compared.filter(({ key, a, b }) =>
+    b > 0 && +(1 - a / b).toFixed(6) >= LOSS && Math.min(...far.map((r) => r[key])) > Math.max(...near.map((r) => r[key])));
   const lost = compared.filter((c) => c.loss >= LOSS && c.clear).sort((a, b) => b.loss - a.loss);
   const unclear = compared.some((c) => c.loss >= LOSS && !c.clear);
   const notes: string[] = [];
@@ -84,6 +94,8 @@ export function wifiVerdict(near: Result[], far: Result[], check: Check, plan: P
     headline = `${LOSES} on the way to “${room}”.`;
     for (const c of lost) notes.push(`${c.key === "download" ? "Download" : "Upload"} is ${Math.round(c.loss * 100)}% lower there: ${speed(c.b)} Mbps, against ${least(c.a, c.key)} ${first}.`);
     notes.push("Try moving the router closer or into the open, or add a mesh unit or access point near that room.");
+  } else if (beaten.length) {
+    headline = `“${room}” was faster than the cable.`;
   } else if (unclear) {
     headline = "The tests varied too much to tell.";
     notes.push("Pause other downloads and streams, then test both spots again.");
@@ -91,6 +103,11 @@ export function wifiVerdict(near: Result[], far: Result[], check: Check, plan: P
     headline = `“${room}” ${SAME} ${check.cable ? "the cable" : "beside the router"}.`;
     if (compared.some((c) => atLimit(c.a, c.key) && atLimit(c.b, c.key))) notes.push("Both spots reached about all this site's server can deliver, so a difference above that wouldn't show.");
     notes.push(check.cable ? "Wi-Fi isn't what's slowing you down there." : "Distance from the router isn't what's slowing you down there.");
+  }
+  if (beaten.length) {
+    for (const c of beaten) notes.push(`${c.key === "download" ? "Download" : "Upload"} reached ${least(c.b, c.key)} Mbps on Wi-Fi there, against ${least(c.a, c.key)} on the cable.`);
+    notes.push("Suspect the cable, its adapter or the port, as some stop at about 100 Mbps. Try another cable or port before you judge your provider.");
+    return { headline, notes };
   }
   const under = (share: number) => DIRECTIONS.filter((key) => plan[key] > 0 && usual(near, key) / plan[key] < share && !atLimit(usual(near, key), key));
   const parts = (keys: readonly ("download" | "upload")[]) => keys.map((key) => `${Math.round((usual(near, key) / plan[key]) * 100)}% of your plan's ${key} speed`).join(" and ");

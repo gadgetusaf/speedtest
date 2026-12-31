@@ -15,6 +15,11 @@ const HASH = "#help=";
 export const toLink = (page: string, code: string) => page + HASH + code;
 /** Undefined if the address has no code; null if it has a broken one. */
 export const fromLink = (hash: string) => (hash.startsWith(HASH) ? readCode(hash.slice(HASH.length)) : undefined);
+/** A code as people type it. They paste the whole link too. */
+export function readTyped(typed: string): string | null {
+  const from = typed.lastIndexOf(HASH);
+  return readCode(from < 0 ? typed : typed.slice(from + HASH.length));
+}
 
 export interface Step {
   /** What the helper picks. */
@@ -112,21 +117,35 @@ export function fromMsg(m: Msg & { t: "result" }): Seen {
 /** Adds one, or replaces the same one: they come again when the two meet anew. */
 export const add = (seen: Seen[], s: Seen): Seen[] => [...seen.filter((x) => x.entry.at !== s.entry.at), s].slice(-MOST);
 
-/** Wi-Fi or provider? Only tests under the same conditions as the last one are
- * compared, and `need` says what is still missing. */
-export function helpVerdict(seen: Seen[]): { verdict: WifiVerdict | null; need: string } {
+/** The tests that can be compared: at a known spot, and under the same conditions as the last one. */
+function compared(seen: Seen[]) {
   const placed = seen.filter((s) => s.place !== "own" && s.place !== "here");
   const last = placed.at(-1);
   const alike = placed.filter((s) => s.vpnOff === last!.vpnOff && s.paused === last!.paused);
   const at = (p: Place) => alike.filter((s) => s.place === p).slice(-EACH);
   const [far, wired, beside] = [at("usual"), at("cable"), at("router")];
   const cable = wired.length >= EACH || (wired.length > 0 && beside.length === 0);
-  const near = cable ? wired : beside;
+  return { last, far, cable, near: cable ? wired : beside, changed: alike.length < placed.length };
+}
+
+/** Wi-Fi or provider? `need` says what is still missing. */
+export function helpVerdict(seen: Seen[]): { verdict: WifiVerdict | null; need: string } {
+  const { far, near, cable, changed } = compared(seen);
   const verdict = wifiVerdict(near.map((s) => s.entry.result), far.map((s) => s.entry.result), { ...NEW_CHECK, cable, room: "The usual spot" }, NO_PLAN, [...near, ...far].some((s) => s.crowded));
   if (verdict) return { verdict: { ...verdict, notes: verdict.notes.filter((n) => n !== ASK_PLAN) }, need: "" };
   const have = `${Math.min(near.length, EACH)} of ${EACH} ${cable ? "on a cable" : "beside the router"}, ${far.length} of ${EACH} at the usual spot`;
-  const changed = last && alike.length < placed.length ? " Tests from before the last change at their home don't count." : "";
-  return { verdict: null, need: `To tell Wi-Fi from provider, it takes ${EACH} tests at each spot. So far: ${have}.${changed}` };
+  const old = changed ? " Tests from before the last change at their home don't count." : "";
+  return { verdict: null, need: `To tell Wi-Fi from provider, it takes ${EACH} tests at each spot. So far: ${have}.${old}` };
+}
+
+/** What brings the answer nearest with the least walking, after `done`, the last step they did.
+ * Null once there is an answer. */
+export function nextStep(seen: Seen[], done: StepName | null): StepName | null {
+  if (done === "cable" || done === "vpn" || done === "pause") return "test"; // what did it change?
+  const { last, far, near } = compared(seen);
+  if (far.length >= EACH && near.length >= EACH) return null;
+  if (last && (last.place === "usual" ? far : near).length < EACH) return "test"; // they are there already
+  return near.length < EACH ? "router" : "back";
 }
 
 /** Why it ended, for each side. */

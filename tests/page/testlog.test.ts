@@ -48,7 +48,7 @@ test("a stopped and a finished test are logged, the second with what the page sh
   assert.match(r.agent, /Chrome/);
   const [, , download, upload, ping] = (await p.saved<string[]>("speedtest.history"))[0]!.split("_");
   assert.deepEqual([r.result.download, r.result.upload, r.result.ping.median], [+download!, +upload!, +ping!.split(",")[0]!]);
-  assert.ok(r.result.downloadCurve.length >= 15 && r.result.uploadCurve.length >= 15, "the curves are too short");
-  assert.ok(r.sent > r.result.download * 1e6, "the server sent less than was measured");
+  assert.ok(r.result.downloadCurve.length >= 10 && r.result.uploadCurve.length >= 10, "the curves are too short");
+  assert.ok(r.sent > (r.result.download * 3e6) / 8, "the server sent less than was measured");
   await p.close();
 });

@@ -49,7 +49,7 @@ test("0.995 Mbps rounds up to the same text as 1", () => assert.equal(speed(0.99
 test("text that is too wide for the card is squeezed into its room, and no more than that", async () => {
   const texts: { s: string; left: number; right: number }[] = [];
   const c = {
-    font: "", textAlign: "left", fillRect() {}, beginPath() {}, arc() {}, fill() {}, moveTo() {}, lineTo() {}, stroke() {},
+    font: "", textAlign: "left", fillRect() {}, beginPath() {}, arc() {}, roundRect() {}, fill() {}, moveTo() {}, lineTo() {}, stroke() {},
     measureText: (s: string) => ({ width: s.length * +/(\d+)px/.exec(c.font)![1]! * 0.6 }),
     fillText(s: string, x: number, _y: number, max = Infinity) {
       const width = Math.min(c.measureText(s).width, max);
