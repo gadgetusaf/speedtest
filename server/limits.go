@@ -84,6 +84,7 @@ type registry struct {
 	blocks    *blocks    // nil if there is no block list
 	before    totalsFile // what was counted before this start
 	ownerPage string     // the first page behind the password, if there is one
+	ownerOpen bool       // that page asks for no password
 
 	stopping chan struct{} // closed when the server is about to stop
 

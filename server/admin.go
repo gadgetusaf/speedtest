@@ -45,6 +45,7 @@ type admin struct {
 	links    *links
 	homes    *homes
 	name     string
+	open     bool // no password; see Config.OpenAdmin
 	password [sha256.Size]byte
 	wrong    chan struct{} // wrong passwords being answered
 	pause    time.Duration
@@ -52,7 +53,7 @@ type admin struct {
 }
 
 func newAdmin(c Config, password string) *admin {
-	return &admin{log: c.Log, names: c.Names, blocks: c.Blocks, links: c.Links, homes: c.Homes, name: c.SiteName, password: sha256.Sum256([]byte(password)), wrong: make(chan struct{}, 5), pause: time.Second, search: make(chan struct{}, 1)}
+	return &admin{log: c.Log, names: c.Names, blocks: c.Blocks, links: c.Links, homes: c.Homes, name: c.SiteName, open: c.OpenAdmin, password: sha256.Sum256([]byte(password)), wrong: make(chan struct{}, 5), pause: time.Second, search: make(chan struct{}, 1)}
 }
 
 func (a *admin) handler() http.Handler {
@@ -100,6 +101,9 @@ func (a *admin) handler() http.Handler {
 
 // allowed checks the password, or answers the request itself.
 func (a *admin) allowed(w http.ResponseWriter, r *http.Request) bool {
+	if a.open {
+		return true
+	}
 	_, given, asked := r.BasicAuth()
 	sum := sha256.Sum256([]byte(given))
 	if asked && subtle.ConstantTimeCompare(sum[:], a.password[:]) == 1 {

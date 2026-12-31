@@ -47,6 +47,7 @@ type Config struct {
 	Links                      *links   // nil without short links
 	Homes                      *homes   // nil without homes
 	MaxHomes                   int      // see openData
+	OpenAdmin                  bool     // the owner's pages ask for no password, as a proxy does the signing in
 	// An iPhone shortcut that reads the Wi-Fi signal; "" if the owner has none.
 	SignalShortcut string
 }

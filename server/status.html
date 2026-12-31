@@ -50,7 +50,7 @@ p { color: light-dark(#5e5e5e, #a6a6a6); font-size: .875rem; }
 <tr><th scope="row">Kept for</th><td>{{.Days}} day{{if ne .Days 1}}s{{end}}</td></tr>
 <tr><th scope="row">Records lost since the restart</th><td>{{.Dropped}}</td></tr>
 </table>
-{{end}}{{with .Owner}}<p><a href="{{.}}">Your other pages</a> (they need the password)</p>
+{{end}}{{with .Owner}}<p><a href="{{.}}">Your other pages</a>{{if not $.Open}} (they need the password){{end}}</p>
 {{end}}<p>Days start at midnight UTC. This page refreshes every 15 seconds. It holds totals only, nothing about single visitors. <a href="/metrics">Prometheus format</a></p>
 </body>
 </html>

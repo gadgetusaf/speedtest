@@ -244,3 +244,48 @@ func TestStatusShowsTheLog(t *testing.T) {
 		t.Error(body)
 	}
 }
+
+// With SECUREADMIN a proxy does the signing in, so nothing here asks for a password.
+func TestAdminWithoutPassword(t *testing.T) {
+	for _, password := range []string{"", "short", testPassword} { // one that is set isn't used
+		c := Config{OpenAdmin: true, MaxHomes: 5, Operator: "Me", Contact: "me@example.com"}
+		if err := c.openData(t.TempDir(), 7, 500, "full", 7, ":9090", password); err != nil {
+			t.Fatalf("password %q: %v", password, err)
+		}
+		defer c.Log.close(time.Second)
+		defer c.Homes.close()
+		pages := ownersPages(newRegistry(Limits{}), c, password)
+		ask := func(method, path, site string) *httptest.ResponseRecorder {
+			w, r := httptest.NewRecorder(), httptest.NewRequest(method, path, strings.NewReader("address=203.0.113.9&days=7"))
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			r.Header.Set("Sec-Fetch-Site", site)
+			pages.ServeHTTP(w, r)
+			return w
+		}
+		for _, path := range []string{"/", "/tests", "/tests.csv", "/trends", "/names", "/blocks", "/links", "/homes"} {
+			if w := ask("GET", path, "none"); w.Code != http.StatusOK {
+				t.Errorf("%s with password %q: %d", path, password, w.Code)
+			}
+		}
+		if body := ask("GET", "/", "none").Body.String(); !strings.Contains(body, `href="/tests"`) || strings.Contains(body, "need the password") {
+			t.Error("the status page is wrong about the other pages")
+		}
+		// Another site must still not be able to act through the owner's browser.
+		if w := ask("POST", "/blocks", "cross-site"); w.Code != http.StatusForbidden || len(c.Blocks.now()) != 0 {
+			t.Errorf("another site blocked an address: %d", w.Code)
+		}
+		if w := ask("POST", "/blocks", "same-origin"); w.Code >= 400 || len(c.Blocks.now()) != 1 {
+			t.Errorf("the owner can't block an address: %d", w.Code)
+		}
+	}
+}
+
+func TestReadSwitch(t *testing.T) {
+	for v, want := range map[string]string{"": "false", "0": "false", "false": "false", "1": "true", "true": "true", "yes": "error", "2": "error", " 1": "error"} {
+		t.Setenv("SECUREADMIN", v)
+		on, err := readSwitch("SECUREADMIN")
+		if got := fmt.Sprint(on); err == nil && got != want || err != nil && want != "error" {
+			t.Errorf("%q: %v, %v", v, on, err)
+		}
+	}
+}

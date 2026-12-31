@@ -35,6 +35,8 @@ services:
       - "-homes=${HOMES:-0}"
     environment:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      # 1 turns that password off, for a proxy that asks for a sign-in itself.
+      SECUREADMIN: ${SECUREADMIN:-}
     volumes:
       # Totals, blocked addresses, short links, homes and the test log.
       - data:/data

@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"time"
 )
@@ -74,6 +75,12 @@ func main() {
 		log.Fatal(err)
 	}
 	password := os.Getenv("ADMIN_PASSWORD") // not an option, as those show in the list of running programs
+	if c.OpenAdmin, err = readSwitch("SECUREADMIN"); err != nil {
+		log.Fatal(err)
+	}
+	if c.OpenAdmin && *metricsAddr != "" {
+		log.Print("warning: SECUREADMIN is on, so the owner's pages ask for no password. Whoever reaches their port can read and change everything there: let only a proxy that asks for a sign-in reach it")
+	}
 	if err := c.openData(*dataDir, *logDays, *logMaxMB, *logAddresses, *linkDays, *metricsAddr, password); err != nil {
 		log.Fatal(err)
 	}
@@ -155,8 +162,9 @@ func main() {
 
 // openData opens what the server keeps, and refuses settings that can't work.
 func (c *Config) openData(dir string, logDays int, logMaxMB int64, logAddresses string, linkDays int, metricsAddr, password string) (err error) {
-	owner := metricsAddr != "" && password != "" // the pages behind the password
-	if owner && len(password) < minPassword {
+	owner := metricsAddr != "" && (password != "" || c.OpenAdmin) // more than the status page
+	weak := len(password) < minPassword && !c.OpenAdmin
+	if owner && weak {
 		return fmt.Errorf("ADMIN_PASSWORD needs at least %d characters", minPassword)
 	}
 	if c.MaxHomes != 0 {
@@ -166,7 +174,7 @@ func (c *Config) openData(dir string, logDays int, logMaxMB int64, logAddresses 
 		if dir == "" {
 			return errors.New("-homes needs a folder: set -data-dir")
 		}
-		if len(password) < minPassword {
+		if weak {
 			return fmt.Errorf("-homes needs a password of at least %d characters in ADMIN_PASSWORD, for the page that makes invitations", minPassword)
 		}
 	}
@@ -244,20 +252,33 @@ func logAllowed(c Config, metricsAddr, password string) error {
 	if c.Operator == "" || c.Contact == "" {
 		return errors.New("-log-days needs -operator and -contact, as visitors must be able to ask about their records")
 	}
-	if metricsAddr != "" && len(password) < minPassword {
+	if metricsAddr != "" && len(password) < minPassword && !c.OpenAdmin {
 		return fmt.Errorf("-log-days needs a password of at least %d characters in ADMIN_PASSWORD, for the list of tests", minPassword)
 	}
 	return nil
 }
 
+// readSwitch reads a setting that is on or off. A typo must not pass for either.
+func readSwitch(name string) (bool, error) {
+	v := os.Getenv(name)
+	if v == "" {
+		return false, nil
+	}
+	on, err := strconv.ParseBool(v)
+	if err != nil {
+		return false, fmt.Errorf("%s must be 1 or 0", name)
+	}
+	return on, nil
+}
+
 // ownersPages are the status page and, behind a password, all the others.
 func ownersPages(tests *registry, c Config, password string) http.Handler {
 	status := privateHandler(tests, c.SiteName)
-	if password == "" || c.Log == nil && c.Blocks == nil && c.Links == nil && c.Homes == nil {
+	if password == "" && !c.OpenAdmin || c.Log == nil && c.Blocks == nil && c.Links == nil && c.Homes == nil {
 		return status
 	}
 	pages := newAdmin(c, password).handler()
-	tests.ownerPage = "/links"
+	tests.ownerPage, tests.ownerOpen = "/links", c.OpenAdmin
 	if c.Blocks != nil {
 		tests.ownerPage = "/blocks"
 	}

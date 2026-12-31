@@ -91,7 +91,7 @@ func privateHandler(g *registry, name string) http.Handler {
 		if l := g.limits.DailyBytes; l > 0 {
 			v["Limit"], v["Percent"] = size(l), int64(float64(t.today)*100/float64(l))
 		}
-		v["Owner"] = g.ownerPage
+		v["Owner"], v["Open"] = g.ownerPage, g.ownerOpen
 		if all := g.allTotals(now); !all.Since.IsZero() {
 			v["All"], v["Since"], v["AllSent"], v["AllReceived"] = all, all.Since.Format("January 2, 2006"), size(all.Sent), size(all.Received)
 		}

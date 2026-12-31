@@ -57,6 +57,7 @@ The other settings go in the same file, and are optional:
     LOG_ADDRESSES=full                # or short, or none
     LOG_MAX_MB=500                    # then the oldest days go first
     ADMIN_PASSWORD='...'              # for the list of tests and the block list, at least 12 characters
+    SECUREADMIN=1                     # no password on those pages; only behind a proxy with a sign-in
     LINK_DAYS=30                      # let visitors make short links, kept this long
 
 Point the proxy at `http://speedtest:8080`, or at `BIND_IP` and `PORT` if it isn't
@@ -134,6 +135,11 @@ from your computer with
 `STATUS_ADDR=0.0.0.0:9191` opens it on all addresses, at `http://your-server:9191`. Anyone can then
 read the status page unless a firewall stops them, and your password for the other pages travels
 unprotected. If you do this, let only your own address in.
+
+`SECUREADMIN=1` takes the password off all these pages, for when your proxy asks for a sign-in before it lets
+anyone through. `ADMIN_PASSWORD` is then not needed, and not used if it is set. The server can't tell who came
+through the proxy: **whoever reaches the port directly can read every visitor's address, and delete or block at
+will.** So turn on the proxy's sign-in, and have a firewall keep everyone else off the port, before you set it.
 
 A VPN address also works, but if the VPN isn't up when Docker starts, Docker can't
 use the address and **the whole site stays down**. Other containers on the proxy's
