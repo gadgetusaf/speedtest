@@ -136,7 +136,7 @@ func TestAWaitingAlertSurvivesOneBadRead(t *testing.T) {
 		go a.run(ctx)
 		n := at(time.Now())
 		a.over(outage{Start: n - 600000, End: n, Fault: onLine}, false)
-		time.Sleep(time.Minute)
+		time.Sleep(61 * time.Second) // not when it looks: for a moment there is no file, which means off
 		os.Remove(path)
 		os.Mkdir(path, 0o700) // which can't be read
 		time.Sleep(35 * time.Second)
