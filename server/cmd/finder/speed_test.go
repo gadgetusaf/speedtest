@@ -85,10 +85,17 @@ type fakeSite struct {
 	ended    atomic.Int64 // tests
 }
 
+// since is how long ago the test began. A transfer of the one before may still ask.
+func (f *fakeSite) since() time.Duration {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return time.Since(f.begun)
+}
+
 // wait is the time that a piece of data takes.
 func (f *fakeSite) wait(each time.Duration) {
 	time.Sleep(each)
-	if in := time.Since(f.begun) % (2 * time.Second); f.stops && in < 300*time.Millisecond {
+	if in := f.since() % (2 * time.Second); f.stops && in < 300*time.Millisecond {
 		time.Sleep(300*time.Millisecond - in)
 	}
 }
@@ -119,13 +126,15 @@ func (f *fakeSite) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch what {
 	case "POST ":
+		f.mu.Lock()
 		f.begun = time.Now()
+		f.mu.Unlock()
 		f.received.Store(0)
 		w.WriteHeader(http.StatusCreated)
 		io.WriteString(w, `{"id":"0123abcd"}`)
 	case "GET /0123abcd":
 		time.Sleep(f.ping)
-		fmt.Fprintf(w, `{"t":%v,"bytes":%d}`, float64(time.Since(f.begun).Microseconds())/1000, f.received.Load())
+		fmt.Fprintf(w, `{"t":%v,"bytes":%d}`, float64(f.since().Microseconds())/1000, f.received.Load())
 	case "GET /0123abcd/download":
 		defer transfer()()
 		n, _ := strconv.Atoi(r.URL.Query().Get("bytes"))
@@ -316,7 +325,7 @@ func TestDamagedReports(t *testing.T) {
 					if what != "GET /0123abcd" || !uploads.Load() && name != "huge" && name != "negative" {
 						return false
 					}
-					io.WriteString(w, report(float64(time.Since(f.begun).Milliseconds()), f.received.Load()))
+					io.WriteString(w, report(float64(f.since().Milliseconds()), f.received.Load()))
 					return true
 				}
 				begun := time.Now()

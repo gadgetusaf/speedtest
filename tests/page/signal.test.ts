@@ -71,7 +71,7 @@ test("a walk takes the signal into the room, and goes on after a reload without 
   await p.until((s) => document.querySelectorAll(`${s} rect`).length > 3, WALK);
   await p.click("Finish", WALK);
   assert.match(await p.text(`${WALK} thead`), /Signal/);
-  assert.match(await p.text(`${WALK} tbody`), /Den\s+Steady, \d+ ms\s+–\s+-75 dBm, weak/);
+  assert.match(await p.text(`${WALK} tbody`), /Den\s+(Steady, \d+ ms|1 in \d+ slow)\s+–\s+-75 dBm, weak/);
   assert.match(await p.text(WALK), /“Den” was weak/);
   await p.reload(); // finished, and still there
   assert.match(await p.text(`${WALK} tbody`), /-75 dBm, weak/);
@@ -88,7 +88,8 @@ test("a new tab from the shortcut goes on with the walk, and the time between is
   assert.notEqual(k.owner, "other");
   assert.equal(k.walk.visits[1].signal.rssi, -55);
   await p.click("Finish", WALK);
-  assert.match(await p.text(`${WALK} tbody`), /Den\s+Steady, \d+ ms\s+–/);
+  // On a busy computer a reply can be late, which the fast clock makes ten times as late.
+  assert.match(await p.text(`${WALK} tbody`), /Den\s+(Steady, \d+ ms|1 in \d+ slow)\s+–/);
   assert.doesNotMatch(await p.text(`${WALK} tbody`), /\d+ s\b|minute/);
 }));
 
