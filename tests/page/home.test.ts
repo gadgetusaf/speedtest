@@ -60,7 +60,8 @@ const finders: Finder[] = [];
 
 async function finder(...args: string[]): Promise<Finder> {
   const dir = mkdtempSync(join(tmpdir(), "finder-home-"));
-  const port = 20_000 + Math.floor(Math.random() * 20_000);
+  // Linux hands out ports from 32768 on to other programs.
+  const port = 20_000 + Math.floor(Math.random() * 12_000);
   const kid = spawn(FINDER, ["home", `-dir=${dir}`, `-port=${port}`, ...args], { stdio: ["ignore", "pipe", "pipe"] });
   let out = "";
   kid.stdout!.on("data", (d) => (out += d));
