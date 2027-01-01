@@ -310,7 +310,11 @@ func (a *api) upload(w http.ResponseWriter, r *http.Request) {
 	}
 	defer release()
 	buf := make([]byte, batchBuffer)
-	body := &batched{from: r.Body, left: r.ContentLength}
+	var body io.Reader = r.Body
+	// Without a length it comes in chunks, and each read ends with one, even if more is waiting.
+	if r.ContentLength >= 0 {
+		body = &batched{from: r.Body, left: r.ContentLength}
+	}
 	for {
 		n, err := body.Read(buf)
 		a.countReceived(t, int64(n))

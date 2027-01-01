@@ -706,7 +706,8 @@ and where they come from are at the top of the file.
   memory first, and in up to 16 MB where answers take long. To a server 80 ms or more away it goes over WebSockets if they get
   through, as waiting for each piece's answer reads low there.
 - To spare the server's processor, Linux sends downloads from a file in memory without copying them
-  (`server/payload_linux.go`), and uploads are read at most every 2 ms once their first 256 KB came (`server/batch.go`).
+  (`server/payload_linux.go`), and after an upload's first 256 KB, the server waits 2 ms whenever it has read all
+  that came, except near the end of a request (`server/batch.go`).
 - Ping is the median of 50 requests on a warm connection, spread over 5 seconds so that a short
   hiccup can't decide it. "Usually 14 to 18" leaves out the lowest and the highest tenth. Slow links
   get fewer requests, at least 10. Ping is measured again during each transfer. Jitter is the typical distance from the median; pings

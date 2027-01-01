@@ -435,10 +435,8 @@ func TestSequenceUploads_srvhandler(t *testing.T) {
 			s.want("and a bit of the other", "GET", test, 200, "{\"t\":0,\"bytes\":307205}\n")
 			a.Close()
 			b.CloseWithError(broken)
-			time.Sleep(batchWait) // the first has sent enough to be read in batches
 			synctest.Wait()
-			s.wantTransfers("both over", s.test(test), 0)
-			s.want("both over", "GET", test, 200, "{\"t\":2,\"bytes\":307205}\n")
+			s.want("both over", "GET", test, 200, "{\"t\":0,\"bytes\":307205}\n")
 		})
 	})
 	for _, tc := range []struct {
