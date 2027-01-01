@@ -1,7 +1,9 @@
 import { report, sleep } from "./ping.ts";
 
 // Behind an HTTP/2 proxy every request shares one connection, which understates
-// fast links. Each WebSocket still gets a connection of its own.
+// fast links. A WebSocket normally still gets a connection of its own. Not if the proxy
+// offers WebSockets over HTTP/2 (RFC 8441), as HAProxy does unless told not to: then they
+// share one as well, which a page can't see. The README says how to turn that off.
 // Uploads to a distant server use them too: see DISTANT_MS.
 
 const CHUNK = 64 << 10;

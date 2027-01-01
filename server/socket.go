@@ -14,8 +14,10 @@ import (
 
 // Transfers over WebSockets, for browsers that reach us through an HTTP/2
 // proxy. HTTP/2 puts all of a test's transfers on one connection; every
-// WebSocket still gets its own. This is only the part of RFC 6455 that needs:
-// data one way, answering pings, and closing.
+// WebSocket still gets its own, unless the proxy offers WebSockets over HTTP/2
+// (RFC 8441). Nothing here can see that, so the README tells owners to turn it
+// off. This is only the part of RFC 6455 that needs: data one way, answering
+// pings, and closing.
 
 const (
 	opText   = 0x1

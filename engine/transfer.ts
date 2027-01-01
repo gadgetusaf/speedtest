@@ -71,7 +71,7 @@ function runStreams(count: number, signal: AbortSignal, stream: () => () => Prom
 /** Plain requests take over from a stream's WebSocket that fails. One trial got through, but
  * several at once, or this much data, may not. Where requests would all share one connection,
  * a socket gets a second chance, as any connection can break once. */
-function fallback(o: Session, fell: () => void) {
+function fallback(o: Session, stop: AbortSignal, fell: () => void) {
   let left = o.distant ? 1 : 2;
   return {
     get use() { return o.sockets && left > 0; },
@@ -79,6 +79,7 @@ function fallback(o: Session, fell: () => void) {
       try {
         return await use();
       } catch (e) {
+        if (stop.aborted) throw e; // the end of the measurement is no failure
         // A silent one would be as silent again.
         left = e instanceof SilentError ? 0 : left - 1;
         if (left === 0) fell();
@@ -98,7 +99,22 @@ class Pulse {
     this.last = now;
   }
 }
-const INTERRUPTED = "it was interrupted, as when a device sleeps";
+export const INTERRUPTED = "it was interrupted, as when a device sleeps";
+
+/** Remembers whether there was such a pause, for the parts of a test that can go on after one. */
+export class Pause {
+  private last = [performance.now(), Date.now()]; // some clocks stop while a computer sleeps
+  private found = false;
+  private timer = setInterval(() => this.seen(), SAMPLE_MS);
+  /** Also looks now, as the timer may be later than whoever asks. */
+  seen(): boolean {
+    const now = [performance.now(), Date.now()];
+    this.found ||= now.some((t, i) => t - this.last[i]! > FROZEN_MS);
+    this.last = now;
+    return this.found;
+  }
+  end(): void { clearInterval(this.timer); }
+}
 
 /** Measured in the browser: counts bytes as they arrive. */
 export async function measureDownload(o: Session, onValue: OnValue): Promise<Transfer> {
@@ -106,7 +122,7 @@ export async function measureDownload(o: Session, onValue: OnValue): Promise<Tra
   let bytes = 0;
   let fell = false;
   const streams = runStreams(o.streams, stop.signal, () => {
-    const socket = fallback(o, () => (fell = true));
+    const socket = fallback(o, stop.signal, () => (fell = true));
     return async () => {
       if (socket.use) return socket.run(() => socketDownload(o.test, stop.signal, (n) => (bytes += n)));
       const res = await fetch(`${o.test}/download?bytes=${DOWNLOAD_BYTES}`, {
@@ -178,7 +194,7 @@ export async function measureUpload(o: Session, onValue: OnValue): Promise<Trans
 
   const streams = runStreams(o.streams, stop.signal, () => {
     let size = UPLOAD_BYTES;
-    const socket = fallback(o, () => (fell = true));
+    const socket = fallback(o, stop.signal, () => (fell = true));
     // A stream counts once, however often it breaks, or the others would start too soon.
     let came: Promise<void> | undefined;
     const come = start && (() => (came ??= start.come()));
