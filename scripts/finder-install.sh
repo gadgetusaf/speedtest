@@ -47,6 +47,20 @@ if [ -n "$admin" ]; then
   pgrep -f '[s]peedtest-finder run'
 fi
 
+if [ "$(uname -s)" = Linux ]; then
+  echo "-- after \"sudo finder run\", which uses the same folder, it must still start"
+  works() { sleep 5; [ "$(systemctl is-active speedtest-finder)" = active ] || { sudo journalctl -n 20 -u speedtest-finder; exit 1; }; }
+  sudo systemctl stop speedtest-finder
+  sudo timeout -s INT 10 $finder run || true # its own way to say that time is up
+  sudo systemctl start speedtest-finder
+  works
+  echo "-- installing again must mend what an older finder left there as root's"
+  sudo systemctl stop speedtest-finder
+  sudo chown root:root /var/lib/speedtest-finder/results.jsonl
+  $admin $finder install | grep 'is running'
+  works
+fi
+
 echo "-- removing"
 $admin $finder uninstall
 # Not with "!", as "set -e" doesn't stop for that.

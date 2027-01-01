@@ -12,8 +12,9 @@ import (
 )
 
 const (
-	unitPath   = "/etc/systemd/system/" + service + ".service"
-	afterwards = "See what it found with: sudo speedtest-finder report\nIts log: journalctl -u " + service
+	unitPath = "/etc/systemd/system/" + service + ".service"
+	// On some systems, such as Rocky and Alma, sudo doesn't look in /usr/local/bin.
+	afterwards = "See what it found with: sudo /usr/local/bin/" + service + " report\nIts log: journalctl -u " + service
 )
 
 func allowed() error {
@@ -25,6 +26,10 @@ func allowed() error {
 	}
 	return nil
 }
+
+func mayRemove() error { return allowed() }
+
+func ownToo() bool { return false }
 
 func turnPath() string { return "/var/run/" + service + ".install" }
 
@@ -81,6 +86,11 @@ func begin(program, site string, more ...string) error {
 		if err := adopt(from, dir); err != nil {
 			return err
 		}
+	}
+	// An older "sudo finder run" left files that the service can't read. systemd changes that
+	// only if the folder itself is root's too.
+	if err := handOver(dir, giveBack); err != nil {
+		return err
 	}
 	if err := replace(unitPath, unit(program, site, more...), 0o644); err != nil {
 		return err

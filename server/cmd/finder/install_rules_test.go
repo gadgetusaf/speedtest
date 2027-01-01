@@ -498,6 +498,7 @@ func lock(string) (func(), error)                { return nil, errors.ErrUnsuppo
 func replace(string, []byte, os.FileMode) error { return errors.ErrUnsupported }
 func patient(func() error) error                { return errors.ErrUnsupported }
 func savePrivately(string, string, []byte) error { return errors.ErrUnsupported }
+func giveBack(*os.Root, string) error            { return errors.ErrUnsupported }
 
 func main() {
 	var questions [][]string

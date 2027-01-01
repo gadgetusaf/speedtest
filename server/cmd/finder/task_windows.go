@@ -181,7 +181,9 @@ func beginTask(program, site string, more ...string) error {
 		}
 		fmt.Println("Windows' firewall now lets devices in your home reach the finder, in networks that Windows counts as private.")
 	}
-	path := filepath.Join(dir, "task.xml")
+	// Not in the folder for the results: whoever could change this file before it is read would
+	// decide what runs, and as whom. Only administrators can write next to the program.
+	path := program + ".xml"
 	var b bytes.Buffer
 	b.Write([]byte{0xff, 0xfe}) // the tool wants UTF-16
 	binary.Write(&b, binary.LittleEndian, utf16.Encode([]rune(string(task(program, args)))))
@@ -221,18 +223,34 @@ func closeOff(dir string) error {
 	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
 		return err
 	}
-	info, err := os.Lstat(dir)
-	if err != nil {
-		return err
+	ordinary := func() error {
+		info, err := os.Lstat(dir)
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() || info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
+			return fmt.Errorf("%s isn't an ordinary folder, so remove it first", dir)
+		}
+		return nil
 	}
-	if !info.IsDir() || info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
-		return fmt.Errorf("%s isn't an ordinary folder, so remove it first", dir)
-	}
-	if err := command("icacls", dir, "/setowner", theAdmins, "/t", "/l", "/q"); err != nil {
+	if err := ordinary(); err != nil {
 		return err
 	}
 	const inside = ":(OI)(CI)" // also for everything in it
-	if err := command("icacls", dir, "/inheritance:r", "/grant:r", theSystem+inside+"F", theAdmins+inside+"F", "*"+localService+inside+"M", "/q"); err != nil {
+	for _, step := range [][]string{
+		{"/setowner", theAdmins},
+		// Rights that someone gave themselves on the folder would otherwise stay. This brings back
+		// those of ProgramData, with which anyone can add files, so the next step follows at once.
+		{"/reset"},
+		{"/inheritance:r", "/grant:r", theSystem + inside + "F", theAdmins + inside + "F", "*" + localService + inside + "M"},
+		// Only now can nobody else add anything. The owner of a file can always change its rights.
+		{"/setowner", theAdmins, "/t"},
+	} {
+		if err := command("icacls", append(append([]string{dir}, step...), "/l", "/q")...); err != nil {
+			return err
+		}
+	}
+	if err := ordinary(); err != nil { // it could still be swapped for a link until now
 		return err
 	}
 	files, err := os.ReadDir(dir)
