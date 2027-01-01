@@ -87,10 +87,10 @@ func (s *slowSpell) tell(now time.Time) string {
 	if s == nil || s.Told && s.Back == 0 {
 		return ""
 	}
-	since := when(s.Since.time(), now)
+	since := whenIn(s.Since.time(), now)
 	back := ""
 	if s.Back > 0 {
-		back = fmt.Sprintf("The speed is back to usual: %s down and %s up at %s.", mbpsText(s.BackDown), mbpsText(s.BackUp), when(s.Back.time(), now))
+		back = fmt.Sprintf("The speed is back to usual: %s down and %s up at %s.", mbpsText(s.BackDown), mbpsText(s.BackUp), whenIn(s.Back.time(), now))
 	}
 	if s.Told {
 		return fmt.Sprintf("%s It was low since %s.", back, since)

@@ -552,12 +552,10 @@ func TestAnOutageCutOffByAPowerCutIsTold(t *testing.T) {
 	o := outage{Start: at(begun), End: at(begun.Add(5 * time.Minute)), Fault: onLine}
 	openAlerts(dir, quiet).now([]*outage{&o})
 	a := openAlerts(dir, quiet)
-	for range cutWaits {
-		if len(a.q.Ready) > 0 {
-			t.Fatal("too early: it may still go on")
-		}
-		a.now(nil)
+	if len(a.q.Ready) > 0 {
+		t.Fatal("too early: it may still go on")
 	}
+	a.now(nil) // nothing open: the internet was seen working
 	if text, _, _ := a.due(clock()); !strings.Contains(text, "until at least") {
 		t.Errorf("says %q", text)
 	}

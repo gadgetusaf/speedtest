@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"math/rand/v2"
@@ -76,17 +77,25 @@ func (realProber) network() network {
 		n.six, find = true, defaultRoute6
 	}
 	router, iface := find()
-	n.router = router
-	if i, err := net.InterfaceByIndex(iface); err == nil {
-		n.vpn = true
-		addrs, _ := i.Addrs()
-		for _, a := range addrs {
-			if own, ok := a.(*net.IPNet); ok && own.IP.Equal(from.AsSlice()) {
-				n.vpn = false
-			}
+	n.router, n.vpn = router, leavesByVPN(from, iface, interfaceOf)
+	return n
+}
+
+// leavesByVPN says if traffic leaves from another address than one of the router's connection.
+func leavesByVPN(from netip.Addr, iface int, owner func(netip.Addr) *net.Interface) bool {
+	i, err := net.InterfaceByIndex(iface)
+	if err != nil {
+		// Some VPNs put their way out in place of the router's, which leaves no router to find.
+		i := owner(from)
+		return i != nil && surelyVPN(i)
+	}
+	addrs, _ := i.Addrs()
+	for _, a := range addrs {
+		if own, ok := a.(*net.IPNet); ok && own.IP.Equal(from.AsSlice()) {
+			return false
 		}
 	}
-	return n
+	return true
 }
 
 // wayOut asks the system from which address it would reach the internet. Nothing is sent.
@@ -274,7 +283,7 @@ func refused(err error) bool {
 // step also takes the service's own answer: then traffic gets through for sure. A device at home
 // can answer there if the way changes, as with a backup box, and says nothing about the provider.
 func (realProber) step(n int) (time.Duration, bool) {
-	to := publicService(0)
+	to := publicService(int(aim.Load()))
 	r, err := sendPing(to, n, pingWait)
 	if err != nil || r.expired && !outside(r.from, homeRange(to)) {
 		return 0, false
@@ -308,7 +317,7 @@ func outside(a netip.Addr, home netip.Prefix) bool {
 
 func (realProber) findProvider(router netip.Addr) int {
 	var found [farthest + 1]bool
-	to := publicService(0)
+	to := publicService(int(aim.Load()))
 	home := homeRange(to)
 	var wg sync.WaitGroup
 	for n := 2; n <= farthest; n++ { // step 1 is the router
@@ -326,10 +335,58 @@ func (realProber) findProvider(router netip.Addr) int {
 	return 0
 }
 
+// nearer is a prober that can tell for which public services something at home answers. Some
+// routers use 1.1.1.1 inside, and then answer for it while the line is down. Those known to be
+// farther away are `far`.
+type nearer interface {
+	near() (near, far [len(publicServices)]bool)
+}
+
+// aim is the public service whose way is followed to find the provider: the first that nothing at
+// home answers for.
+var aim atomic.Int32
+
+func (realProber) near() (near, far [len(publicServices)]bool) {
+	const steps = 2 // a second router may come after the first
+	var passed [len(publicServices)]bool
+	var wg sync.WaitGroup
+	for i := range publicServices {
+		wg.Go(func() {
+			to := publicService(i)
+			for n := 1; n <= steps && !near[i]; n++ {
+				for range 2 { // one can get lost
+					if r, err := sendPing(to, n, pingWait); err == nil {
+						near[i] = !r.expired
+						passed[i] = passed[i] || r.expired
+						far[i] = r.expired && n == steps
+						break
+					}
+				}
+			}
+		})
+	}
+	wg.Wait()
+	// Around some virtual machines every ping is answered as if from next door. So another one must
+	// be seen farther away, and answer, or nothing would be left to go by.
+	sure := false
+	for i := range publicServices {
+		if slices.Contains(near[:], true) && passed[i] && !near[i] && !sure {
+			_, sure = askService(publicService(i), true, 443)
+		}
+	}
+	if !sure {
+		near = [len(publicServices)]bool{}
+	}
+	if sure || far[0] {
+		aim.Store(int32(slices.Index(near[:], false)))
+	}
+	return near, far
+}
+
 // behind looks for signs of a second router, and of an address that the provider shares among
 // several homes. Neither is proof: providers use private addresses inside their networks too.
 func (realProber) behind(router netip.Addr) (second netip.Addr, shared bool) {
-	to := publicService(0)
+	to := publicService(int(aim.Load()))
 	if to.Is6() {
 		return
 	}
@@ -449,6 +506,49 @@ func (p realProber) site() bool {
 	return ok
 }
 
+// untrusted means that someone answered who can't show that the name is theirs.
+func untrusted(err error) bool {
+	var bad *tls.CertificateVerificationError
+	var odd tls.RecordHeaderError // it doesn't even encrypt
+	return errors.As(err, &bad) || errors.As(err, &odd)
+}
+
+var (
+	provenAt atomic.Int64 // when a public service last showed that it is one
+	// secureService is where one answers over HTTPS; tests replace it.
+	secureService = func(i int) string { return net.JoinHostPort(publicService(i).String(), "443") }
+)
+
+// posing says if something on the way answers for everyone, such as the sign-in page of a hotel
+// or a provider. Then the public services can't show who they are either, and a visit says
+// nothing about the owner's site.
+func posing() bool {
+	const keep = 5 * time.Minute // a broken site is visited every few seconds
+	if time.Since(time.Unix(0, provenAt.Load())).Abs() < keep {
+		return false
+	}
+	answers := make(chan error, len(publicServices))
+	for i := range publicServices {
+		go func() {
+			c, err := tls.DialWithDialer(&net.Dialer{Timeout: secondWait}, "tcp", secureService(i), &tls.Config{RootCAs: trusted})
+			if err == nil {
+				c.Close()
+			}
+			answers <- err
+		}()
+	}
+	posed := false
+	for range publicServices {
+		err := <-answers
+		if err == nil {
+			provenAt.Store(time.Now().UnixNano())
+			return false
+		}
+		posed = posed || untrusted(err)
+	}
+	return posed
+}
+
 func (p realProber) visit() (ok, known bool) {
 	var unnamed atomic.Bool // a lookup failed, or never ended
 	ctx := httptrace.WithClientTrace(context.Background(), &httptrace.ClientTrace{
@@ -462,6 +562,9 @@ func (p realProber) visit() (ok, known bool) {
 	client := http.Client{Timeout: slowWait, Transport: &http.Transport{DisableKeepAlives: true}}
 	res, err := client.Do(req)
 	if err != nil {
+		if untrusted(err) && posing() {
+			return false, false
+		}
 		// If other names can be looked up, the site's own name is broken, which is its fault. Some
 		// systems say "no such name" in both cases, so the error itself doesn't tell.
 		return false, !unnamed.Load() || p.lookup()

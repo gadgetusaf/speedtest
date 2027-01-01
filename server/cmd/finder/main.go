@@ -442,6 +442,10 @@ func check(p prober, hasSite bool) error {
 	if a, ok := p.(interface{ counts(netip.Addr) bool }); ok && n.router.IsValid() {
 		line("Traffic", a.counts(n.router), "the router counts it, so the finder can tell when your home uses the line", "the router offers no count, so what your home uses stays unknown")
 	}
+	var near [len(publicServices)]bool
+	if x, ok := p.(nearer); ok && !n.vpn {
+		near, _ = x.near()
+	}
 	if n.vpn {
 		line("Provider", false, "", "hidden, because internet traffic goes through a VPN")
 	} else {
@@ -459,8 +463,13 @@ func check(p prober, hasSite bool) error {
 			line("Your address", true, "is probably shared with other homes by your provider, so nobody can connect to yours from outside. For a server or some games, ask the provider for an address of your own, or use IPv6", "")
 		}
 	}
-	answered := 0
+	answered, services := 0, 0
 	for i := range publicServices {
+		if near[i] {
+			line(publicNames[i], true, fmt.Sprintf("something in your home answers for %s itself, so the finder goes by the other services", publicServices[i]), "")
+			continue
+		}
+		services++
 		if _, ok := p.public(i, true); ok {
 			answered++
 		}
@@ -470,7 +479,7 @@ func check(p prober, hasSite bool) error {
 	if both = both && !n.six; both {
 		over = "Over IPv4"
 	}
-	line(over, answered > 0, fmt.Sprintf("%d of %d services answer", answered, len(publicServices)), "doesn't answer")
+	line(over, answered > 0, fmt.Sprintf("%d of %d services answer", answered, services), "doesn't answer")
 	if f, ok := p.(interface{ fullPackets() (lost, size int) }); ok && answered > 1 && !n.six {
 		if lost, size := f.fullPackets(); lost > 1 {
 			line("Large packets", true, fmt.Sprintf("may get lost: %d of %d services answer small pings but none of %d bytes, and nothing says that those are too long. If some sites hang or uploads stall, it may be the router, a VPN or the provider. It may also mean nothing, as some networks block large pings", lost, len(publicServices), size), "")
@@ -488,7 +497,7 @@ func check(p prober, hasSite bool) error {
 		works, known := visitSite(p)
 		no := "doesn't answer"
 		if !known {
-			no = "can't be checked while name lookups don't work"
+			no = "can't be checked while name lookups don't work or a sign-in page is in the way"
 		}
 		line("Your site", works, "answers", no)
 	}

@@ -47,13 +47,18 @@ func routeOut(read func(to, via syscall.Sockaddr) netip.Addr) (router netip.Addr
 	if err != nil {
 		return
 	}
+	return homeRoute(msgs, read)
+}
+
+// homeRoute picks the route among the system's messages.
+func homeRoute(msgs []syscall.RoutingMessage, read func(to, via syscall.Sockaddr) netip.Addr) (router netip.Addr, iface int) {
 	for _, m := range msgs {
 		r, ok := m.(*syscall.RouteMessage)
 		if !ok || r.Header.Flags&syscall.RTF_UP == 0 || r.Header.Flags&syscall.RTF_GATEWAY == 0 {
 			continue
 		}
 		as, err := syscall.ParseRoutingSockaddr(m)
-		if err != nil || len(as) < 2 {
+		if err != nil || len(as) < 2 || partly(as) {
 			continue
 		}
 		by := read(as[0], as[1])
@@ -75,4 +80,19 @@ func routeOut(read func(to, via syscall.Sockaddr) netip.Addr) (router netip.Addr
 		}
 	}
 	return
+}
+
+// partly is a route to only some addresses. Many VPNs take two such halves, 0.0.0.0/1 and
+// 128.0.0.0/1, to leave the real way out as it is, and the first looks the same but for its mask.
+func partly(as []syscall.Sockaddr) bool {
+	if len(as) <= syscall.RTAX_NETMASK {
+		return false
+	}
+	switch mask := as[syscall.RTAX_NETMASK].(type) {
+	case *syscall.SockaddrInet4:
+		return mask.Addr != [4]byte{}
+	case *syscall.SockaddrInet6:
+		return mask.Addr != [16]byte{}
+	}
+	return false
 }

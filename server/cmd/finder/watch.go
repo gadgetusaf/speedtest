@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"math/bits"
 	"net/netip"
@@ -122,14 +123,19 @@ func (h *habit) silent() bool { return h.past&(1<<10-1) == 0 }
 
 // open is an outage that is still going on.
 type open struct {
-	start   time.Time
-	last    time.Time // last failure
-	tried   time.Time // when its last ping left
-	votes   map[fault]int
-	offline int // checks in which this computer had no network
-	vpn     bool
+	start    time.Time
+	last     time.Time // last failure
+	tried    time.Time // when its last ping left
+	votes    map[fault]int
+	took     map[fault]time.Duration // how long it was each, as some checks take longer than others
+	offline  int                     // checks in which this computer had no network
+	online   time.Time               // the first check since then in which it had one
+	sixSince time.Time               // since then IPv6 works, and IPv4 isn't there yet
+	router   netip.Addr              // as it began
+	vpn      bool
 	// If the checks blamed the home first, and when one no longer did.
 	homeFirst bool
+	gone      time.Time // the last ping at home without an answer before that
 	past      time.Time
 	came      time.Time // as in watcher
 	// If a public name service still answered, once that is known.
@@ -139,12 +145,16 @@ type open struct {
 
 func (o *open) vote(f fault, now time.Time) {
 	o.votes[f]++
+	if o.took == nil {
+		o.took = map[fault]time.Duration{}
+	}
+	o.took[f] += max(0, now.Sub(later(o.start, o.last)))
 	o.last = now
 	if !o.past.IsZero() {
 		return
 	}
 	if f == atHome {
-		o.homeFirst = true
+		o.homeFirst, o.gone = true, later(now, o.tried)
 	} else {
 		o.past = now
 	}
@@ -156,7 +166,7 @@ func (o *open) restarting() bool {
 	if !o.came.IsZero() && o.last.Sub(o.came) < restart {
 		return true
 	}
-	return o.homeFirst && !o.past.IsZero() && o.past.Sub(o.start) >= restarted && o.last.Sub(o.past) < restart
+	return o.homeFirst && !o.past.IsZero() && o.gone.Sub(o.start) >= restarted && o.last.Sub(o.past) < restart
 }
 
 // lost is when the last ping without an answer left, before the one at `back` that got one.
@@ -172,9 +182,10 @@ func (o *open) lost(start, back time.Time) time.Time {
 }
 
 func (o *open) close(end time.Time) outage {
-	// Single checks can catch a step halfway through failing, so most of them decide.
+	// Single checks can catch a step halfway through failing, so the fault that took longest decides.
+	// The checks beside the pings only have votes.
 	order := []fault{atHome, onLine, beyond, pastHome, unclear, noFour, lookups, siteDown, noSix}
-	worst := slices.MaxFunc(order, func(a, b fault) int { return o.votes[a] - o.votes[b] })
+	worst := slices.MaxFunc(order, func(a, b fault) int { return cmp.Or(cmp.Compare(o.took[a], o.took[b]), o.votes[a]-o.votes[b]) })
 	if o.restarting() {
 		worst = atHome
 	}
@@ -213,7 +224,9 @@ type watcher struct {
 	provider    habit
 	discovered  time.Time
 	discovering chan int
-	doubt       int // searches that may still fail before the step known from an earlier network is dropped
+	nearing     chan [2][len(publicServices)]bool // what the same search found about `near`
+	near        [len(publicServices)]bool         // something at home answers for these, even without a line
+	doubt       int                               // searches that may still fail before the step known from an earlier network is dropped
 	down        *open
 	long        *longPings // from a first ping without an answer until one is answered soon
 	slow        [3]*slowCheck
@@ -333,13 +346,20 @@ type seen struct {
 // now and then, to notice if that changes.
 func (w *watcher) whose() int {
 	const n = len(publicServices)
+	first := -1
 	for i := range n {
 		at := (w.turn + i) % n
+		if w.near[at] {
+			continue
+		}
+		if first < 0 {
+			first = at
+		}
 		if h := &w.publics[at]; h.n < 10 || !h.silent() || w.turn/n%20 == 0 {
 			return at
 		}
 	}
-	return w.turn % n
+	return first
 }
 
 // look checks every step at once.
@@ -368,6 +388,9 @@ func (w *watcher) look(second bool) seen {
 		try = []int{0, 1, 2}
 	}
 	for _, i := range try {
+		if w.near[i] {
+			continue
+		}
 		wg.Go(func() {
 			if rtt, ok := w.p.public(i, second); ok {
 				mu.Lock()
@@ -446,6 +469,10 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 			return
 		}
 	}
+	if w.awaitFour(start, &s) {
+		w.count(start, max(0, gap), s, false)
+		return
+	}
 	full := w.onlyFull(&s)
 	if first {
 		w.endLong()
@@ -460,6 +487,7 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 			w.endSlow(start)
 		}
 		w.providerAt, w.discovered, w.discovering, w.doubt = 0, time.Time{}, nil, 0
+		w.nearing, w.near = nil, [len(publicServices)]bool{}
 	}
 
 	switch {
@@ -497,6 +525,14 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 	late := !first && w.down == nil && s.public && s.rtt >= pingWait
 	if late {
 		one.public, one.rtt, one.asked = true, s.rtt, asked
+		// A step that usually answers was asked at the same moment, and waited in the same queue. Lost
+		// instead of slow, it would look as if the queue was after it.
+		if !one.router && w.router.reliable() {
+			one.router, one.routerRTT = true, pingWait
+		}
+		if !one.provider && w.provider.reliable() {
+			one.provider, one.providerRTT = true, pingWait
+		}
 	}
 	// Our own speed test fills the line, so pings get slow or lost, and routers and lookups
 	// answer late. That is neither trouble nor a habit, so these rounds don't count for any.
@@ -519,7 +555,7 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 
 	if !s.public {
 		if w.down == nil {
-			w.down = &open{start: middle(w.lastOK, start), votes: map[fault]int{}}
+			w.down = &open{start: middle(w.lastOK, start), router: w.routerAddr, votes: map[fault]int{}}
 			w.endSlow(w.down.start)
 			w.names.forget()
 			w.saved = time.Time{}
@@ -528,7 +564,7 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 			}
 		}
 		w.down.tried = start.Add(clock().Sub(begun) - pingWait) // a look takes seconds in an outage, and pings each second
-		w.down.came = w.came
+		w.down.came, w.down.sixSince = w.came, time.Time{}
 		f := w.blame(s)
 		if w.down.vote(f, start); len(w.down.votes) == 1 && w.down.votes[f] == 1 {
 			if f == noFour {
@@ -545,7 +581,11 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 	} else {
 		if w.down != nil {
 			back := later(start, start.Add(s.back.Sub(begun)))
-			w.recovered(middle(w.down.lost(start, back), back))
+			end := middle(w.down.lost(start, back), back)
+			if w.six && !w.down.sixSince.IsZero() {
+				end = w.down.sixSince
+			}
+			w.recovered(end)
 		}
 		w.lastOK = start
 		if first && !ours { // both were asked at the same moment
@@ -580,6 +620,35 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 	}
 }
 
+// awaitFour says if this round only shows that IPv6 is back, after this computer had no network.
+// IPv4 often comes some seconds later. Taken for a connection without it, all that was learned
+// would be dropped, and again when it comes.
+func (w *watcher) awaitFour(start time.Time, s *seen) bool {
+	o := w.down
+	if o == nil || o.offline == 0 {
+		return false
+	}
+	if s.net.offline {
+		o.online = time.Time{}
+		return false
+	}
+	if o.online.IsZero() {
+		o.online = start
+	}
+	if !s.net.six || w.six || start.Sub(o.online) >= sixAlone {
+		return false
+	}
+	if !s.public {
+		s.net.router = w.routerAddr // or the one it has over IPv6 would count as another
+		return false
+	}
+	if o.sixSince.IsZero() {
+		o.sixSince = start
+	}
+	o.tried = start // for IPv4 the outage goes on
+	return true
+}
+
 func middle(a, b time.Time) time.Time { return a.Add(b.Sub(a) / 2) }
 
 // blame decides which step broke, using only steps that normally answer.
@@ -596,7 +665,7 @@ func (w *watcher) blame(s seen) fault {
 		return onLine
 	case s.router:
 		return pastHome
-	case w.router.reliable():
+	case w.router.reliable() && (s.net.router.IsValid() || !s.net.vpn): // a VPN can hide the router
 		return atHome
 	default:
 		return unclear
@@ -610,6 +679,8 @@ func (w *watcher) forgetDozing() {
 		return
 	}
 	w.down = nil
+	w.cut = true // nothing shows yet that the internet works
+	defer func() { w.cut = false }()
 	w.write(func() { w.j.now(w.summary()) }) // it may have been saved already
 }
 
@@ -618,7 +689,9 @@ func (w *watcher) recovered(end time.Time) {
 	if w.down.offline > 0 {
 		w.moved()
 	}
-	if o := w.down.close(end); w.beside != nil && !o.Offline && o.Fault != noFour && (o.End-o.Start).dur() >= longOutage {
+	// On another network, such as a phone's, a speed test would say nothing about the line that broke.
+	elsewhere := w.down.router.IsValid() && w.routerAddr.IsValid() && w.down.router != w.routerAddr
+	if o := w.down.close(end); w.beside != nil && !elsewhere && !o.Offline && o.Fault != noFour && (o.End-o.Start).dur() >= longOutage {
 		w.beside.back.Store(int64(o.End))
 	}
 	w.endOutage(end)
@@ -639,7 +712,7 @@ func (w *watcher) endOutage(t time.Time) {
 // address, so that doesn't tell. The step where the provider was can be a second router
 // there, which answers while the line is down.
 func (w *watcher) moved() {
-	w.discovered, w.discovering = time.Time{}, nil
+	w.discovered, w.discovering, w.nearing = time.Time{}, nil, nil
 	if w.providerAt > 0 {
 		w.doubt = 2 // a single search can fail by a lost ping
 	}
@@ -651,6 +724,7 @@ func (w *watcher) discover(now time.Time, n network) {
 		select {
 		case at := <-w.discovering:
 			w.discovering = nil
+			w.nearHome()
 			switch {
 			case at > 0:
 				if w.doubt = 0; at != w.providerAt {
@@ -672,8 +746,41 @@ func (w *watcher) discover(now time.Time, n network) {
 	}
 	w.discovered = now
 	c := make(chan int, 1)
-	w.discovering = c
-	go func() { c <- w.p.findProvider(n.router) }()
+	w.discovering, w.nearing = c, nil
+	x, ok := w.p.(nearer)
+	if !ok {
+		go func() { c <- w.p.findProvider(n.router) }()
+		return
+	}
+	about := make(chan [2][len(publicServices)]bool, 1)
+	w.nearing = about
+	go func() {
+		near, far := x.near() // first, as the search for the provider goes by it
+		about <- [2][len(publicServices)]bool{near, far}
+		c <- w.p.findProvider(n.router)
+	}()
+}
+
+// nearHome takes over which public services something at home answers for. Without news about one,
+// what was known stays.
+func (w *watcher) nearHome() {
+	if w.nearing == nil {
+		return
+	}
+	got := <-w.nearing // it came before the provider
+	w.nearing = nil
+	was := w.near
+	for i := range w.near {
+		w.near[i] = got[0][i] || w.near[i] && !got[1][i]
+	}
+	if !slices.Contains(w.near[:], false) { // one must be left
+		w.near = got[0]
+	}
+	for i, near := range w.near {
+		if near && !was[i] {
+			w.j.say("Something in your home answers for %s (%s) itself, so the finder goes by the other public services.", publicServices[i], publicNames[i])
+		}
+	}
 }
 
 // checkSlow handles lookups and the site, which only mean something while the

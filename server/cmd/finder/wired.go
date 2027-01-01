@@ -121,6 +121,16 @@ func linuxTunnel(folder, name string) bool {
 	return err == nil
 }
 
+// linuxVPN also knows WireGuard, which the system itself makes. Not clat: that only carries IPv4
+// over a line that has IPv6 alone.
+func linuxVPN(folder, name string) bool {
+	if name == "" || filepath.Base(name) != name || strings.HasPrefix(name, "clat") {
+		return false
+	}
+	about, _ := os.ReadFile(filepath.Join(folder, name, "uevent"))
+	return linuxTunnel(folder, name) || slices.Contains(strings.Fields(string(about)), "DEVTYPE=wireguard")
+}
+
 // readPorts finds a device, such as en0, in what macOS' networksetup lists.
 func readPorts(list, device string) (kind string) {
 	for line := range strings.Lines(list) {

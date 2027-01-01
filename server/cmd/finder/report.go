@@ -29,6 +29,10 @@ func explain(f fault, vpn bool) string {
 		return "IPv4 doesn't work, but IPv6 does. Sites that only have IPv4 don't open."
 	case noSix:
 		return "The internet works over IPv4, but not over IPv6. Sites may open slowly, and a few not at all. It may be the router, the provider or a VPN."
+	case unclear:
+		if vpn {
+			return "It isn't clear where the problem is, and it may be the VPN."
+		}
 	}
 	return "Your router doesn't answer pings, so it isn't clear where the problem is."
 }

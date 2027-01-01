@@ -108,7 +108,7 @@ const FAULTS: Record<Fault, string> = {
   ipv6: "IPv6 only: IPv4 still worked",
 };
 export const faultText = (o: Outage) =>
-  o.offline ? "At home: the computer had no network" : o.fault === "outside" && o.vpn ? "After your router, perhaps the VPN" : FAULTS[o.fault];
+  o.offline ? "At home: the computer had no network" : o.fault === "outside" && o.vpn ? "After your router, perhaps the VPN" : o.fault === "unclear" && o.vpn ? "Unclear, perhaps the VPN" : FAULTS[o.fault];
 
 export type Side = "home" | "provider" | "other";
 export const SIDES: { side: Side; name: string }[] = [

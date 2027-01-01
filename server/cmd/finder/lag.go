@@ -29,13 +29,20 @@ func showLag(ctx context.Context, p prober, out io.Writer) error {
 		return errors.New("this computer has no network at all")
 	}
 	provider := 0
+	var near [len(publicServices)]bool
 	if !n.vpn {
+		if x, ok := p.(nearer); ok {
+			near, _ = x.near()
+		}
 		provider = p.findProvider(n.router)
 	}
 	service := -1
 	for try := 0; service < 0; try++ {
 		if try == 2*len(publicServices) {
 			return errors.New("the internet doesn't answer pings, so there is nothing to compare")
+		}
+		if near[try%len(publicServices)] {
+			continue // that answers at home, whatever the line does
 		}
 		if _, ok := p.public(try%len(publicServices), false); ok {
 			service = try % len(publicServices)
