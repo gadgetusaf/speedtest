@@ -39,6 +39,8 @@
   let waking = $state(false);
   /** The site restarted, and nothing has answered since. */
   let restarting = $state(false);
+  /** The site answers again, but the browser hasn't let a new connection through yet. */
+  let back = $state(false);
   /** It connected, but has never had an answer. */
   let mute = $state(false);
   /** Another tab here is running a speed test. */
@@ -62,7 +64,7 @@
     started = 0;
     finished = false;
     gone = null;
-    waking = restarting = mute = false;
+    waking = restarting = back = mute = false;
     let loaded = false;
     const w = new Worker(new URL("./monitor.worker.ts", import.meta.url), { type: "module" });
     w.onmessage = (e: MessageEvent<FromMonitor>) => {
@@ -89,6 +91,7 @@
       }
       waking = e.data.waking === true;
       restarting = e.data.restarting === true;
+      back = e.data.back === true;
       mute = watch.pings === 0 && watch.since !== undefined && watch.end - watch.since > 10_000;
       if (watch.pings > 0) started = watch.start;
       if (watch.end - watch.start > HOURS * 3_600_000) {
@@ -147,7 +150,7 @@
       awake = false;
     };
   });
-  const deaf = $derived(paused || waking || restarting || !started);
+  const deaf = $derived(paused || waking || restarting || back || !started);
   const pressed = $derived(shown?.froze?.at(-1));
   /** Trouble is known at once; no trouble only after a check that is under way. */
   const frozen = $derived(
@@ -161,6 +164,7 @@
     : since !== undefined ? "No answer right now."
     : waking ? "Reconnecting after sleep."
     : restarting ? "This site is restarting. Reconnecting."
+    : back ? "This site answers again. Reconnecting."
     : mute ? "No answer yet. Something may be blocking WebSockets."
     : "Watching.") : finished ? `Finished after ${HOURS} hours.` : ""));
   $effect(() => report({
@@ -186,7 +190,7 @@
 <div class="row">
   <button class="quiet" bind:this={button} onclick={() => (worker ? stop() : start())}>{worker ? "Stop watching" : "Start watching"}</button>
   <span class="state">
-    {#if worker}<i class={{ dot: true, down: since !== undefined, idle: paused || waking || restarting || mute }}></i>{/if}
+    {#if worker}<i class={{ dot: true, down: since !== undefined, idle: paused || waking || restarting || back || mute }}></i>{/if}
     <span role="status">{status || (gone && !shown ? "Monitor history deleted." : "")}</span>
     {#if since !== undefined && shown}<span class="note">{lasted(shown.end - since)} so far</span>{/if}
   </span>

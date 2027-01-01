@@ -676,7 +676,8 @@ test("an hour asleep during a pause is counted once", async (t) => {
   w.sleep(HOUR);
   w.tell("resume");
   w.run(5000);
-  assert.deepEqual([w.watch.paused, w.drops, w.sockets.length], [HOUR + 1000, [], 2]);
+  // And the moment until the first answer, as after any sleep.
+  assert.deepEqual([w.watch.paused, w.drops, w.sockets.length], [HOUR + 1310, [], 2]);
 });
 
 test("pausing while Wi-Fi is still waking up counts that wait as not watched", async (t) => {
