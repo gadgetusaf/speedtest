@@ -178,7 +178,8 @@ async function ask(s: Secrets, method: string, path: string, more: { remove?: bo
     method, cache: "no-store", body: more.body ?? null, signal: AbortSignal.timeout(more.ms ?? 15_000),
     headers: { "X-Home": s.id, ...(more.remove ? { "X-Home-Delete": s.remove } : { "X-Home-Read": s.read }) },
   }).catch(() => null);
-  if (r?.status === 404) throw new HomeError("gone");
+  // A proxy can say 404 too, in other words, and so does a site whose homes are only turned off.
+  if (r?.status === 404) throw new HomeError(/^no (such home|results yet)$/.test((await r.text().catch(() => "")).trim()) ? "gone" : "unreachable");
   if (r?.status === 429) throw new HomeError("busy");
   if (!r || r.status === 403 || r.status >= 500) throw new HomeError("unreachable");
   return r;

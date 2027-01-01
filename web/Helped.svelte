@@ -6,6 +6,7 @@
   import { LIFE, Line, type Link, newMe, stayAwake } from "./helpline.ts";
   import { ms, speed } from "./format.ts";
   import type { Entry } from "./record.ts";
+  import { once } from "./twice.ts";
 
   interface Props {
     /** A helper's code from the address or the tool; null if it was broken. */
@@ -108,8 +109,9 @@
     link = "connecting";
     failed = "";
     unfinished = false;
-    earlier = phase !== null;
-    known = new Set([...(latest ? [latest.at] : []), ...k.tests.map((t) => t.at)]);
+    // After a reload, all that this page has tested came after they agreed.
+    earlier = !back && phase !== null;
+    known = new Set([...(latest && !back ? [latest.at] : []), ...k.tests.map((t) => t.at)]);
     const mine = (line = new Line({
       role: "helped", code: k.code, me: k, peer: k.peer, back, until: k.until,
       onlink: (l) => (link = l),
@@ -292,8 +294,8 @@
       {/if}
       {#if step}
         <div class="row">
-          <!-- One button for both, so that it keeps the focus. -->
-          <button class="main" aria-disabled={fresh && !testing} disabled={!testing && busy && step.test} onclick={() => (testing ? stop() : press())}>{testing ? "Stop the test" : failed && step.test ? "Try again" : step.button}</button>
+          <!-- One button for both, so that it keeps the focus. A double click, or holding Enter, would stop the test it just started. -->
+          <button class="main" aria-disabled={fresh && !testing} disabled={!testing && busy && step.test} onkeydown={(e) => { if (e.repeat && e.key === "Enter") e.preventDefault(); }} onclick={once(() => (testing ? stop() : press()))}>{testing ? "Stop the test" : failed && step.test ? "Try again" : step.button}</button>
           {#if !testing && busy && step.test}<span class="note">Another test is running.</span>{/if}
         </div>
       {/if}

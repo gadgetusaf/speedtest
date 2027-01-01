@@ -5,6 +5,7 @@
   import { qr } from "./qr.ts";
   import Qr from "./Qr.svelte";
   import { site } from "./site.ts";
+  import { hearTests } from "./tabs.ts";
   import type { State } from "./tools.ts";
 
   interface Props {
@@ -44,7 +45,12 @@
   let box = $state<HTMLDivElement>();
   let stop: AbortController | null = null;
   const gate = new Gate();
-  $effect.pre(() => gate.set(testing));
+  // A test in another tab needs the same connections.
+  let elsewhere = $state(false);
+  const waiting = $derived(step.at === "waiting");
+  $effect(() => (waiting ? hearTests((on) => (elsewhere = on)) : undefined));
+  const paused = $derived(testing || elsewhere);
+  $effect.pre(() => gate.set(paused));
 
   const TROUBLE = {
     expired: "That code is over 10 minutes old. Make a new one.",
@@ -146,7 +152,7 @@
   });
   $effect(() => report({
     on: step.at === "waiting" ? "Waiting" : step.at === "sending" || step.at === "getting" ? "Moving" : "",
-    news: step.at === "waiting" ? testing ? "Paused while a test runs" : `For the other device, until ${step.until}` : message || "Copies your tests and results to your phone or another computer",
+    news: step.at === "waiting" ? paused ? "Paused while a test runs" : `For the other device, until ${step.until}` : message || "Copies your tests and results to your phone or another computer",
     say: message,
   }));
   onDestroy(() => stop?.abort());
@@ -179,7 +185,7 @@
         <div>
           <p>Scan this with the other device, or choose Receive there and type the code:</p>
           <p class="code">{showCode(step.code)}</p>
-          {#if testing}<p>Paused while a speed test runs. The code works again when it ends.</p>{/if}
+          {#if paused}<p>Paused while a speed test runs. The code works again when it ends.</p>{/if}
           {@render leftOut()}
           <p class="note">Keep this page open. The code works once, until {step.until}.</p>
           <p class="note">Anyone who has it can get your tests, so use it only for your own device.</p>

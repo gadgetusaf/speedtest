@@ -125,6 +125,8 @@ export class Line {
   private heard = 0;
   private askedWhy = 0;
   private over = false;
+  /** Stopped before the keys were there, so the goodbye is still to be said. */
+  private bye = false;
   private retry: ReturnType<typeof setTimeout> | undefined;
   private timer: ReturnType<typeof setInterval> | undefined;
   /** Encrypting takes a moment, so what comes in and goes out each keeps its order here. */
@@ -142,7 +144,8 @@ export class Line {
     if (typeof document !== "undefined") document.addEventListener("visibilitychange", this.woke);
     if (typeof window !== "undefined") window.addEventListener("online", this.woke);
     this.keys = await secrets(this.o.code);
-    this.connect();
+    if (this.bye) this.farewell(GOODBYES);
+    else this.connect();
   }
   /** Ends it for both, for good. */
   stop(): void {
@@ -293,7 +296,10 @@ export class Line {
     if (Date.now() >= this.o.until) return this.end("expired");
     if (this.ws && Date.now() - this.heard > (this.ws.readyState === 0 ? SLOW : silent)) {
       if (this.ever) this.lost();
-      else this.closed(0);
+      else {
+        this.drop(); // browsers open one at a time, so this one could hold up the next
+        this.closed(0);
+      }
     }
   }
   /** A phone's screen came back on, or its network did. */
@@ -325,24 +331,37 @@ export class Line {
     if (why === "stopped" && this.ever) {
       if (!open) this.farewell(GOODBYES);
       // It looked open, but the goodbye may not have arrived.
-      else ws.onclose = (e) => { if (!e.wasClean) this.farewell(GOODBYES); };
+      else ws.onclose = (e) => { if (!this.told(e)) this.farewell(GOODBYES); };
     }
     this.o.onend(why);
+  }
+  /** Does this end of a connection mean that no goodbye is needed any more? The server hangs up
+   * with 1000 only once it has read one. Any other reason may be over in a moment. */
+  private told(e: CloseEvent): boolean {
+    return e.wasClean && ([1000, 4002, 4003, 4006, BLOCKED].includes(e.code) || (e.code === 4001 && !this.peer));
   }
   /** Without a goodbye, the other page would wait for this one until the hour is over.
    * Says nothing else, and hears nothing. */
   private farewell(tries: number): void {
-    if (!this.keys || tries === 0 || Date.now() >= this.o.until) return;
+    if (!this.keys) return void (this.bye = true);
+    if (tries === 0 || Date.now() >= this.o.until) return;
     const { room } = this.keys;
     const ws = this.open();
-    let said = false;
+    const again = (ms: number) => {
+      ws.onopen = ws.onclose = null;
+      clearTimeout(this.retry);
+      this.retry = setTimeout(() => this.farewell(tries - 1), ms);
+    };
+    // A dead connection may not say for minutes that it is over.
+    this.retry = setTimeout(() => { again(0); ws.close(); }, SILENT);
     ws.onopen = () => {
       this.hello(ws, room);
-      ws.send("bye");
-      said = true;
-      ws.close();
+      ws.send("bye"); // closing now would hide whether the server took it
     };
-    ws.onclose = () => { if (!said) this.retry = setTimeout(() => this.farewell(tries - 1), SLOW); };
+    ws.onclose = (e) => {
+      if (this.told(e)) clearTimeout(this.retry);
+      else again(SLOW);
+    };
   }
 }
 
