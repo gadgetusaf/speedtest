@@ -191,6 +191,13 @@ func (v *helpers) join(name, client string, side int, secret string, l *helpLine
 	return m, 0
 }
 
+// ends says when a room's hour is over.
+func (v *helpers) ends(m *helpRoom) time.Time {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return m.made.Add(helpLife)
+}
+
 // place says if there is one more for a room of this client. v.mu must be held.
 func (v *helpers) place(client string, fresh bool, now time.Time) bool {
 	all, mine := 0, 0
@@ -450,7 +457,7 @@ func (a *api) help(w http.ResponseWriter, r *http.Request) {
 	}
 	l.seated = true
 	conn.SetReadDeadline(time.Now().Add(helpIdle))
-	hour := time.AfterFunc(time.Until(m.made.Add(helpLife)), func() { l.end(helpExpired) })
+	hour := time.AfterFunc(time.Until(a.helps.ends(m)), func() { l.end(helpExpired) })
 	defer hour.Stop()
 	bye := false
 	defer func() { a.helps.leave(m, side, l, bye, time.Now()) }()
