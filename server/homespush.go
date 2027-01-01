@@ -177,6 +177,7 @@ func knownPushService(endpoint string) bool {
 }
 
 func (p *pusher) token(service string, now time.Time) (string, error) {
+	now = now.Round(0) // the clock on the wall, as Go's other one stops in sleep and this token's end doesn't
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if t, ok := p.tokens[service]; ok && now.Sub(t.made).Abs() < tokenRenewed {
@@ -302,6 +303,9 @@ func (h *homes) deliver(m message) {
 	if x != nil && len(gone) > 0 {
 		x.Push = slices.DeleteFunc(slices.Clone(x.Push), func(e string) bool { return slices.Contains(gone, e) })
 		changed = true
+	}
+	if x != nil { // who turned messages off meanwhile must not get back into the file
+		again = slices.DeleteFunc(again, func(e string) bool { return !slices.Contains(x.Push, e) })
 	}
 	m.tries++
 	switch {

@@ -46,7 +46,7 @@ const (
 	maxHelpQueue = helpBurst + 4
 	maxHelps     = 50
 	maxHelpsEach = 5    // rooms per client
-	maxHelpRooms = 1000 // with those that are over or empty, until their hour ends
+	maxHelpRooms = 1000 // with those that are over or empty, until their hour ends; older ones don't count
 	helpsPerHour = 30   // new rooms per client
 	helpConns    = 200
 	helpConnsTo  = 10 // per client, which may be both sides and their lost connections
@@ -114,7 +114,14 @@ func newHelpers() *helpers {
 func (v *helpers) sweep(now time.Time) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	maps.DeleteFunc(v.rooms, func(_ string, m *helpRoom) bool { return now.Sub(m.made) >= helpLife })
+	// A page that was offline when the hour ended has to learn that it is over. Its own hour began
+	// when it agreed, which was within this one. Nobody's address is needed for that.
+	maps.DeleteFunc(v.rooms, func(_ string, m *helpRoom) bool {
+		if now.Sub(m.made) >= helpLife {
+			m.client = ""
+		}
+		return now.Sub(m.made) >= 2*helpLife
+	})
 	forget(v.buckets, helpsPerHour, now)
 	forget(v.wide, widePerHour*helpsPerHour, now)
 }
@@ -153,6 +160,12 @@ func (v *helpers) join(name, client string, side int, secret string, l *helpLine
 	}
 	if m != nil && !mine && (m.over || m.seats[side].taken) {
 		return nil, helpUsed
+	}
+	// A room that changes hands counts for its new address, which must have a place for it too.
+	if mine && side == helperSide && client != m.client && m.live(now) {
+		if _, full := v.count(client, m, now); full {
+			return nil, helpBusy
+		}
 	}
 	if mine && !m.seats[side].back.spend(0, now) {
 		m.seats[side].back.frames = 0 // or tries that were refused would keep it out for good
@@ -196,11 +209,12 @@ func (v *helpers) ends(m *helpRoom) time.Time {
 	return m.made.Add(helpLife)
 }
 
-// place says if there is one more for a room of this client. v.mu must be held.
-func (v *helpers) place(client string, fresh bool, now time.Time) bool {
-	all, mine, near, wide := 0, 0, 0, wideOf(client)
+// count returns how many rooms are live, and if this client or its IPv6 /48 has its share of them
+// already. One room can be left out. v.mu must be held.
+func (v *helpers) count(client string, but *helpRoom, now time.Time) (all int, full bool) {
+	mine, near, wide := 0, 0, wideOf(client)
 	for _, o := range v.rooms {
-		if o.live(now) {
+		if o != but && o.live(now) {
 			all++
 			if o.client == client {
 				mine++
@@ -210,7 +224,19 @@ func (v *helpers) place(client string, fresh bool, now time.Time) bool {
 			}
 		}
 	}
-	if all >= maxHelps || mine >= maxHelpsEach || near >= wideTimes*maxHelpsEach || fresh && len(v.rooms) >= maxHelpRooms {
+	return all, mine >= maxHelpsEach || near >= wideTimes*maxHelpsEach
+}
+
+// place says if there is one more for a room of this client. v.mu must be held.
+func (v *helpers) place(client string, fresh bool, now time.Time) bool {
+	all, full := v.count(client, nil, now)
+	kept := 0
+	for _, o := range v.rooms {
+		if now.Sub(o.made) < helpLife {
+			kept++
+		}
+	}
+	if all >= maxHelps || full || fresh && kept >= maxHelpRooms {
 		return false
 	}
 	return !fresh || takeBoth(v.buckets, v.wide, client, helpsPerHour, now) == 0
@@ -254,7 +280,8 @@ type helpLine struct {
 	once sync.Once
 	why  int // read only after over is closed
 	// Until it has a place, pings don't earn it more time. Only for its reader.
-	seated bool
+	seated  bool
+	goodbye bool // the browser's was read, so nothing more comes. Only for its reader, too.
 }
 
 func newHelpLine(conn net.Conn) *helpLine {
@@ -335,11 +362,20 @@ func (a *allowance) spend(bytes int, now time.Time) bool {
 func (l *helpLine) next(in *bufio.Reader, a *allowance) (op byte, data []byte) {
 	for {
 		h, ok := readHead(in)
-		if !ok || l.ended() {
+		if !ok {
 			return 0, nil
 		}
-		if h.op == opClose {
-			return opClose, nil
+		// This may be the answer to our own goodbye. What it holds is read too, or it would pass
+		// for the start of another frame.
+		if h.op == opClose || l.ended() {
+			if h.size <= maxHelpFrame {
+				in.Discard(int(h.size))
+			}
+			if h.op == opClose {
+				l.goodbye = true
+				return opClose, nil
+			}
+			return 0, nil
 		}
 		control := h.op >= opClose
 		if h.size > uint64(maxHelpFrame-len(data)) || control && (h.size > 125 || !h.last) || !a.spend(int(h.size), time.Now()) {
@@ -426,6 +462,9 @@ func (a *api) help(w http.ResponseWriter, r *http.Request) {
 	defer func() {
 		l.end(helpGone)
 		<-written
+		if l.goodbye {
+			return
+		}
 		// Until the browser has answered, for a second at most.
 		rest := bufio.NewReader(io.LimitReader(in, 2*maxHelpFrame))
 		for {

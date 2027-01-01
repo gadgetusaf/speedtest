@@ -48,7 +48,7 @@ func TestPingRangeInTheExport(t *testing.T) {
 		t.Fatal(err, rows)
 	}
 	for _, row := range rows {
-		want := map[string]string{"id": "ping_usual_low_ms ping_usual_high_ms", "new": "11 14.5", "old": " "}[row[0]]
+		want := map[string]string{"\ufeffid": "ping_usual_low_ms ping_usual_high_ms", "new": "11 14.5", "old": " "}[row[0]]
 		if got := strings.Join(row[len(row)-2:], " "); got != want {
 			t.Errorf("%s: %q", row[0], got)
 		}
