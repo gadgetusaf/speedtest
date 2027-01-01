@@ -39,8 +39,9 @@ type asked struct {
 	busy, quiet bool // what the home was doing before; neither if that isn't known
 }
 
-// askedTest tests the line now, within the month's data. The caller holds the turn.
-func (t *tester) askedTest(ctx context.Context) (r speedTest, a asked, err error) {
+// askedTest tests the line now, within the month's data. The caller holds the turn. wasBusy says
+// that the home was using the line a moment ago, which counts if it isn't known for now.
+func (t *tester) askedTest(ctx context.Context, wasBusy bool) (r speedTest, a asked, err error) {
 	now := clock()
 	left, _ := t.left(now)
 	thisMonth, before := month(now), t.used(now)
@@ -70,7 +71,7 @@ func (t *tester) askedTest(ctx context.Context) (r speedTest, a asked, err error
 	if err != nil && testing.Err() != nil && ctx.Err() == nil {
 		err = errors.New("the internet didn't answer any more")
 	}
-	return r, asked{now, end, down, up, known && share > quietShare, known && share <= quietShare}, err
+	return r, asked{now, end, down, up, known && share > quietShare || !known && wasBusy, known && share <= quietShare}, err
 }
 
 // keepAsked keeps the result of askedTest, which tells how fast the line can be and if the
@@ -92,6 +93,17 @@ func (h *homeServer) askLine(w http.ResponseWriter, _ *http.Request) {
 	homeJSON(w, http.StatusAccepted, map[string]string{"id": id})
 }
 
+// lately is when the line was tested for a phone in the last hour, as far as results were kept.
+// Otherwise starting the finder again would start the hour over.
+func lately(tests []speedTest, now time.Time) (begun []time.Time) {
+	for _, r := range tests {
+		if age := now.Sub(r.At.time()); r.Asked && age >= 0 && age < time.Hour {
+			begun = append(begun, r.At.time())
+		}
+	}
+	return begun
+}
+
 func (h *homeServer) beginLine(now time.Time) (id string, no *homeRefusal) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -105,12 +117,13 @@ func (h *homeServer) beginLine(now time.Time) (id string, no *homeRefusal) {
 	if no := h.busy(now); no != nil {
 		return "", no
 	}
-	if h.lines, no = wait(h.lines, lineHourly, now); no != nil {
-		return "", no
-	}
 	if !h.t.b.turn.TryLock() {
 		no := ownTest
 		return "", &no
+	}
+	if h.t.lines, no = wait(h.t.lines, lineHourly, now); no != nil {
+		h.t.b.turn.Unlock()
+		return "", no
 	}
 	h.t.load()
 	if _, ok := h.t.left(clock()); !ok {
@@ -118,14 +131,17 @@ func (h *homeServer) beginLine(now time.Time) (id string, no *homeRefusal) {
 		h.t.b.turn.Unlock()
 		return "", &homeRefusal{Reason: "monthly", RetryAfter: 3600, Text: fmt.Sprintf("%s of %s", used, dataText(float64(h.t.most)/1e6))}
 	}
-	h.lines = append(h.lines, now)
+	h.t.lines = append(h.t.lines, now)
+	// No older than one phone's test can take.
+	age := clock().Sub(h.before.at)
+	wasBusy := h.before.busy && age >= 0 && age < homeLife
 	base := h.base
 	ctx, stop := context.WithCancel(base)
 	l := &lineTest{id: rand.Text(), stop: stop, lineState: lineState{State: "running"}}
 	h.line = l
 	h.jobs.Go(func() {
 		defer stop()
-		r, a, err := h.t.askedTest(ctx)
+		r, a, err := h.t.askedTest(ctx, wasBusy)
 		h.t.b.turn.Unlock()
 		h.mu.Lock()
 		h.last = time.Now()

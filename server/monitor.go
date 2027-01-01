@@ -5,8 +5,11 @@ import (
 	_ "embed"
 	"fmt"
 	"html/template"
+	"net"
 	"net/http"
+	"net/netip"
 	"runtime"
+	"strings"
 	"time"
 
 	"speedtest/version"
@@ -142,6 +145,32 @@ func age(d time.Duration) string {
 	default:
 		return fmt.Sprintf("%d days", m/60/24)
 	}
+}
+
+// ownHealth is the address for Docker's health check, which starts this program a second time and
+// doesn't know with which options the server runs. args is the server's command line as Linux shows
+// it, with a zero byte after each part. Of several -addr the last one counts, as for the server.
+func ownHealth(args string) string {
+	addr, parts := ":8080", strings.Split(strings.TrimSuffix(args, "\x00"), "\x00")
+	for i, part := range parts {
+		name, value, given := strings.Cut(part, "=")
+		if name != "-addr" && name != "--addr" {
+			continue
+		}
+		if given {
+			addr = value
+		} else if i+1 < len(parts) {
+			addr = parts[i+1]
+		}
+	}
+	host, port, err := net.SplitHostPort(cmp.Or(addr, ":80")) // empty is port 80, see listen
+	if err != nil {
+		host, port = "", "8080"
+	}
+	if ip, err := netip.ParseAddr(host); host == "" || err == nil && ip.IsUnspecified() {
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, port) + "/healthz"
 }
 
 // checkHealth is for Docker, whose image has no shell or curl to do it with.

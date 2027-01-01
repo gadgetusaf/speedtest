@@ -159,6 +159,8 @@ func end() error {
 	return nil
 }
 
+func another() string { return "" } // it would use the same folder
+
 // elsewhere says where results are if this user can't see them.
 func elsewhere() error { return nil }
 

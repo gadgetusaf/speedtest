@@ -105,6 +105,9 @@ func end() error {
 	return command("systemctl", "daemon-reload")
 }
 
+// another is the folder of a finder that end doesn't stop, and whose files begin takes along.
+func another() string { return ownDir() }
+
 // ownDir is where the person who used sudo has the results and settings of a finder that ran
 // without admin rights; "" if there are none.
 func ownDir() string {

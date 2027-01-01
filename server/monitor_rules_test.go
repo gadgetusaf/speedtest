@@ -397,6 +397,36 @@ func srvmonitorRulesAnswer(t *testing.T, status string, code int, after time.Dur
 	return body
 }
 
+// Docker's health check must find a server that was told to listen elsewhere.
+func TestRulesOwnHealth_srvmonitor(t *testing.T) {
+	for _, c := range []struct{ args, want string }{
+		{"/speedtest -addr=:8080 -data-dir=/data", "127.0.0.1:8080"},
+		{"/speedtest -addr=:8080 -data-dir=/data -addr=:9000", "127.0.0.1:9000"},
+		{"/speedtest -addr=:8080 --addr 0.0.0.0:9000 -log-days=7", "127.0.0.1:9000"},
+		{"/speedtest -addr=:8080 -addr=[::]:9000", "127.0.0.1:9000"},
+		{"/speedtest -addr=:8080 -addr=192.0.2.7:9000", "192.0.2.7:9000"},
+		{"/speedtest -addr=:8080 -addr=[2001:db8::7]:9000", "[2001:db8::7]:9000"},
+		{"/speedtest -addr=:8080 -addr=", "127.0.0.1:80"},
+		{"/speedtest -addr=:8080 -metrics-addr=:9090", "127.0.0.1:8080"},
+		{"/sbin/docker-init -- /speedtest -addr=:8080 -addr=:9000", "127.0.0.1:9000"},
+		{"/speedtest -addr=:8080 -addr", "127.0.0.1:8080"},
+		{"/speedtest -addr=nonsense", "127.0.0.1:8080"},
+		{"/sbin/init", "127.0.0.1:8080"},
+		{"", "127.0.0.1:8080"},
+	} {
+		if got := ownHealth(strings.ReplaceAll(c.args, " ", "\x00") + "\x00"); got != "http://"+c.want+"/healthz" {
+			t.Errorf("%s: %s", c.args, got)
+		}
+	}
+	docker, err := os.ReadFile("../Dockerfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(docker), `CMD ["/speedtest", "-health=self"]`) {
+		t.Error("the image doesn't look for the server's own address")
+	}
+}
+
 func TestRulesCheckHealth_srvmonitor(t *testing.T) {
 	const url = "http://health.test/healthz"
 	for _, c := range []struct {

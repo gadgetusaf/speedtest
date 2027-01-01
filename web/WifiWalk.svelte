@@ -1,6 +1,7 @@
 <script lang="ts">
   import { hearTests } from "./tabs.ts";
   import { onDestroy, tick, untrack } from "svelte";
+  import { ASK_AGAIN, BLOCKED, blockedText, isBlocked } from "./blocked.ts";
   import { lasted, steady } from "./drops.ts";
   import type { Level } from "./diagnose.ts";
   import { ms } from "./format.ts";
@@ -66,6 +67,8 @@
   let opened = false;
   let tries = 0; // since the last answer
   let tried = 0;
+  let askedWhy = -ASK_AGAIN;
+  let trouble = false; // since the last answer, something else than a block was in the way
   let began = 0;
   let timer: ReturnType<typeof setInterval> | undefined;
   let next: ReturnType<typeof setTimeout> | undefined;
@@ -240,20 +243,40 @@
     ws = s;
     tries++;
     tried = clock();
+    let up = false;
     s.onopen = () => {
       if (s !== ws) return s.close();
+      up = true;
       opened = true;
       ask();
     };
     s.onmessage = () => {
       if (s === ws && asked) heard();
     };
-    s.onclose = () => {
+    s.onclose = (e) => {
       if (s !== ws) return;
       ws = null;
+      if (up && e.code === BLOCKED) return refused();
+      if (!up && opened) void askWhy();
       // Losing the connection is a question without an answer. Before the first one it says nothing.
       if (opened) asked ||= clock();
     };
+  }
+  async function askWhy() {
+    if (clock() - askedWhy < ASK_AGAIN) return;
+    askedWhy = clock();
+    const blocked = await isBlocked();
+    if (!on || paused) return;
+    if (!blocked) trouble = true;
+    else if (ws?.readyState !== WebSocket.OPEN) refused();
+  }
+  /** The site ended it on purpose, which says nothing about the Wi-Fi here. */
+  function refused() {
+    if (!trouble) asked = 0;
+    stop();
+    if (away) return;
+    if (!walk.visits.some((v) => v.waits.length)) forget();
+    problem = blockedText;
   }
   function ask() {
     if (ws?.readyState !== WebSocket.OPEN) return;
@@ -267,6 +290,7 @@
     recent = [...recent, at - asked].slice(-BARS);
     next = setTimeout(ask, Math.max(0, EVERY - (at - asked)));
     asked = tries = 0;
+    trouble = false;
     live = true;
     if (sound) beep();
   }
@@ -375,7 +399,7 @@
   );
   $effect(() => report({
     on: on ? (paused ? "Paused" : "Walking") : "",
-    news: problem ? "It didn't start. Open this to see why" : on ? `Now: ${here}` : away ? "Under way in another tab" : found ? found.verdict.headline : "Walk through your home and find the bad spots",
+    news: problem ? `It ${found ? "stopped" : "didn't start"}. Open this to see why` : on ? `Now: ${here}` : away ? "Under way in another tab" : found ? found.verdict.headline : "Walk through your home and find the bad spots",
     say: problem || (fresh && found ? found.verdict.headline : ""),
   }));
   onDestroy(() => {

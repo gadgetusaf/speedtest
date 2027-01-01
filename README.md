@@ -93,7 +93,7 @@ server doesn't start, and `docker compose logs` says why.
 | In `.env` | Option | Default | What it does |
 |---|---|---|---|
 | `MAX_TESTS` | `-max-tests` | 10 | Tests at the same time. More than the server's connection can carry gives everyone low results. |
-| `TESTS_PER_HOUR` | `-tests-per-hour` | 30 | Tests per visitor (IPv4 address or IPv6 /64) per hour. Also allows only 3 at once each. An IPv6 /48 gets 4 times that an hour, and 6 at once. |
+| `TESTS_PER_HOUR` | `-tests-per-hour` | 30 | Tests per visitor (IPv4 address or IPv6 /64) per hour. Also allows only 3 at once each. An IPv6 /48 gets 4 times that an hour, and 6 at once. Of drop monitors, help sessions and moves to another device it may have twice as many open as one visitor, and start 4 times as many an hour. |
 | `DAILY_GB` | `-daily-gb` | 0 | Stops starting tests after this much data in a UTC day. Without `-data-dir`, restarting resets the count. |
 | `VISITOR_GB` | `-visitor-gb` | a quarter of `DAILY_GB` | The same for each visitor, so that one can't use up everyone's. An IPv6 /48 counts as one visitor here. `0` lifts it. Restarting resets it. |
 | `LONG_TEST` | `-long-test` | false | Offers "Does the speed last?", which tests one way for 60 seconds. Each run moves about 750 MB at 100 Mbps and 7.5 GB at a gigabit, and holds one of `MAX_TESTS` for over a minute. All limits here count it. Set `DAILY_GB` if your traffic costs money. |
@@ -164,7 +164,7 @@ running programs. With `docker run`, your pages need a port and a password:
 | `BIND_IP` | none | `0.0.0.0` | Where the site listens: all of this machine's IPv4 addresses, or `127.0.0.1` for itself only. |
 | `PORT` | none | 8080 | The port on that address. |
 | `IMAGE` | none | `ghcr.io/gadgetusaf/speedtest:latest` | With a commit's full number instead of `latest`, stays on one version, or [goes back](#security-updates). |
-| none | `-addr` | `127.0.0.1:8080`, all addresses in Docker | Where the server listens. |
+| none | `-addr` | `127.0.0.1:8080`, all addresses in Docker | Where the server listens. Docker's health check follows it. |
 | none | `-data-dir` | `/data` in Docker, else none | Folder for all that is [kept over a restart](#what-is-kept). The test log, short links and homes need it. |
 
 ## Before putting it on the internet
@@ -191,6 +191,8 @@ running programs. With `docker run`, your pages need a port and a password:
   need it.
 - It must use HTTP/1.1 towards browsers or let WebSockets through, because HTTP/2
   squeezes the test's five connections into one. The drop monitor and helping someone always need WebSockets.
+- It must pass the `Host` header on unchanged: `proxy_set_header Host $http_host;` in nginx, `ProxyPreserveHost On`
+  in Apache. Otherwise the drop monitor, the Wi-Fi walk, My homes and helping someone fail in some browsers.
 - It must pass data on as it arrives, not store it first.
 - It must add visitors' addresses to `X-Forwarded-For`. Only the last address is read, so a second proxy
   in front, such as Cloudflare, would be mistaken for the visitor.
@@ -346,7 +348,7 @@ until you delete them, at `/names`.
 
 With `ADMIN_PASSWORD` and `STATUS_ADDR` set, `/blocks` on the status page's address blocks an address or range for
 1 to 365 days. The test log isn't needed. Blocked visitors can read the page, but can't run tests, watch for drops,
-move their history, make short links, help someone or use My homes. A drop monitor or help session that is already open ends within about a minute. The privacy policy then says that you may save blocked addresses.
+move their history, make short links, help someone or use My homes. A drop monitor, Wi-Fi walk or help session that is already open ends within about a minute. The page then says that the site ended it on purpose, and counts no dropout. The privacy policy then says that you may save blocked addresses.
 
 - Many homes can share one address, and one block then stops them all.
 - If the proxy doesn't pass on visitors' addresses, everybody looks the same, and one block stops everybody.
@@ -357,9 +359,9 @@ move their history, make short links, help someone or use My homes. A drop monit
 With `LINK_DAYS` set, "Make a short link" under a result gives an address such as
 `https://speedtest.example.com/r/k7f3qw2m`. The server keeps that result and the day the link was made, without a name or address, for
 that many days or until the visitor deletes it, and the policy says so. Nothing but results can be stored.
-Each visitor can make 20 an hour and have 100, and there can be 10,000 at a time. A restart forgets who made which, so the 100 then start again. To delete one for someone, use `/links` on
+Each visitor can make 20 an hour and have 100 (an IPv6 /48: 80 and 200), and there can be 10,000 at a time. A restart forgets who made which, so those then start again. To delete one for someone, use `/links` on
 the status page's address. It also shows how many were made each day, and can delete all of a day, for when somebody fills the
-list. The server's log says once when it is full. The long link still works for ever and stores nothing.
+list. A page that still shows a deleted one goes back to the long link. The server's log says once when it is full. The long link still works for ever and stores nothing.
 
 ### My homes
 
@@ -422,22 +424,26 @@ With Compose, everything is in the Docker volume `data`, which `docker compose d
 | `homes/push-key.json` | this site's key for sending messages to browsers | you delete it; then messages have to be turned on again |
 
 With `docker run`, it is in the volume that you give with `-v speedtest:/data`; without one, it goes with the
-container. To copy the files out:
+container. To copy the files out, into a new folder with the date and time in its name:
 
-    docker compose cp speedtest:/data ./speedtest-backup
+    docker compose cp speedtest:/data "./speedtest-backup-$(date +%Y-%m-%d-%H%M)"
 
-To put a copy back, also on a new server with your `compose.yaml` and `.env`:
+Don't copy into a folder that is already there: the new files would end up in a `data` folder inside it, beside the old
+ones. If your `speedtest-backup` from earlier has a `data` folder in it, that is the newer copy.
+
+To put a copy back, also on a new server with your `compose.yaml` and `.env`, put its folder's name in the second line:
 
     docker compose create && docker compose stop
-    docker run --rm --volumes-from "$(docker compose ps -aq speedtest)" -v "$PWD/speedtest-backup:/from:ro" alpine sh -c 'cp -a /from/. /data/ && chown -R 65532:65532 /data'
+    docker run --rm --volumes-from "$(docker compose ps -aq speedtest)" --mount "type=bind,src=$PWD/speedtest-backup-2027-01-31-0930,dst=/from,readonly" alpine sh -c 'cp -a /from/. /data/ && chown -R 65532:65532 /data'
     docker compose start
 
-With `docker run`, use `docker stop speedtest`, `--volumes-from speedtest` and `docker start speedtest` instead. The
+With `docker run`, use `docker cp`, `docker stop speedtest`, `--volumes-from speedtest` and `docker start speedtest` instead. The
 second command replaces files of the same name and leaves the others. Don't use `docker compose cp` for this: the
 files would belong to another user than the server's, 65532, and then it can't read them and doesn't start.
 
 If the clock looks wrong when the server starts, more than an hour behind the last use of this folder or more than 2 days
-ahead of it, the server says so and deletes nothing old for up to an hour. That also happens after a break of more than 2 days.
+ahead of it, the server says so and deletes nothing old until it has run for an hour. Restarts don't begin that hour
+anew. That also happens after a break of more than 2 days.
 
 The time limits don't reach copies, so delete those yourself. A file with damaged contents is renamed to
 `.damaged`, and the server starts without it.
@@ -474,8 +480,9 @@ On Windows, in PowerShell:
 
 For Windows on an Arm processor, it is `finder-windows-arm64.exe`.
 
-On Linux, `sudo ./finder install` takes along the results, alerts and pairing that you had without `sudo`, but stop that finder first.
-Installing as administrator on Windows does the same.
+On Linux, `sudo ./finder install` takes along the results, alerts and pairing that you had without `sudo`, and says what it
+took. Installing as administrator on Windows does the same. If you started that finder with `./finder run`, stop it first;
+while it runs, nothing is installed.
 
 On Windows, open PowerShell with "Run as administrator" to install it for the computer. It then starts with Windows
 and runs while nobody is logged in, under an account with few rights. `report`, `alert` and the like need such a
@@ -483,7 +490,7 @@ PowerShell too. Installed without admin rights, it only runs while you are logge
 For tests inside your home, install it with `-home`: that also lets your devices through Windows' firewall.
 
 Then `./finder report` prints what it found in the last 30 days (`-days=90` for all), and `./finder export` writes the file to open on the
-page. On Linux both need `sudo`. `uninstall` removes it and keeps the results. Installing
+page. On Linux both need `sudo`. `uninstall` removes it and keeps the results, and says where they are. Installing
 again with a newer download updates it. `./finder version` says which version a download is; the log of an installed one says it at each start. Without options it keeps those from before and shows them. With any option, only
 the ones you give count, and it says what changed or was dropped. `install -fresh` clears them all, and so does `uninstall`.
 Going from an install for yourself to one as administrator on Windows, give them again.
@@ -573,7 +580,8 @@ Discord and Home Assistant; other addresses get plain text:
     docker exec -it finder /finder alert       # with Docker
 
 It asks for the address, sends a test message, and a running finder uses it within a minute.
-Run it again to see what is on, or to change it: pressing Enter keeps the address.
+Run it again to see what is on, or to change it: pressing Enter keeps the address,
+and without `-after` the shortest outage to tell about stays as it was.
 `./finder alert -off` stops the alerts and deletes the address.
 
 - During an outage nothing can be sent, so the message comes when the internet is back. Outages
@@ -658,6 +666,7 @@ in the terminal. Anyone on the same network can reach it while it runs.
   and the finder's downloads
 - `server/cmd/finder/`: the problem finder; `scripts/finder-net.sh` tests it on a small
   simulated network in Docker, and `scripts/finder-build.sh` builds the downloads
+- `scripts/image-tag.sh`: gives an image its commit's number in the weekly run, if it has none yet
 - `scripts/page-starts.sh` and `scripts/finder-image.sh`: try both Docker images before they are published
 - `tests/`: more unit tests, and tests of the page in Chrome
 - `scripts/mutate.mjs FILE`: puts small faults in a file and lists those no test notices

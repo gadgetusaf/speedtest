@@ -139,6 +139,8 @@ class Socket {
   }
 }
 
+// Asking why a connection was refused. Nothing here may reach a real network.
+globalThis.fetch = () => Promise.reject(new TypeError("no network"));
 let copies = 0;
 async function start(t: TestContext, set: Partial<World> = {}): Promise<World> {
   const w = (world = Object.assign(new World(), set));
@@ -746,4 +748,60 @@ test("through dropouts, sleep and pauses it stays one watch that only grows", as
     assert.deepEqual(values, values.toSorted((a, b) => a - b), key);
   }
   assert.equal(w.drops.length, 1);
+});
+
+test("a site that blocks this network ends the watch, without a dropout or another try", async (t) => {
+  const w = await settled(t);
+  w.door = "refuse";
+  const tries = w.sockets.length;
+  w.kill(1008);
+  assert.equal(w.posts.at(-1)!.m.blocked, true, "said at once");
+  const said = w.posts.length;
+  w.run(60_000);
+  assert.deepEqual([w.posts.length, w.sockets.length, w.live.length, w.drops, w.watch.since], [said, tries, 0, [], undefined]);
+});
+
+const BLOCK = () => Promise.resolve(Response.json({ reason: "blocked", retryAfter: 60 }, { status: 403 }));
+/** Life in small steps, as the answer to a plain request comes between them. */
+async function live(w: World, ms: number): Promise<void> {
+  for (let i = 0; i < ms; i += 50) {
+    w.run(50);
+    await new Promise((r) => setImmediate(r));
+  }
+}
+for (const [how, away] of [["a pause", (w: World) => { w.tell("pause"); w.run(30_000); w.tell("resume"); }], ["sleep", (w: World) => w.sleep(HOUR)]] as const)
+  test(`a block that came during ${how} ends the watch without a dropout`, async (t) => {
+    const w = await settled(t);
+    t.mock.method(globalThis, "fetch", BLOCK);
+    w.door = "refuse";
+    w.kill();
+    away(w);
+    await live(w, 10_000);
+    assert.equal(w.posts.at(-1)!.m.blocked, true);
+    const tries = w.sockets.length;
+    assert.ok(tries < 8, `${tries} tries`);
+    await live(w, 20_000);
+    assert.deepEqual([w.sockets.length, w.drops, w.watch.since], [tries, [], undefined]);
+  });
+test("an outage that ends in a block is still a dropout", async (t) => {
+  const w = await settled(t);
+  w.door = "refuse";
+  w.kill();
+  await live(w, 20_000);
+  assert.ok(w.watch.since, "nothing answers");
+  t.mock.method(globalThis, "fetch", BLOCK);
+  await live(w, 5000);
+  assert.equal(w.posts.at(-1)!.m.blocked, true);
+  assert.deepEqual(w.drops.map((d) => d.kind), ["dropout"]);
+});
+test("a server that is only full or restarting isn't taken for a block", async (t) => {
+  const w = await settled(t);
+  t.mock.method(globalThis, "fetch", () => Promise.resolve(new Response("", { status: 426 })));
+  w.door = "refuse";
+  w.kill();
+  await live(w, 10_000);
+  w.door = "open";
+  await live(w, 5000);
+  assert.ok(!w.posts.some((p) => p.m.blocked));
+  assert.deepEqual(w.drops.map((d) => d.kind), ["dropout"]);
 });

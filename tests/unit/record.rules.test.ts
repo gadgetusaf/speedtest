@@ -220,9 +220,9 @@ test("busy ping isn't given by name on a site that can't measure it fairly", () 
 // Spreadsheet export
 
 const HEADER = "time_utc,download_mbps,upload_mbps,ping_ms,jitter_ms,ping_max_ms,ping_spikes,ping_count," +
-  "ping_while_downloading_ms,ping_while_uploading_ms,busy_ping_grade,streaming,video_calls,online_games,name,other_tests_running,ping_usual_low_ms,ping_usual_high_ms,time_local,utc_offset";
-/** A row without the local time at its end, which depends on where this runs. */
-const fixed = (row = "") => row.split(",").slice(0, -2).join();
+  "ping_while_downloading_ms,ping_while_uploading_ms,busy_ping_grade,streaming,video_calls,online_games,name,other_tests_running,ping_usual_low_ms,ping_usual_high_ms,time_local,utc_offset,mobile_data";
+/** A row without its last columns, as the local time there depends on where this runs. */
+const fixed = (row = "") => row.split(",").slice(0, -3).join();
 
 test("an export of no tests is just the column names", () => assert.equal(toCsv([]), `${HEADER}\r\n`));
 

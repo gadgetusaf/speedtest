@@ -183,7 +183,7 @@ test("a crash keeps what was seen, and it can be started again", async () => {
   await p.tell("monitor", { watch: watch(T, 5 * MIN, { drops: dropouts(1), since: T + 4 * MIN }) });
   await crash(p);
   assert.equal(await p.text(STATUS), "The monitor stopped unexpectedly.");
-  assert.deepEqual(await events(p), ["12:01:00 PM | Dropout | 2 s"]);
+  assert.deepEqual(await events(p), ["12:04:00 PM | Dropout | 1 min", "12:01:00 PM | Dropout | 2 s"], "also the one that went on");
   assert.equal(await has(p, "Delete monitor history"), true);
   await p.click("Start watching", ROW);
   // The old session ended without an answer; that says nothing about the new one.
@@ -423,5 +423,31 @@ test("the trend chart follows tests deleted and put back, also under the pointer
   assert.equal(await p.count(`${svg} circle`), 4, "two tests, down and up");
   assert.equal(await tip(), "", "nothing is there any more");
   await p.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1 });
+  await p.close();
+});
+
+test("a phone that ends the hidden page during an outage loses none of it", async () => {
+  const p = await open();
+  await p.click("Start watching", ROW);
+  const now = { watch: watch(T, 10 * MIN, { since: T + 8 * MIN }) };
+  await p.tell("monitor", now);
+  await p.eval(() => { Object.defineProperty(document, "hidden", { value: true, configurable: true }); document.dispatchEvent(new Event("visibilitychange")); });
+  assert.equal(await p.text(STATUS), "No answer right now.", "here it goes on");
+  assert.deepEqual((await p.saved<Watch[]>("speedtest.watches"))[0]!.drops, [dropout(T + 8 * MIN, 2 * MIN)]);
+  await p.tell("monitor", { watch: watch(T, 12 * MIN, { drops: [dropout(T + 8 * MIN, 3 * MIN)] }) });
+  assert.deepEqual(await events(p), ["12:08:00 PM | Dropout | 3 min"]);
+  assert.deepEqual((await p.saved<Watch[]>("speedtest.watches"))[0]!.drops, [dropout(T + 8 * MIN, 3 * MIN)], "once");
+  await p.close();
+});
+
+test("a site that ends the watch on purpose is said in words, and is no dropout", async () => {
+  const p = await open();
+  await p.click("Start watching", ROW);
+  await p.tell("monitor", { watch: watch(T, MIN) });
+  await p.tell("monitor", { watch: watch(T, MIN + SEC), blocked: true });
+  assert.match(await p.text(STATUS), /ended the connection on purpose[\s\S]*from your network/);
+  assert.deepEqual([await ended(p), await has(p, "Start watching")], [[true], true]);
+  const [saved] = await p.saved<Watch[]>("speedtest.watches");
+  assert.deepEqual([saved!.end, saved!.drops], [T + MIN + SEC, []]);
   await p.close();
 });

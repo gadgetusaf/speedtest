@@ -6,6 +6,8 @@ import type { FromMonitor, ToMonitor } from "../../web/monitor.worker.ts";
 // The worker runs here with a fake clock, network and page. All times are ms since it started.
 
 const T0 = 1_800_000_000_000;
+// Asking why a connection was refused. Nothing here may reach a real network.
+globalThis.fetch = () => Promise.reject(new TypeError("no network"));
 let copies = 0;
 
 /** Events come later, never from inside close(), as in browsers. */

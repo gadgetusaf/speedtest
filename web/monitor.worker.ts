@@ -1,11 +1,13 @@
+import { ASK_AGAIN, BLOCKED, isBlocked } from "./blocked.ts";
 import { DropLog, EVERY, steady } from "./drops.ts";
 
 // In a worker, because browsers slow down the timers of pages in the background.
 
 export type ToMonitor = "pause" | "resume" | "stop" | "froze";
 /** `failed` means it never connected at all; `waking`, that nothing has answered since the
- * device slept; `restarting`, since the site said that it restarts. */
-export type FromMonitor = { watch: DropLog["watch"]; failed?: true; waking?: true; restarting?: true };
+ * device slept; `restarting`, since the site said that it restarts. `blocked`: the site
+ * ended it on purpose, and these are the last words. */
+export type FromMonitor = { watch: DropLog["watch"]; failed?: true; waking?: true; restarting?: true; blocked?: true };
 /** The code a server closes with when it stops in an orderly way. Older ones don't. */
 const GOING_AWAY = 1001;
 
@@ -51,12 +53,14 @@ function connect(): void {
     if (log.reply(now, line.late ? null : now - line.asked)) return hangUp();
     line.asked = 0;
     retries = 0;
+    trouble = false;
     // It works, so the others aren't needed.
     for (const l of lines) if (l !== line) l.ws.close();
     lines = [line];
     report();
   };
   line.ws.onclose = (e) => {
+    if (e.code === BLOCKED && line.opened && lines.includes(line)) return refused();
     if (e.code === GOING_AWAY && line.opened && !paused && lines.includes(line)) {
       const now = clock();
       notice(now);
@@ -66,6 +70,7 @@ function connect(): void {
     if (ever && !line.opened && lines.includes(line)) {
       counts = true;
       log.ping(line.made);
+      if (!paused) void askWhy();
     }
     lines = lines.filter((l) => l !== line);
   };
@@ -97,6 +102,32 @@ function hangUp(): void {
   lines = [];
   tries = 0;
   counts = false;
+}
+
+let askedWhy = -ASK_AGAIN;
+let over = false;
+/** Since the last answer, something else than a block was in the way. */
+let trouble = false;
+async function askWhy(): Promise<void> {
+  const now = clock();
+  if (now - askedWhy < ASK_AGAIN) return;
+  askedWhy = now;
+  const blocked = await isBlocked();
+  if (over || paused) return;
+  if (!blocked) trouble = true;
+  // One that got in meanwhile knows better.
+  else if (!lines.some((l) => l.opened)) refused();
+}
+/** Every new try would be refused too, and look like a dropout. */
+function refused(): void {
+  const now = clock();
+  notice(now);
+  over = true;
+  if (!trouble) log.forgive();
+  clearInterval(timer);
+  hangUp();
+  log.stop(now);
+  send({ watch: log.watch, blocked: true });
 }
 
 let next = 0;
@@ -151,6 +182,7 @@ onmessage = (e: MessageEvent<ToMonitor>) => {
     hangUp();
   } else if (e.data === "stop") log.resume(now);
   if (e.data === "stop") {
+    over = true;
     clearInterval(timer);
     log.stop(now);
   }

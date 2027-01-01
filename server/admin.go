@@ -40,7 +40,7 @@ const (
 var adminHTML string
 var adminPages = template.Must(template.New("admin").Funcs(template.FuncMap{
 	"size": smallSize, "lasted": lasted, "browser": browserName, "num": num, "when": func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04:05") },
-	"curve": curveLine, "reason": func(s string) string { return refusalNames[s] },
+	"curve": curveLine, "half": func(v float64) float64 { return v / 2 }, "reason": func(s string) string { return refusalNames[s] },
 	"ending": func(s string) string { return endings[s] }, "mood": mood,
 }).Parse(adminHTML))
 
@@ -541,7 +541,7 @@ func (a *admin) list(w http.ResponseWriter, r *http.Request) {
 	}
 	pages := min(max(1, (total+perPage-1)/perPage), maxPages)
 	v := map[string]any{
-		"F": f, "Hint": a.hint(f), "Counted": len(down), "Rows": shown, "Total": total, "Finished": finished, "Visitors": len(visitors), "Addresses": addresses, "Form": a.log.form, "Older": a.log.olderDay(), "Kept": a.log.period(),
+		"F": f, "Hint": a.hint(f), "Counted": len(down), "Rows": shown, "Total": total, "Finished": finished, "Visitors": len(visitors), "Addresses": addresses, "Form": a.log.form, "OlderDay": a.log.olderDay(), "Kept": a.log.period(),
 		"Down": median(down), "Up": median(up), "Ping": median(ping), "Page": page,
 		"Pages": pages, "Spans": a.spans("/tests", f.query(), f, time.Now()),
 		"More": f.Browser != "" || f.End != "" || f.Slower != "", "CanDelete": f.Address != "" && len(f.named) == 0,
@@ -647,9 +647,10 @@ func (a *admin) one(w http.ResponseWriter, r *http.Request) {
 	case !ok:
 		a.problem(w, http.StatusNotFound, "There is no such record. It may have been deleted, as all are after "+a.log.period()+" at the latest, or the disk had no room for it.")
 	default:
-		top := 0.0
+		top, points := 0.0, 0
 		if x.Result != nil {
 			for _, c := range [][]float64{x.Result.DownloadCurve, x.Result.UploadCurve} {
+				points = max(points, len(c))
 				for _, v := range c {
 					top = max(top, v)
 				}
@@ -661,7 +662,7 @@ func (a *admin) one(w http.ResponseWriter, r *http.Request) {
 		if named.Name != "" && named.Range != readNetwork(x.Address) {
 			owns, whole = named.Range.String(), named.Range.String()
 		}
-		a.show(w, http.StatusOK, "one", map[string]any{"R": x, "Top": top, "Doubtful": x.Doubtful(), "Named": named.Name, "Owns": owns, "Whole": whole, "Note": a.names.note(x.ID), "Done": doneText(r)})
+		a.show(w, http.StatusOK, "one", map[string]any{"R": x, "Top": top, "Over": curveSeconds(points), "Doubtful": x.Doubtful(), "Named": named.Name, "Owns": owns, "Whole": whole, "Note": a.names.note(x.ID), "Done": doneText(r)})
 	}
 }
 
@@ -972,7 +973,7 @@ func (a *admin) listHomes(w http.ResponseWriter, r *http.Request) { a.showHomes(
 
 func (a *admin) showHomes(w http.ResponseWriter, code, done string) {
 	h := a.homes
-	a.show(w, http.StatusOK, "homes", map[string]any{"Homes": h.list(h.clock()), "Most": h.most, "Open": len(h.invites.now()), "Code": code, "Done": done,
+	a.show(w, http.StatusOK, "homes", map[string]any{"Homes": h.list(h.clock()), "Most": h.most, "Open": h.invited(h.clock()), "Code": code, "Done": done,
 		"Damaged": h.damaged, "Messages": h.push != nil})
 }
 
@@ -1055,11 +1056,15 @@ func lasted(seconds float64) string {
 	return fmt.Sprintf("%d h %d min", m/60, m%60)
 }
 
-// curveLine is the points of a line in a chart of 720 by 120, over 10 seconds.
-func curveLine(points []float64, top float64) string {
+// curveSeconds is how long a chart of curves with so many points has to be. Slow answers make a
+// test go on past the usual 10 seconds.
+func curveSeconds(points int) float64 { return max(10, float64(points-1)*0.5) }
+
+// curveLine is the points of a line in a chart of 720 by 120, over so many seconds.
+func curveLine(points []float64, top, over float64) string {
 	var b strings.Builder
 	for i, v := range points {
-		x := min(float64(i)*0.5/10, 1) * chartWidth
+		x := float64(i) * 0.5 / over * chartWidth
 		fmt.Fprintf(&b, "%.1f,%.1f ", x, chartHeight*(1-v/max(top, 1e-9)))
 	}
 	return strings.TrimSpace(b.String())

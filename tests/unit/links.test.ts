@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { deleteLink, linkFor, loadLinks, makeLink } from "../../web/links.ts";
+import { deleteLink, dropGone, linkFor, loadLinks, makeLink } from "../../web/links.ts";
 import { type Entry, encode } from "../../web/record.ts";
 import { refusalText } from "../../web/format.ts";
 
@@ -55,4 +55,21 @@ test("damaged and expired links are left out", () => {
 
 test("a blocked visitor is told so, without a waiting time", () => {
   assert.equal(refusalText({ reason: "blocked", retryAfter: 9e6 }), "This site doesn't accept tests from your network. Its privacy policy says whom to ask.");
+});
+
+test("a link that the site no longer has is forgotten, and only then", async () => {
+  const store = box();
+  server(201, { code: "k7f3qw2m", key: "secret", until });
+  const made = await makeLink(store, entry);
+  for (const status of [403, 404, 500, 503]) {
+    const calls = server(status);
+    assert.equal(await dropGone(store, made), false, `${status}`);
+    assert.equal(calls[0]!.o.headers, undefined, "the key would delete it");
+  }
+  globalThis.fetch = (() => Promise.reject(new TypeError("offline"))) as typeof fetch;
+  assert.equal(await dropGone(store, made), false);
+  assert.deepEqual(linkFor(store, entry), made);
+  server(204);
+  assert.equal(await dropGone(store, made), true);
+  assert.equal(linkFor(store, entry), undefined);
 });

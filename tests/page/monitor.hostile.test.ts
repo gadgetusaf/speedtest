@@ -170,8 +170,8 @@ describe("the monitor and the chart, given bad data", { concurrency: 6 }, () => 
       const now = session(T + 2 * HOUR, MIN, [], { since: T + 2 * HOUR + 1 });
       await p.tell("monitor", { watch: now });
       assert.equal((await read(p)).status, "No answer right now.");
-      // An open dropout is only true while watching, so it isn't saved either.
-      assert.deepEqual(await p.saved(KEY), [session(T + 2 * HOUR, MIN), session(T, HOUR, [dropout(T + MIN, 5000)])]);
+      // An open dropout is saved as one that ended here, in case the page never gets to say more.
+      assert.deepEqual(await p.saved(KEY), [session(T + 2 * HOUR, MIN, [dropout(T + 2 * HOUR + 1, MIN - 1)]), session(T, HOUR, [dropout(T + MIN, 5000)])]);
     });
   });
 

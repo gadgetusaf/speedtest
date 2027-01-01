@@ -17,10 +17,12 @@ export const STEPS = ["One download alone", "Several at once", "One download aga
 /** The most it will use, in GB, if no step is faster than the last test. */
 export const singleGB = (download: number) => (download * SECONDS) / 8 / 1000;
 
-/** `found` is null if all transfers have to share one connection. */
-export function singleVerdict(found: Single | null): { headline: string; notes: string[] } {
+/** `found` is null if all transfers have to share one connection. `hidden`: the page was in
+ * the background for a part of it. */
+export function singleVerdict(found: Single | null, hidden = false): { headline: string; notes: string[] } {
   if (!found) return { headline: "This can't be compared here.", notes: ["This site's setup puts all downloads on one connection, so several at once are no different from one."] };
   if (found.crowded) return { headline: "This site's server was busy, so there's no clear answer yet.", notes: ["Other people's tests ran at the same time, which can slow yours. Try again in a few minutes."] };
+  if (hidden) return { headline: "This page was in the background, so there's no clear answer yet.", notes: ["Browsers slow down pages that aren't in front. Keep this page open until it's done, and try again."] };
   const { first, all, again } = found;
   const [low, high] = [Math.min(first, again), Math.max(first, again)];
   const one = (first + again) / 2;

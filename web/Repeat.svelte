@@ -1,7 +1,7 @@
 <script lang="ts">
   import { once } from "./twice.ts";
   import { keepAwake } from "./awake.ts";
-  import { alone, type Crowded } from "./crowded.ts";
+  import { alone, atHome, type Crowded } from "./crowded.ts";
   import { askPermission, isSlow, notifySlow, type Permission, suggestLimit } from "./alerts.ts";
   import type { Entry } from "./record.ts";
   import { speed } from "./format.ts";
@@ -13,6 +13,7 @@
     /** Newest first: to estimate data use and suggest a limit. */
     recent: Entry[];
     crowded: Crowded;
+    mobile?: Crowded;
     plan: Plan;
     running: boolean;
     /** Something else is using the connection. */
@@ -24,13 +25,19 @@
     stopped: string;
     report: (s: State) => void;
   }
-  let { recent, crowded, plan, running, blocked, run, active = $bindable(), stopped = $bindable(), report }: Props = $props();
+  let { recent, crowded, mobile, plan, running, blocked, run, active = $bindable(), stopped = $bindable(), report }: Props = $props();
 
   const last = $derived(recent[0]?.result);
   let alerting = $state(false);
   /** What the person typed; until then, a suggestion. */
   let chosen = $state<number | null>(null);
-  const limit = $derived(chosen ?? suggestLimit(alone(recent, crowded).slice(0, 10).map((e) => e.result), plan));
+  // What is usual at home doesn't come from mobile data, but for some that is all they have.
+  const usual = $derived.by(() => {
+    const es = alone(recent, crowded);
+    const home = atHome(es, mobile);
+    return home.length ? home : es;
+  });
+  const limit = $derived(chosen ?? suggestLimit(usual.slice(0, 10).map((e) => e.result), plan));
   let permission = $state<Permission | null>(null);
   let slow = $state.raw<Entry[]>([]);
 

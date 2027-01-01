@@ -1,6 +1,6 @@
 import { FailedError, type Half, LoadError, RefusedError, type Result } from "../engine/index.ts";
 import { median } from "../engine/stats.ts";
-import { alone, surest } from "./crowded.ts";
+import { alone, atHome, surest } from "./crowded.ts";
 import { diagnose, distant, fair, heldUp, unsteady } from "./diagnose.ts";
 import { type Go, guide, type Known } from "./guide.ts";
 import { type FromHome, fromHash } from "./home/back.ts";
@@ -148,7 +148,7 @@ function slow(...of: Parameters<typeof slowOnly>): OneAnswer {
 function slowOnly(e: Entry, keys: Key[], k: Evidence, home: FromHome | null, wifi: KeptCheck | null, now: number): OneAnswer {
   const r = e.result;
   const kind = "problem";
-  const others = surest(alone(within(k.entries, DAYS, now), k.crowded).filter((x) => x.at !== e.at), k.unsure);
+  const others = surest(alone(within(atHome(k.entries, k.mobile), DAYS, now), k.crowded).filter((x) => x.at !== e.at), k.unsure);
   // A named test is about one place, and only tests of that name tell what is usual there.
   const alike = e.name ? others.filter((x) => x.name === e.name) : others;
   const usual = (es: Entry[], key: Key) => median(es.map((x) => x.result[key]));

@@ -98,42 +98,40 @@ func (m *helpRoom) live(now time.Time) bool {
 }
 
 type helpers struct {
-	mu      sync.Mutex
-	rooms   map[string]*helpRoom
-	buckets map[string]bucket
-	conns   int
-	connsBy map[string]int
+	mu        sync.Mutex
+	rooms     map[string]*helpRoom
+	buckets   map[string]bucket
+	conns     int
+	connsBy   map[string]int    // by client
+	connsNear map[string]int    // by IPv6 /48
+	wide      map[string]bucket // by IPv6 /48
 }
 
 func newHelpers() *helpers {
-	return &helpers{rooms: map[string]*helpRoom{}, buckets: map[string]bucket{}, connsBy: map[string]int{}}
+	return &helpers{rooms: map[string]*helpRoom{}, buckets: map[string]bucket{}, connsBy: map[string]int{}, connsNear: map[string]int{}, wide: map[string]bucket{}}
 }
 
 func (v *helpers) sweep(now time.Time) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	maps.DeleteFunc(v.rooms, func(_ string, m *helpRoom) bool { return now.Sub(m.made) >= helpLife })
-	maps.DeleteFunc(v.buckets, func(c string, _ bucket) bool {
-		return refill(v.buckets, c, helpsPerHour, now).tokens >= helpsPerHour
-	})
+	forget(v.buckets, helpsPerHour, now)
+	forget(v.wide, widePerHour*helpsPerHour, now)
 }
 
 // open counts a connection, or refuses it.
 func (v *helpers) open(client string) (release func(), ok bool) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if v.conns >= helpConns || v.connsBy[client] >= helpConnsTo {
+	if v.conns >= helpConns || !hold(v.connsBy, v.connsNear, client, helpConnsTo) {
 		return nil, false
 	}
 	v.conns++
-	v.connsBy[client]++
 	return func() {
 		v.mu.Lock()
 		defer v.mu.Unlock()
 		v.conns--
-		if v.connsBy[client]--; v.connsBy[client] == 0 {
-			delete(v.connsBy, client)
-		}
+		letGo(v.connsBy, v.connsNear, client)
 	}, true
 }
 
@@ -200,27 +198,22 @@ func (v *helpers) ends(m *helpRoom) time.Time {
 
 // place says if there is one more for a room of this client. v.mu must be held.
 func (v *helpers) place(client string, fresh bool, now time.Time) bool {
-	all, mine := 0, 0
+	all, mine, near, wide := 0, 0, 0, wideOf(client)
 	for _, o := range v.rooms {
 		if o.live(now) {
 			all++
 			if o.client == client {
 				mine++
 			}
+			if wide != "" && wideOf(o.client) == wide {
+				near++
+			}
 		}
 	}
-	if all >= maxHelps || mine >= maxHelpsEach || fresh && len(v.rooms) >= maxHelpRooms {
+	if all >= maxHelps || mine >= maxHelpsEach || near >= wideTimes*maxHelpsEach || fresh && len(v.rooms) >= maxHelpRooms {
 		return false
 	}
-	if fresh {
-		b := refill(v.buckets, client, helpsPerHour, now)
-		if b.tokens < 1-1e-6 {
-			return false
-		}
-		b.tokens--
-		v.buckets[client] = b
-	}
-	return true
+	return !fresh || takeBoth(v.buckets, v.wide, client, helpsPerHour, now) == 0
 }
 
 // leave frees the line but not the place, unless the page said goodbye: that is for good.

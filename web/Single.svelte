@@ -10,6 +10,8 @@
     download: number;
     /** What was found since that test: undefined if nothing yet, null if it can't be compared here. */
     found: Single | null | undefined;
+    /** The page was in the background for a part of it. */
+    hidden?: boolean;
     /** What it is doing now; null if it isn't running. */
     step: SingleStep["step"] | 0 | null;
     /** Mbps now. */
@@ -21,12 +23,12 @@
     run: () => void;
     stop: () => void;
   }
-  let { download, found, step, value, problem, busy, run, stop }: Props = $props();
+  let { download, found, hidden = false, step, value, problem, busy, run, stop }: Props = $props();
 
-  const verdict = $derived(found === undefined ? null : singleVerdict(found));
+  const verdict = $derived(found === undefined ? null : singleVerdict(found, hidden));
   /** The three downloads, side by side. The words below say the same. */
   const bars = $derived.by(() => {
-    if (!found || found.crowded) return [];
+    if (!found || found.crowded || hidden) return [];
     const all = [found.first, found.all, found.again];
     const best = Math.max(...all);
     return all.map((v, i) => ({ name: STEPS[i]!, text: `${least(v, "download")} Mbps`, share: best > 0 ? (v / best) * 100 : 0 }));

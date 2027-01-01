@@ -2,7 +2,7 @@
   import { once } from "./twice.ts";
   import { tick } from "svelte";
   import { download } from "./card.ts";
-  import { alone, type Crowded } from "./crowded.ts";
+  import { alone, atHome, type Crowded } from "./crowded.ts";
   import Compare from "./Compare.svelte";
   import { diagnose } from "./diagnose.ts";
   import { MAX_FILE } from "./backup.ts";
@@ -18,6 +18,8 @@
     /** `at` of the entry on screen, if it is in the list. */
     current: number | null;
     crowded: Crowded;
+    /** Tests on mobile data. */
+    mobile?: Crowded;
     onchange: (entries: Entry[]) => void;
     backup: () => string;
     /** Adds a backup and says what happened. `undo` takes back what was added, and returns a
@@ -26,7 +28,7 @@
     /** Someone picked this test from the list. */
     onpick: (hash: string) => void;
   }
-  let { entries, current, crowded, onchange, backup, onrestore, onpick }: Props = $props();
+  let { entries, current, crowded, mobile = new Set<number>(), onchange, backup, onrestore, onpick }: Props = $props();
 
   const FIRST = 10;
   const MORE = 100;
@@ -34,12 +36,17 @@
   let removed = $state.raw<Entry[]>([]);
   const rows = $derived(entries.slice(0, shown).map((e) => ({ ...e, busy: diagnose(e.result).busy })));
 
-  // A place tested while the server was busy isn't a slow place.
-  const groups = $derived(byName(alone(entries, crowded)));
-  const left = $derived(groups.length ? entries.filter((e) => e.name && crowded.has(e.at)).length : 0);
-  /** What is usual here, without tests slowed by others on the server. */
+  // A place tested while the server was busy isn't a slow place, and neither is one on mobile data.
+  const groups = $derived(byName(atHome(alone(entries, crowded), mobile)));
+  const left = $derived(groups.length ? entries.filter((e) => e.name && (crowded.has(e.at) || mobile.has(e.at))).length : 0);
+  /** Why, as far as it is so. */
+  const why = $derived([entries.some((e) => e.name && crowded.has(e.at)) && "while others were testing", entries.some((e) => e.name && mobile.has(e.at)) && "on mobile data"].filter(Boolean).join(" or "));
+  /** What is usual here, without tests slowed by others on the server, and without those on
+   * mobile data unless there are no others. */
   const usual = $derived.by(() => {
-    const es = alone(entries, crowded);
+    const all = alone(entries, crowded);
+    const home = atHome(all, mobile);
+    const es = home.length ? home : all;
     if (es.length < 2) return [];
     const line = (name: string, unit: string, v: number[], show: (n: number) => string, plain = show) =>
       ({ name, unit, value: show(median(v)), range: `${plain(Math.min(...v))} to ${plain(Math.max(...v))}` });
@@ -110,7 +117,7 @@
   }
   const saveBackup = () => download(new Blob([backup()], { type: "application/json" }), `speed-tests-backup-${fileStamp(Date.now())}.json`);
   // It starts with a mark that tells Excel the names are in UTF-8.
-  const exportCsv = () => download(new Blob(["\uFEFF", toCsv(entries, crowded)], { type: "text/csv" }), `speed-tests-${fileStamp(Date.now())}.csv`);
+  const exportCsv = () => download(new Blob(["\uFEFF", toCsv(entries, crowded, mobile)], { type: "text/csv" }), `speed-tests-${fileStamp(Date.now())}.csv`);
 </script>
 
 {#if usual.length > 0}
@@ -135,7 +142,7 @@
       {/each}
     </tbody>
   </table></div>
-  {#if left}<p class="note">{left} {left === 1 ? "test" : "tests"} made while others were testing {left === 1 ? "is" : "are"} left out here.</p>{/if}
+  {#if left}<p class="note">{left} {left === 1 ? "test" : "tests"} made {why} {left === 1 ? "is" : "are"} left out here.</p>{/if}
   <h3>All tests</h3>
 {/if}
 
@@ -151,7 +158,7 @@
     <tbody>
       {#each rows as e (e.at)}
         <tr class={{ current: e.at === current }}>
-          <th scope="row"><a data-at={e.at} href={toHash(e)} onclick={(c) => { if (!c.metaKey && !c.ctrlKey && !c.shiftKey && !c.altKey) onpick(toHash(e)); }} aria-current={e.at === current ? "true" : undefined}>{dateTime(e.at)}</a>{#if e.name}<span class="name">{e.name}</span>{/if}{#if crowded.has(e.at)}<span class="name">Other tests were running</span>{/if}</th>
+          <th scope="row"><a data-at={e.at} href={toHash(e)} onclick={(c) => { if (!c.metaKey && !c.ctrlKey && !c.shiftKey && !c.altKey) onpick(toHash(e)); }} aria-current={e.at === current ? "true" : undefined}>{dateTime(e.at)}</a>{#if e.name}<span class="name">{e.name}</span>{/if}{#if crowded.has(e.at)}<span class="name">Other tests were running</span>{/if}{#if mobile.has(e.at)}<span class="name">On mobile data</span>{/if}</th>
           <td>{speed(e.result.download)}</td>
           <td>{speed(e.result.upload)}</td>
           <td class="wide">{ms(e.result.ping.median)}</td>

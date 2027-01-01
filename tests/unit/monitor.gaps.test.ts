@@ -4,6 +4,8 @@ import { test, type TestContext } from "node:test";
 import { cutOff, DropLog, type Watch } from "../../web/drops.ts";
 
 const T = 1_800_000_000_000;
+// Asking why a connection was refused. Nothing here may reach a real network.
+globalThis.fetch = () => Promise.reject(new TypeError("no network"));
 let copies = 0;
 
 interface Sock { made: number; opened: boolean; closed: boolean; onopen?: () => void; onmessage?: () => void; onclose?: (e: { code: number }) => void }

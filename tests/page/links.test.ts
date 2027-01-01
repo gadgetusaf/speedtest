@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { encode, toHash } from "../../web/record.ts";
-import { browser } from "./browser.ts";
+import { browser, type Page } from "./browser.ts";
 import { entry, history } from "./samples.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "speedtest-links-"));
@@ -19,6 +19,16 @@ after(async () => {
   await Promise.all([on?.close(), off?.close()]);
   rmSync(dir, { recursive: true, force: true });
 });
+/** Asking about a link that is still there is refused, which Chrome notes as an error. */
+function close(p: Page) {
+  p.errors = p.errors.filter((e) => !/status of 403 .*\/api\/links\//.test(e));
+  return p.close();
+}
+/** One that the site really has. */
+async function made() {
+  const res = await fetch(`${on.base}/api/links`, { method: "POST", body: encode(mine) });
+  return { data: encode(mine), ...((await res.json()) as { code: string; key: string; until: number }) };
+}
 const mine = entry(Date.UTC(2026, 11, 1), { download: 321 }, "Kitchen");
 
 test("a short link opens the result for someone else until it is deleted", async () => {
@@ -41,7 +51,7 @@ test("a short link opens the result for someone else until it is deleted", async
 
   const late = await on.page({ path: link.slice(on.base.length) });
   await late.until(() => document.body.innerText.includes("That short link has expired or was deleted."));
-  await Promise.all([p.close(), other.close(), late.close()]);
+  await Promise.all([close(p), other.close(), late.close()]);
 });
 
 test("a site without short links doesn't offer them", async () => {
@@ -51,7 +61,7 @@ test("a site without short links doesn't offer them", async () => {
 });
 
 test("a short link deleted or made in another tab is known here at once", async () => {
-  const kept = { data: encode(mine), code: "k7f3qw2m", key: "k", until: Date.now() + 1e8 };
+  const kept = await made();
   const p = await on.page({ path: `/${toHash(mine)}`, storage: { "speedtest.links": [kept] } });
   const has = (name: string) => p.until((n) => [...document.querySelectorAll(".meter button")].some((b) => b.textContent === n), name);
   const otherTab = (links: unknown[]) => p.eval((newValue) => {
@@ -66,11 +76,11 @@ test("a short link deleted or made in another tab is known here at once", async 
   await otherTab([kept]);
   await has("Delete short link");
   assert.match(await p.text(".meter"), /Your short link works until/);
-  await p.close();
+  await close(p);
 });
 
 test("a short link whose time ended while the page was open isn't copied", async () => {
-  const kept = { data: encode(mine), code: "k7f3qw2m", key: "k", until: Date.now() + 60_000 };
+  const kept = { ...(await made()), until: Date.now() + 60_000 };
   const p = await on.page({
     path: `/${toHash(mine)}`, storage: { "speedtest.links": [kept] },
     before: `window.copied = []; Object.defineProperty(navigator, "clipboard", { value: { writeText: async (t) => void window.copied.push(t) } });`,
@@ -78,6 +88,25 @@ test("a short link whose time ended while the page was open isn't copied", async
   await p.click("Copy link");
   await p.skew(120_000);
   await p.click("Copy link");
-  assert.deepEqual(await p.eval("window.copied"), [`${on.base}/r/k7f3qw2m`, `${on.base}/${toHash(mine)}`]);
-  await p.close();
+  assert.deepEqual(await p.eval("window.copied"), [`${on.base}/r/${kept.code}`, `${on.base}/${toHash(mine)}`]);
+  await close(p);
+});
+
+test("a short link that the site's owner deleted isn't shown or copied", async () => {
+  const kept = await made();
+  const p = await on.page({
+    path: `/${toHash(mine)}`, storage: { "speedtest.links": [kept] },
+    before: `window.copied = []; Object.defineProperty(navigator, "clipboard", { value: { writeText: async (t) => void window.copied.push(t) } });`,
+  });
+  await p.settle();
+  assert.match(await p.text(".meter"), /Your short link works until/);
+  await fetch(`${on.base}/api/links/${kept.code}`, { method: "DELETE", headers: { "X-Link-Key": kept.key } });
+  await p.reload();
+  await p.until(() => document.querySelector(".meter")!.textContent!.includes("This site has deleted your short link"));
+  assert.deepEqual(await p.saved("speedtest.links"), []);
+  await p.click("Copy link");
+  assert.deepEqual(await p.eval("window.copied"), [`${on.base}/${toHash(mine)}`]);
+  await p.click("Make a short link");
+  await p.until(() => document.querySelector(".meter")!.textContent!.includes("Delete short link"));
+  await close(p);
 });

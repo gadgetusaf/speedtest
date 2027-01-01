@@ -317,7 +317,7 @@ func (h *homes) deliver(m message) {
 	default:
 		again = nil // delivered, or given up
 	}
-	if x != nil && x.Told && m.gone && m.news == x.news && !slices.Equal(x.Waiting, again) {
+	if x != nil && x.Told == m.gone && m.news == x.news && !slices.Equal(x.Waiting, again) {
 		x.Waiting, changed = slices.Clone(again), true
 	}
 	h.mu.Unlock()

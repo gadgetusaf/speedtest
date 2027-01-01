@@ -186,7 +186,7 @@ func TestQueuesOfOtherFinders(t *testing.T) {
 	}
 	good := fmt.Sprintf(`{"since":%d,"down":30,"up":20,"usualDown":100,"usualUp":20}`, now)
 	for slow, kept := range map[string]bool{
-		good: true, "null": false, `{"since":-5}`: false, strings.Replace(good, "30", "-30", 1): false, strings.Replace(good, "}", `,"back":9}`, 1): false,
+		good: true, "null": false, `{"since":-5}`: false, strings.Replace(good, `"down":30`, `"down":-30`, 1): false, strings.Replace(good, "}", `,"back":9}`, 1): false,
 	} {
 		dir := t.TempDir()
 		alertsOn(t, dir, alertSettings{After: two, Slow: true})
@@ -224,7 +224,7 @@ func TestTurningSlowAlertsOn(t *testing.T) {
 	dir := t.TempDir()
 	set := func(in string) string {
 		var out bytes.Buffer
-		if err := setUpAlerts(t.Context(), dir, alertAfter, strings.NewReader(in), &out); err != nil {
+		if err := setUpAlerts(t.Context(), dir, nil, strings.NewReader(in), &out); err != nil {
 			fmt.Fprint(&out, "error: ", err)
 		}
 		return out.String()

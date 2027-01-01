@@ -24,7 +24,11 @@ export function surest(es: Entry[], u: Unsure = SURE): Entry[] {
 /** Both kinds apart, the sure ones first. To compare times, only tests of one kind will do. */
 export const kinds = (es: Entry[], u: Unsure = SURE): Entry[][] => [es.filter((e) => !isUnsure(e.at, u)), es.filter((e) => isUnsure(e.at, u))];
 
-export type MarkName = "crowded" | keyof Unsure;
+/** Tests on mobile data, as the browser or the person said. They say nothing about the home's
+ * plan, provider or Wi-Fi, so unlike those above they never stand in for better ones. */
+export const atHome = (es: Entry[], mobile: Crowded = new Set()) => (mobile.size ? es.filter((e) => !mobile.has(e.at)) : es);
+
+export type MarkName = "crowded" | "mobile" | keyof Unsure;
 const KEY = (name: MarkName) => `speedtest.${name}`;
 type Store = Pick<Storage, "getItem" | "setItem">;
 

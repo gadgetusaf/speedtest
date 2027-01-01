@@ -2,6 +2,7 @@
   import { hearTests } from "./tabs.ts";
   import { onDestroy, tick } from "svelte";
   import { keepAwake } from "./awake.ts";
+  import { blockedText } from "./blocked.ts";
   import { dateTime } from "./format.ts";
   import { AFTER, cutOff, frozeCount, frozeText, lasted, MAX_WATCHES, seenAt, type Watch, watchText, worthSaving } from "./drops.ts";
   import { type Found, realOutages } from "./finder.ts";
@@ -65,7 +66,7 @@
     let loaded = false;
     const w = new Worker(new URL("./monitor.worker.ts", import.meta.url), { type: "module" });
     w.onmessage = (e: MessageEvent<FromMonitor>) => {
-      const { watch, failed } = e.data;
+      const { watch, failed, blocked } = e.data;
       loaded = true;
       if (failed) {
         problem = "Couldn't connect to the monitor. The server may be full or restarting, or something is blocking WebSockets. Try again in a minute.";
@@ -75,11 +76,17 @@
       }
       // The same watch each time, only longer.
       if (watch.pings > 0) {
-        const save = worker !== w || worthSaving(kept, watch); // always its last words
+        const save = worker !== w || blocked || worthSaving(kept, watch); // always its last words
         if (save) kept = watch;
         onchange([watch, ...watches.filter((w) => w.start !== watch.start)], save);
       }
       if (worker !== w) return; // last words, maybe with another one running already
+      if (blocked) {
+        problem = blockedText;
+        w.terminate();
+        worker = null;
+        return;
+      }
       waking = e.data.waking === true;
       restarting = e.data.restarting === true;
       mute = watch.pings === 0 && watch.since !== undefined && watch.end - watch.since > 10_000;
@@ -90,7 +97,7 @@
       }
     };
     w.onerror = () => {
-      save();
+      if (live && shown) onchange([cutOff(shown), ...watches.slice(1)], true); // nothing will end its dropout now
       problem = loaded ? "The monitor stopped unexpectedly." : "The monitor couldn't start. The site may have been updated since you opened it, so reload the page and try again.";
       w.terminate(); // an error alone doesn't end it
       worker = null;
@@ -123,13 +130,14 @@
   });
   // A speed test in another tab fills the same connection, so tabs tell each other.
   $effect(() => (worker ? hearTests((on) => (elsewhere = on)) : undefined));
+  // A new copy, or what was saved last would count as newer, which doesn't know that a dropout goes on.
   function save() {
-    if (live) onchange(watches, true);
+    if (live && shown) onchange([{ ...shown }, ...watches.slice(1)], true);
   }
   /** The page may be closed because nothing loads any more. */
   function leave() {
     kept = undefined; // if Back brings the page back, the dropout may go on
-    if (live && shown) onchange([since === undefined ? shown : cutOff(shown), ...watches.slice(1)], true);
+    save();
   }
   $effect(() => {
     if (!worker) return;

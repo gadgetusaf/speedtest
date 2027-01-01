@@ -49,7 +49,9 @@ type links struct {
 	days    int
 	mu      sync.Mutex
 	buckets map[string]bucket // by visitor; in memory only
+	wide    map[string]bucket // by IPv6 /48; in memory only
 	held    map[string]string // whose link a code is, scrambled; in memory only
+	near    map[string]string // the same for the IPv6 /48, for those that have one
 	full    bool              // it was said that there is no room
 	clock   clockCheck
 }
@@ -62,7 +64,7 @@ func openLinks(dir string, days int) (*links, error) {
 	if err != nil {
 		return nil, err
 	}
-	l := &links{saved: s, days: days, buckets: map[string]bucket{}, held: map[string]string{}, clock: checkClock(dir, time.Now())}
+	l := &links{saved: s, days: days, buckets: map[string]bucket{}, wide: map[string]bucket{}, held: map[string]string{}, near: map[string]string{}, clock: checkClock(dir, time.Now())}
 	l.sweep(time.Now())
 	return l, nil
 }
@@ -84,8 +86,11 @@ func (l *links) sweep(now time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	kept := l.now()
-	maps.DeleteFunc(l.held, func(code, _ string) bool { _, ok := kept[code]; return !ok })
-	maps.DeleteFunc(l.buckets, func(c string, _ bucket) bool { return refill(l.buckets, c, linksPerHour, now).tokens >= linksPerHour })
+	for _, by := range []map[string]string{l.held, l.near} {
+		maps.DeleteFunc(by, func(code, _ string) bool { _, ok := kept[code]; return !ok })
+	}
+	forget(l.buckets, linksPerHour, now)
+	forget(l.wide, widePerHour*linksPerHour, now)
 }
 
 // sayFull tells the owner once that there is no more room.
@@ -153,26 +158,24 @@ func (l *links) removeDay(day string) error {
 func (l *links) allowed(client string, now time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	b := refill(l.buckets, client, linksPerHour, now)
-	ok := b.tokens >= 1-1e-6
-	if ok {
-		b.tokens--
-	}
-	l.buckets[client] = b
-	return ok
+	return takeBoth(l.buckets, l.wide, client, linksPerHour, now) == 0
 }
 
-// holds says how many links a visitor made that are still there.
-func (l *links) holds(who string) (n int) {
+// enough says if a visitor, or an IPv6 /48 if there is one, made as many links that are still
+// there as it may have. Both are scrambled.
+func (l *links) enough(who, wide string) bool {
 	kept := l.now()
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	for code, by := range l.held {
-		if _, ok := kept[code]; ok && by == who {
-			n++
+	count := func(made map[string]string, who string) (n int) {
+		for code, by := range made {
+			if _, ok := kept[code]; ok && by == who {
+				n++
+			}
 		}
+		return n
 	}
-	return n
+	return count(l.held, who) >= linksHeld || wide != "" && count(l.near, wide) >= wideTimes*linksHeld
 }
 
 var scrambler = []byte(rand.Text())
@@ -218,8 +221,11 @@ func (a *api) makeLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now, client := time.Now(), clientKey(r, a.trusts(r))
-	who := scramble(client)
-	if a.links.holds(who) >= linksHeld {
+	who, wide := scramble(client), wideOf(client)
+	if wide != "" {
+		wide = scramble(wide)
+	}
+	if a.links.enough(who, wide) {
 		http.Error(w, "too many links; delete some first", http.StatusTooManyRequests)
 		return
 	}
@@ -234,6 +240,9 @@ func (a *api) makeLink(w http.ResponseWriter, r *http.Request) {
 	}
 	a.links.mu.Lock()
 	a.links.held[code] = who
+	if wide != "" {
+		a.links.near[code] = wide
+	}
 	a.links.mu.Unlock()
 	writeJSON(w, http.StatusCreated, map[string]any{"code": code, "key": key, "until": until.UnixMilli()})
 }

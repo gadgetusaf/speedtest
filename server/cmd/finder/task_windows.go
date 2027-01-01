@@ -195,6 +195,15 @@ func beginTask(program, site string, more ...string) error {
 	return command("schtasks", "/run", "/tn", service)
 }
 
+// pauseTask keeps the task from starting the finder, or lets it again. There may be no task.
+func pauseTask(pause bool) {
+	how := "/enable"
+	if pause {
+		how = "/disable"
+	}
+	exec.Command("schtasks", "/change", "/tn", service, how).Run()
+}
+
 func endTask() error {
 	if exec.Command("schtasks", "/query", "/tn", service).Run() == nil {
 		if err := command("schtasks", "/delete", "/tn", service, "/f"); err != nil {

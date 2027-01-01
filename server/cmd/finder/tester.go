@@ -75,6 +75,9 @@ type tester struct {
 	warned  bool // that the limit won't last
 	loaded  bool
 	asked   int64 // what the last test used that someone at home asked for
+	// When phones tested, and when the line was tested for them, in the last hour. They are here
+	// because the page's server is a new one each time "finder home" opens it.
+	phones, lines []time.Time
 }
 
 func (t *tester) run(ctx context.Context) {

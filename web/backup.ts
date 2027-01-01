@@ -15,6 +15,8 @@ export interface Saved {
   crowded: Crowded;
   /** Left out if there are none. */
   unsure?: Unsure;
+  /** Tests on mobile data. Left out if there are none. */
+  mobile?: Crowded;
   watches: Watch[];
   found: Found | null;
   /** Of the site's records of these tests. Left out if there are none. */
@@ -27,12 +29,14 @@ const marksOf = (entries: Entry[], u: Unsure) =>
   Object.fromEntries(KINDS.flatMap((k) => { const ats = entries.flatMap((e) => (u[k].has(e.at) ? e.at : [])); return ats.length ? [[k, ats]] : []; }));
 
 /** Without spaces between, as a full one with them would be over MAX_FILE, and couldn't be restored. */
-export const toBackup = ({ entries, plan, crowded, unsure = SURE, watches, found, numbers = new Map() }: Saved): string => {
+export const toBackup = ({ entries, plan, crowded, unsure = SURE, mobile = new Set(), watches, found, numbers = new Map() }: Saved): string => {
   const mine = numbersOf(numbers, entries);
+  const away = entries.flatMap((e) => (mobile.has(e.at) ? e.at : []));
   return JSON.stringify({
     app: "speedtest", version: 1, plan,
     crowded: entries.flatMap((e) => (crowded.has(e.at) ? e.at : [])),
     ...marksOf(entries, unsure),
+    ...(away.length > 0 && { mobile: away }), // older pages pass over it
     watches: packWatches(watches),
     ...(found && { finder: packFound(found) }),
     ...(mine.size > 0 && { records: packNumbers(mine) }), // older pages pass over it
@@ -49,6 +53,8 @@ export interface Restored {
   /** Those that a background tab or a shared connection may have. */
   hidden: number[];
   shared: number[];
+  /** Those on mobile data. Left out if there are none. */
+  mobile?: number[];
   /** Drop monitor sessions and problem finder results in the file. */
   watches: Watch[];
   found: Found | null;
@@ -64,7 +70,7 @@ export interface Restored {
 
 /** Adds a backup's tests to `mine`, which always wins, and names to those without one. Null if it isn't a backup. */
 export function restore(text: string, mine: Entry[]): Restored | null {
-  let file: Partial<Record<"app" | "version" | "plan" | "crowded" | "hidden" | "shared" | "watches" | "finder" | "records" | "tests", unknown>> | null;
+  let file: Partial<Record<"app" | "version" | "plan" | "crowded" | "hidden" | "shared" | "mobile" | "watches" | "finder" | "records" | "tests", unknown>> | null;
   try {
     file = JSON.parse(text);
   } catch {
@@ -91,11 +97,12 @@ export function restore(text: string, mine: Entry[]): Restored | null {
   }
   const finder = unpackFound(file.finder);
   const numbers = unpackNumbers(file.records);
+  const mobile = cleanCrowded(file.mobile);
   const newest = (es: Entry[]) => es.sort((a, b) => b.at - a.at);
   // Older tests in the file never push out ones that are already here.
   const fits = newest(fresh).slice(0, Math.max(0, MAX_ENTRIES - mine.length));
   return {
-    entries: newest([...mine.map((e) => (names.has(e.at) ? { ...e, name: names.get(e.at)! } : e)), ...fits]), plan: cleanPlan(file.plan), crowded: cleanCrowded(file.crowded), hidden: cleanCrowded(file.hidden), shared: cleanCrowded(file.shared),
+    entries: newest([...mine.map((e) => (names.has(e.at) ? { ...e, name: names.get(e.at)! } : e)), ...fits]), plan: cleanPlan(file.plan), crowded: cleanCrowded(file.crowded), hidden: cleanCrowded(file.hidden), shared: cleanCrowded(file.shared), ...(mobile.length > 0 && { mobile }),
     watches: cleanWatches(file.watches), found: finder?.hours.length || finder?.outages.length ? finder : null,
     ...(numbers.size > 0 && { numbers }),
     added: fits.length, known, unreadable, dropped: fresh.length - fits.length,
@@ -143,7 +150,7 @@ export function combine(have: Saved, r: Restored): { next: Saved; news: string[]
   const here = new Set(have.watches.map((w) => w.start));
   const over = r.watches.filter((w) => !here.has(w.start)).length - n;
   return {
-    next: { entries: r.entries, plan: planned ? r.plan : have.plan, crowded: marks(have.crowded, r.crowded), ...((have.unsure || r.hidden.length + r.shared.length > 0) && { unsure: { hidden: marks(unsure.hidden, r.hidden), shared: marks(unsure.shared, r.shared) } }), watches, found, ...(numbers.size > 0 && { numbers }) },
+    next: { entries: r.entries, plan: planned ? r.plan : have.plan, crowded: marks(have.crowded, r.crowded), ...((have.unsure || r.hidden.length + r.shared.length > 0) && { unsure: { hidden: marks(unsure.hidden, r.hidden), shared: marks(unsure.shared, r.shared) } }), ...((have.mobile || r.mobile) && { mobile: marks(have.mobile ?? new Set(), r.mobile ?? []) }), watches, found, ...(numbers.size > 0 && { numbers }) },
     news: [
       r.added && count(r.added, "test"), named && `${named === 1 ? "a name" : "names"} for ${count(named, "test")}`, n && count(n, "drop monitor session"), found !== have.found && "problem finder results", planned && "plan speeds",
     ].filter((s) => typeof s === "string"),
@@ -171,6 +178,7 @@ export function takeBack(now: Saved, before: Saved, next: Saved): Saved {
     plan: now.plan.download === next.plan.download && now.plan.upload === next.plan.upload ? before.plan : now.plan,
     crowded: marks(now.crowded, before.crowded, next.crowded),
     ...(now.unsure && { unsure: { hidden: undo("hidden"), shared: undo("shared") } }),
+    ...(now.mobile && { mobile: marks(now.mobile, before.mobile ?? new Set(), next.mobile ?? new Set()) }),
     watches: now.watches.filter((w) => !watches.has(w.start)),
     found: now.found === next.found ? before.found : now.found,
     ...(numbers.size > 0 && { numbers }),

@@ -5,7 +5,7 @@ import { answer, type Evidence, loadHome, type OneAnswer, saveHome } from "../..
 import { diagnose } from "../../web/diagnose.ts";
 import { type FromHome, toHash } from "../../web/home/back.ts";
 import { site } from "../../web/site.ts";
-import type { KeptCheck } from "../../web/wifi.ts";
+import { type KeptCheck, loadKept, saveKept, stillCounts } from "../../web/wifi.ts";
 
 afterEach(() => { site.busyPing = true; site.limits = { download: 0, upload: 0 }; });
 
@@ -180,4 +180,20 @@ test("the plan isn't the limit while the other direction gets far less than it",
 });
 test("all of a small plan arrives, so Wi-Fi isn't to blame", () => {
   assert.equal(say(line({ download: 3.95, upload: 0.98 }), { plan: { download: 4, upload: 1 }, wifi: wifi() }).says, "Your plan itself is what limits you.");
+});
+
+test("earlier tests on mobile data don't tell what is usual at home", () => {
+  const entries = tests(4, 300);
+  assert.match(say(slow, { plan: PLAN, entries }).says, /slower than usual here/);
+  assert.match(say(slow, { plan: PLAN, entries, mobile: new Set(entries.map((e) => e.at)) }).says, /much less than you pay for/);
+});
+
+test("a kept Wi-Fi check counts no more once one of its tests was on mobile data", () => {
+  let text = "";
+  saveKept({ setItem: (_, v) => void (text = v) }, wifi({ tests: [1, 2, 3, 4] }));
+  const k = loadKept({ getItem: () => text })!;
+  assert.deepEqual(k.tests, [1, 2, 3, 4]);
+  assert.equal(stillCounts(k, new Set([9])), k);
+  assert.equal(stillCounts(k, new Set([3])), null);
+  assert.ok(stillCounts(wifi(), new Set([3])), "an older one doesn't say");
 });

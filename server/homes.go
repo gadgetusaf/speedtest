@@ -172,8 +172,8 @@ type homeFile struct {
 	Push  []string  `json:"push,omitempty"` // devices with messages; whoever has these can send some
 	Told  bool      `json:"told,omitempty"` // it was called silent, so its return is news
 	Away  *[2]int64 `json:"away,omitempty"` // the last silence that was told, in ms
-	// Devices that haven't got the message about that silence yet. Without it, a restart would
-	// lose the message for good, as Told says that it was sent.
+	// Devices that haven't got the message about that silence yet, or about its end if Told is
+	// false. Without it, a restart would lose the message for good.
 	Waiting []string `json:"waiting,omitempty"`
 }
 
@@ -187,6 +187,9 @@ type home struct {
 	unsaved     bool
 	// Since when it may only seem silent, because of trouble on our side.
 	doubt time.Time
+	// What Heard was before the clock showed an earlier time; zero if it didn't. If that clock was
+	// wrong, this counts again once it is right, or 90 days of silence would seem to be over.
+	ahead time.Time
 }
 
 type homes struct {
@@ -260,10 +263,15 @@ func openHomes(dir string, most int, contact string, now time.Time) (*homes, err
 	}
 	if h.push != nil {
 		for id, x := range h.all {
-			if x.Told && len(x.Waiting) > 0 {
-				// By then we can tell again if it is still silent. This counts as a second try:
-				// after a first one that reaches nobody, all devices would be told anew.
-				h.later = append(h.later, message{home: id, gone: true, to: slices.Clone(x.Waiting), tries: 1, due: now.Add(settling)})
+			if len(x.Waiting) > 0 {
+				// By then we can tell again if it is still silent, or had time to hear from it.
+				// This counts as a second try: after a first one that reaches nobody, all devices
+				// would be told anew.
+				due := now.Add(unheard)
+				if x.Told {
+					due = now.Add(settling)
+				}
+				h.later = append(h.later, message{home: id, gone: x.Told, to: slices.Clone(x.Waiting), tries: 1, due: due})
 			}
 		}
 	}
@@ -292,9 +300,7 @@ func (h *homes) load(id string) {
 	// Another version may know more push services. One of them is no reason to lose the home.
 	x.Push = slices.DeleteFunc(x.Push, func(e string) bool { return !knownPushService(e) })
 	x.Waiting = slices.DeleteFunc(x.Waiting, func(e string) bool { return !slices.Contains(x.Push, e) })
-	if now := h.looked; x.Heard.After(now) && !x.Heard.IsZero() { // saved by a clock that was wrong
-		x.Heard = now
-	}
+	x.notAfter(h.looked) // it was saved by a clock that was wrong, or this one is
 	if err == nil && !x.good() {
 		err = errDamaged
 	}
@@ -310,6 +316,16 @@ func (h *homes) load(id string) {
 	if x.results.Version, x.size, err = readResultsHead(h.resultsPath(id)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		log.Printf("a home's results can't be read, so its finder has to send them again: %s: %v", h.resultsPath(id), err)
 		os.Rename(h.resultsPath(id), h.resultsPath(id)+".damaged")
+	}
+}
+
+// notAfter is for a clock that shows a time before the last contact.
+func (x *home) notAfter(now time.Time) {
+	if x.Heard.After(now) {
+		if x.ahead.IsZero() { // or the clock was set back twice, and the first time counts
+			x.ahead = x.Heard
+		}
+		x.Heard = now
 	}
 }
 
@@ -366,9 +382,7 @@ func (h *homes) look(now time.Time) time.Time {
 	}
 	if gap < 0 { // the clock was set back
 		for _, x := range h.all {
-			if x.Heard.After(now) {
-				x.Heard = now
-			}
+			x.notAfter(now)
 			if x.doubt.After(now) {
 				x.doubt = now
 			}
@@ -377,6 +391,14 @@ func (h *homes) look(now time.Time) time.Time {
 			h.trusted = now
 		}
 		h.anyone, h.saved = now, now
+	}
+	for _, x := range h.all {
+		if !x.ahead.IsZero() && !now.Before(x.ahead) {
+			if gap > homeSlept && x.Heard.Before(x.ahead) { // the clock was set right
+				x.Heard = x.ahead
+			}
+			x.ahead = time.Time{}
+		}
 	}
 	h.looked = now
 	return now
@@ -427,9 +449,14 @@ func (h *homes) hear(id string, x *home, now time.Time) {
 	h.anyone = now
 	if x.Told {
 		x.Told, x.Waiting, x.Away = false, nil, &[2]int64{x.Heard.UnixMilli(), now.UnixMilli()}
-		h.tell(id, x, false, now)
+		if h.tell(id, x, false, now) && h.push != nil {
+			x.Waiting = x.Push
+		}
 	}
 	x.Heard, x.unsaved = now, true
+	if h.settled(now) { // by now, the clock is believed
+		x.ahead = time.Time{}
+	}
 }
 
 // tell sends the home's devices a message, if there are any. A silence is only told while
@@ -530,6 +557,9 @@ func (h *homes) save(id string) error {
 		return errNoHome
 	}
 	f := x.homeFile
+	if f.Heard.Before(x.ahead) {
+		f.Heard = x.ahead // or a restart would take this clock's word for it
+	}
 	x.unsaved = false
 	h.mu.Unlock()
 	err := writeWhole(h.path(id), f)
@@ -559,15 +589,18 @@ func (h *homes) flush() {
 	}
 }
 
+// settled says if it has been long enough since a start, a sleep or a new time on the clock to
+// delete what seems old. A wrong clock or a long break of our own could make all look abandoned.
+// mu must be held.
+func (h *homes) settled(now time.Time) bool { return now.Sub(h.trusted) >= settlingToDrop }
+
 // sweep deletes what is over: homes nobody heard from for 90 days, invitations, what is
 // left of damaged files, and addresses in the memory.
 func (h *homes) sweep(now time.Time) {
-	h.invites.drop(func(_ string, until time.Time) bool { return !now.Before(until) })
 	h.mu.Lock()
 	var old []string
-	// Not at once after a start, when a wrong clock or a long break of our own could make
-	// all look abandoned.
-	if now.Sub(h.trusted) >= settlingToDrop {
+	settled := h.settled(now)
+	if settled {
 		for id, x := range h.all {
 			if now.Sub(x.Heard) >= homeKept {
 				old = append(old, id)
@@ -580,7 +613,6 @@ func (h *homes) sweep(now time.Time) {
 	}{{h.clients, homeAsksPerHour}, {h.joins, registersPerHour}, {h.writes, writesPerHour}, {h.reads, readsPerHour}, {h.messages, messagesPerHr}} {
 		maps.DeleteFunc(m.buckets, func(k string, _ bucket) bool { return refill(m.buckets, k, m.most, now).tokens >= float64(m.most) })
 	}
-	settled := now.Sub(h.trusted) >= settlingToDrop
 	h.mu.Unlock()
 	for _, id := range old {
 		if err := h.remove(id); err != nil {
@@ -588,6 +620,7 @@ func (h *homes) sweep(now time.Time) {
 		}
 	}
 	if settled {
+		h.invites.drop(func(_ string, until time.Time) bool { return !now.Before(until) })
 		h.sweepFiles(now)
 	}
 }
@@ -661,7 +694,8 @@ const inviteLetters = "0123456789ABCDEFGHJKMNPQRSTVWXYZ" // as in web/move.ts
 // invite makes a code for one more home. Only its hash is kept.
 func (h *homes) invite(now time.Time) (string, error) {
 	h.mu.Lock()
-	full := len(h.all) >= h.most
+	now = h.look(now)
+	full, settled := len(h.all) >= h.most, h.settled(now)
 	h.mu.Unlock()
 	if full {
 		return "", fmt.Errorf("there are already %d homes, the most that HOMES allows", h.most)
@@ -673,14 +707,31 @@ func (h *homes) invite(now time.Time) (string, error) {
 	}
 	code := string(raw)
 	err := h.invites.change(func(m map[string]time.Time) error {
-		maps.DeleteFunc(m, func(_ string, until time.Time) bool { return !now.Before(until) })
-		if len(m) >= maxInvites {
+		open := 0
+		maps.DeleteFunc(m, func(_ string, until time.Time) bool {
+			if now.Before(until) {
+				open++
+				return false
+			}
+			return settled
+		})
+		if open >= maxInvites {
 			return fmt.Errorf("there are already %d unused invitations", maxInvites)
 		}
 		m[fingerprint(code)] = now.Add(inviteLife).UTC().Truncate(time.Second)
 		return nil
 	})
 	return code[:4] + "-" + code[4:8] + "-" + code[8:12] + "-" + code[12:], err
+}
+
+// invited counts the invitations that can still be used. Ended ones may be there a while longer.
+func (h *homes) invited(now time.Time) (n int) {
+	for _, until := range h.invites.now() {
+		if now.Before(until) {
+			n++
+		}
+	}
+	return n
 }
 
 // readInvite understands a code that was typed.

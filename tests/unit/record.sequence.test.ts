@@ -190,7 +190,7 @@ test("CSV times are UTC wherever the visitor is", () => {
 });
 
 test("CSV has local times too, with the offset that tells the repeated hour apart", () => {
-  const local = (at: number) => toCsv([entry(at)]).trimEnd().split("\r\n")[1]!.split(",").slice(-2).join(" ");
+  const local = (at: number) => toCsv([entry(at)]).trimEnd().split("\r\n")[1]!.split(",").slice(-3, -1).join(" ");
   inZone("America/New_York", () => {
     assert.equal(local(Date.UTC(2026, 10, 1, 5, 30)), "2026-11-01 01:30:00 UTC-04:00");
     assert.equal(local(Date.UTC(2026, 10, 1, 6, 30)), "2026-11-01 01:30:00 UTC-05:00");
@@ -353,7 +353,7 @@ test("once a room's name is removed, the other has nothing to be compared with",
 
 test("an emptied history exports only the column names", () => {
   assert.equal(toCsv([]), "time_utc,download_mbps,upload_mbps,ping_ms,jitter_ms,ping_max_ms,ping_spikes,ping_count,"
-    + "ping_while_downloading_ms,ping_while_uploading_ms,busy_ping_grade,streaming,video_calls,online_games,name,other_tests_running,ping_usual_low_ms,ping_usual_high_ms,time_local,utc_offset\r\n");
+    + "ping_while_downloading_ms,ping_while_uploading_ms,busy_ping_grade,streaming,video_calls,online_games,name,other_tests_running,ping_usual_low_ms,ping_usual_high_ms,time_local,utc_offset,mobile_data\r\n");
 });
 
 test("only the test that shared the server is marked in the CSV, and deleted ones add nothing", () => {

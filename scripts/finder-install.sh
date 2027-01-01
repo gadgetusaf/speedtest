@@ -49,7 +49,9 @@ fi
 
 echo "-- removing"
 $admin $finder uninstall
-if [ -n "$admin" ]; then ! pgrep -f '[s]peedtest-finder run'; else ! tasklist | grep -i speedtest-finder; fi
+# Not with "!", as "set -e" doesn't stop for that.
+if [ -n "$admin" ]; then left=$(pgrep -f '[s]peedtest-finder run' || true); else tasklist >tasks.txt; left=$(grep -i speedtest-finder tasks.txt || true); fi
+[ -z "$left" ] || { echo "it still runs after uninstall: $left"; exit 1; }
 report | grep 'Watched for'
 $admin $finder uninstall # nothing left to do is fine
-rm -f $finder report.txt install.txt
+rm -f $finder report.txt install.txt tasks.txt

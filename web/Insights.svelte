@@ -4,7 +4,7 @@
   import { anyAtLimit } from "./limit.ts";
   import { dropouts, lasted, type Watch, watchText } from "./drops.ts";
   import { fairTests, faultText, type Found, lowTests, plannedTests, providerOutages, providerTests, providerTroubles, providerUse, since, testNote } from "./finder.ts";
-  import { alone, type Crowded, isUnsure, SURE, surest, type Unsure } from "./crowded.ts";
+  import { alone, atHome, type Crowded, isUnsure, SURE, surest, type Unsure } from "./crowded.ts";
   import HoursChart from "./HoursChart.svelte";
   import { slowTimes, soFar } from "./hours.ts";
   import { LOW_SHARE, type Plan } from "./plan.ts";
@@ -15,7 +15,10 @@
   import { trend } from "./trends.ts";
   import { median } from "../engine/stats.ts";
 
-  let { entries, crowded, unsure = SURE, plan, watches, found }: { entries: Entry[]; crowded: Crowded; unsure?: Unsure; plan: Plan; watches: Watch[]; found: Found | null } = $props();
+  let { entries: every, crowded, unsure = SURE, mobile, plan, watches, found }: { entries: Entry[]; crowded: Crowded; unsure?: Unsure; mobile?: Crowded; plan: Plan; watches: Watch[]; found: Found | null } = $props();
+
+  /** Mobile data says nothing about the line at home, and nothing against its provider. */
+  const entries = $derived(atHome(every, mobile));
 
   let chosen = $state("");
   let days = $state(30);
@@ -38,6 +41,10 @@
     return ["", ...names].every((x) => x === months.name || n(x) < n(months.name));
   });
   const inReport = $derived(made ? within(picked, days, made) : []);
+  /** Left out as they ran on mobile data: of all tests, and of those the report would have. */
+  const away = $derived((name ? every.filter((e) => e.name === name) : every).filter((e) => mobile?.has(e.at)));
+  const awayInReport = $derived(made ? within(away, days, made).length : 0);
+  const awayText = (n: number) => `${n} ${n === 1 ? "test" : "tests"} on mobile data ${n === 1 ? "is" : "are"} left out here.`;
   /** The names, if there is more than one kind of test. */
   function mixedNames(es: Entry[]): string[] {
     const kinds = new Set(es.map((e) => e.name));
@@ -132,12 +139,12 @@
   <p>{times.text}</p>
   {#if progress}<p class="note">{progress}</p>{/if}
   {#if kept.length}<HoursChart entries={kept} />{/if}
-  <p class="note">This site's server can have slow times too.{left ? ` ${left} ${left === 1 ? "test" : "tests"} made while others were testing ${left === 1 ? "is" : "are"} left out here.` : ""}{mixedNames(picked).length ? " Tests with different names are mixed here; pick one name for a fairer comparison." : ""}</p>
+  <p class="note">This site's server can have slow times too.{left ? ` ${left} ${left === 1 ? "test" : "tests"} made while others were testing ${left === 1 ? "is" : "are"} left out here.` : ""}{away.length ? ` ${awayText(away.length)}` : ""}{mixedNames(picked).length ? " Tests with different names are mixed here; pick one name for a fairer comparison." : ""}</p>
   <h3 class="part">Month by month</h3>
   <p>{months.text}{months.name && !name && names.length ? ` For tests named “${months.name}”, as ${mostly ? "you have most of those" : "names aren't mixed here"}.` : ""}</p>
   {#if months.months.length > 1}<MonthsChart months={months.months} />{/if}
   {:else}
-  <p class="note">Run some tests to see when your connection is slow.</p>
+  <p class="note">Run some tests to see when your connection is slow.{away.length ? ` ${awayText(away.length)}` : ""}</p>
   {/if}
   {#if !made}<button bind:this={opener} class="quiet" onclick={open}>Make a report for your provider</button>{/if}
 </div>
@@ -157,6 +164,7 @@
         {#if slowed}{slowed} of {inReport.length} ran while others were testing on the same server, which can lower results.{/if}
         {#if hidden}{hidden} of {inReport.length} ran with the page in the background, which can lower results too.{/if}
         {#if shared}{shared} of {inReport.length} ran over a single connection, which can hold back a fast line.{/if}
+        {#if awayInReport}{awayText(awayInReport)}{/if}
         {#if held.length}The server can't deliver more than about {held.map((key) => `${speed(site.limits[key])} Mbps ${key}`).join(" and ")}, so results close to that don't count as under the plan.{/if}
         {#if inReport.length < 5}More tests would make this report stronger.{/if}
       </p>
@@ -190,10 +198,10 @@
       </table></div>
       <p class="note">Measured in a web browser at {site.name === "Speed test" ? "" : `${site.name}, `}{location.host}, 3 to 8 seconds each way over {shared ? (shared === inReport.length ? "one connection" : "5 connections, or one where noted") : "5 connections"}. Typical means the median. Wi-Fi, other devices and the test server can lower results; tests on a cable are the strongest evidence.</p>
     {:else if outages || finderTests.length}
-      <p>No speed tests in this period. Times are in {zone}.</p>
+      <p>No speed tests in this period.{#if awayInReport}{" "}{awayText(awayInReport)}{/if} Times are in {zone}.</p>
       {@render finderOutages()}
     {:else}
-      <p>No tests in this period.</p>
+      <p>No tests in this period.{#if awayInReport}{" "}{awayText(awayInReport)}{/if}</p>
     {/if}
   </article>
 {/if}

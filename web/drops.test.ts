@@ -114,11 +114,10 @@ test("reconnecting after sleep isn't a dropout", () => {
 
 test("watches are kept, and junk is dropped", () => {
   let kept = "";
-  const w: Watch = { start: T, end: T + 7_260_000, pings: 9, usual: 15, paused: 60_000, since: 5, drops: [{ kind: "dropout", start: T + 1, end: T + 65_001 }, { kind: "spike", start: T, end: T, worst: 300 }] };
+  const w: Watch = { start: T, end: T + 7_260_000, pings: 9, usual: 15, paused: 60_000, drops: [{ kind: "dropout", start: T + 1, end: T + 65_001 }, { kind: "spike", start: T, end: T, worst: 300 }] };
   saveWatches({ getItem: () => null, setItem: (_, v) => void (kept = v) }, [w]);
   const [back] = loadWatches({ getItem: () => kept, setItem: () => {} });
-  const { since: _, ...rest } = w;
-  assert.deepEqual(back, rest);
+  assert.deepEqual(back, w);
   assert.equal(watchText([back!]), "Watched for 2 h: 1 dropout (1 min 5 s in total) and 1 lag spike.");
   assert.equal(dropouts([back!]).length, 1);
   for (const bad of ["{", "5", "[5,null,{}]", '[{"start":5,"end":1,"pings":1,"usual":1,"paused":0,"drops":[]}]']) assert.deepEqual(loadWatches({ getItem: () => bad, setItem: () => {} }), []);

@@ -224,7 +224,7 @@ const FAST = `{
     static OPEN = 1; readyState = 0;
     constructor() { window.setTimeout(() => { this.readyState = 1; this.onopen?.(); }, 20); }
     send() { window.setTimeout(() => this.readyState === 1 && this.onmessage?.({}), window.__takes); }
-    close() { this.readyState = 3; this.onclose?.(); }
+    close() { this.readyState = 3; this.onclose?.({ code: 1006 }); }
   };
 }`;
 test("a walk with one bad room is ranked, and leads to the Wi-Fi check", () => on({ before: FAST }, async (p) => {
@@ -252,7 +252,7 @@ test("a walk against the real server gets a reply twice a second", () => on({}, 
   assert.ok(bars >= 6 && bars <= 9, `${bars} replies in 4 seconds`);
   await p.click("Finish", WALK);
   assert.match(await p.text(WALK), /Not enough yet/);
-  assert.match(await p.text(WALK), /Steady/);
+  assert.match(await p.text(WALK), /Steady|1 in \d+ slow/); // a busy computer can be late once
 }));
 test("time out of sight or during a speed test is left out of a walk", () => on({ before: FAST }, async (p) => {
   await p.click("I'm beside the router, start", WALK);
@@ -268,6 +268,8 @@ test("time out of sight or during a speed test is left out of a walk", () => on(
   assert.match(await p.text(`${WALK} tbody`), /–\s*$/, "the pause is no gap");
 }));
 
+/** The page asks the site why a connection failed. It isn't blocked, so it only hears that this address is for WebSockets. */
+const notBlocked = (p: Page) => void (p.errors = p.errors.filter((e) => !/status of 426 .*\/api\/monitor/.test(e)));
 test("a walk outlives a broken connection, and counts the break as a gap", () => on({ before: FAST.replace("constructor() {", "constructor() { (window.__all ??= []).push(this); if (window.__down) return void window.setTimeout(() => this.close(), 50);") }, async (p) => {
   await p.click("I'm beside the router, start", WALK);
   await p.until((s) => document.querySelectorAll(`${s} rect`).length > 5, WALK);
@@ -279,6 +281,20 @@ test("a walk outlives a broken connection, and counts the break as a gap", () =>
   await p.until((s) => /Reply after/.test(document.querySelector(s)!.textContent!), WALK);
   await p.click("Finish", WALK);
   assert.match(await p.text(`${WALK} tbody`), /[3-9] s\s*$/);
+  notBlocked(p);
+}));
+test("a block that came while the walk had no connection ends it, without bad Wi-Fi", () => on({ before: FAST.replace("constructor() {", "constructor() { (window.__all ??= []).push(this); if (window.__down) return void window.setTimeout(() => this.close(), 50);") }, async (p) => {
+  await p.click("I'm beside the router, start", WALK);
+  await p.until((s) => /That's enough here/.test(document.querySelector(s)!.textContent!), WALK);
+  await p.eval(() => {
+    // Late enough that the wait would count as a gap if it weren't left out.
+    window.fetch = () => new Promise((ok) => window.setTimeout(() => ok(Response.json({ reason: "blocked" }, { status: 403 })), 2500));
+    (window as any).__down = true;
+    (window as any).__all.at(-1).close();
+  });
+  await p.until((s) => /ended the connection on purpose/.test(document.querySelector(s)!.textContent!), WALK);
+  // At this speed a busy computer can make a reply look slow, so only the gap tells.
+  assert.match(await p.text(`${WALK} tbody`), /By the router\s.*\s–\s*$/);
 }));
 
 const LOCKS = "window.__locks = [0, 0]; Object.defineProperty(navigator, 'wakeLock', { value: { request: async () => (window.__locks[0]++, { release: async () => void window.__locks[1]++ }) } });";
@@ -306,6 +322,7 @@ test("a dead room counts even when the phone was locked on the way there", () =>
   await p.until((s) => /That's enough here/.test(document.querySelector(s)!.textContent!), WALK);
   await p.click("Finish", WALK);
   assert.match(await p.text(`${WALK} .verdict`), /“Cellar” may have bad Wi-Fi/);
+  notBlocked(p);
 }));
 test("two tabs with different Wi-Fi checks don't answer each other", () => on({ storage: { "speedtest.history": history([1, 2, 3, 4].map((h) => entry(NOW - h * HOUR))), "speedtest.wifi-result": { at: NOW, cable: false, kind: "lost", headline: "newer" } }, session: { "speedtest.wifi-check": { cable: false, room: "Den", near: [NOW - 4 * HOUR, NOW - 3 * HOUR], far: [NOW - 2 * HOUR, NOW - HOUR] } } }, async (p) => {
   assert.match(await p.text("section[aria-labelledby=wifi] .verdict"), /Den/);

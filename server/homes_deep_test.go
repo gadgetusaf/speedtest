@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -212,4 +213,128 @@ func TestRestartKeepsAMessageThatIsOwed(t *testing.T) {
 			t.Errorf("got %v", s.pushed)
 		}
 	})
+}
+
+// A computer without a battery starts years ago, and a minute later its clock is set right.
+func TestHomesSurviveAClockFarBehind(t *testing.T) {
+	s := newHomeSite(t, 2)
+	f := s.paired()
+	f.state()
+	s.h.close()
+	heard := s.at
+	late := heard.Add(3 * 24 * time.Hour)
+	for range 2 { // the second start must not take the first one's word
+		s.at = time.Unix(1000, 0)
+		s.start(2)
+		f.messages(aPhone, true) // saves the home
+		s.pass(time.Minute)
+		f.messages(aPhone, false)
+		if got := f.look().Heard; got > s.at.UnixMilli() {
+			t.Errorf("heard from in the future: %d", got)
+		}
+	}
+	s.at = late
+	s.pass(2 * time.Hour)
+	if s.h.all[f.id] == nil {
+		t.Fatal("deleted after 3 days of silence")
+	}
+	if got := f.look().Heard; got != heard.UnixMilli() {
+		t.Errorf("last heard from at %v, want %v", time.UnixMilli(got), heard)
+	}
+
+	// The same while the server runs.
+	s.at = time.Unix(1000, 0)
+	s.pass(time.Minute)
+	s.at = late.Add(3 * time.Hour)
+	s.pass(2 * time.Hour)
+	if s.h.all[f.id] == nil || f.look().Heard != heard.UnixMilli() {
+		t.Error("a clock that was wrong for a minute counts as years of silence")
+	}
+	s.at = heard.Add(homeKept + time.Hour)
+	s.pass(2 * time.Hour)
+	if s.h.all[f.id] != nil {
+		t.Error("still there after 90 days")
+	}
+}
+
+func TestInvitationsSurviveAClockAhead(t *testing.T) {
+	s := newHomeSite(t, 2)
+	code, right := s.invite(), s.at
+	s.at = right.AddDate(1, 0, 0)
+	s.start(2)
+	s.invite()
+	s.pass(30 * time.Minute)
+	if status := s.finder().pair(code); status != http.StatusForbidden {
+		t.Errorf("one that seems too old: %d", status)
+	}
+	if n := s.h.invited(s.at); n != 1 || len(s.h.invites.now()) != 2 {
+		t.Errorf("%d invitations seem usable", n)
+	}
+	s.at = right.Add(time.Hour)
+	if status := s.finder().pair(code); status != http.StatusCreated {
+		t.Errorf("once the clock is right: %d", status)
+	}
+	s.at = right.AddDate(2, 0, 0)
+	s.pass(2 * time.Hour)
+	if n := len(s.h.invites.now()); n != 0 {
+		t.Errorf("%d old invitations are kept", n)
+	}
+}
+
+func TestRestartKeepsTheMessageAboutAReturn(t *testing.T) {
+	for _, tried := range []bool{true, false} {
+		s := newHomeSite(t, 1)
+		f := s.paired()
+		f.messages(aPhone, true)
+		f.messages(aLaptop, true)
+		s.steady(f)
+		s.pass(silentAfter + homeTick)
+		s.answer = func(e string) (int, error) {
+			if e == aPhone {
+				return http.StatusServiceUnavailable, nil
+			}
+			return http.StatusCreated, nil
+		}
+		f.state()
+		want := 2
+		if tried { // or the restart comes before the first try
+			s.deliver()
+			want = 1 // the laptop has it
+		}
+		s.h.close()
+		s.answer, s.pushed = nil, nil
+		s.start(1)
+		for range 30 {
+			s.pass(time.Minute)
+			f.state()
+		}
+		if len(s.pushed) != want || !slices.Contains(s.pushed, aPhone) {
+			t.Errorf("tried %v: got %v, want %d with the phone", tried, s.pushed, want)
+		}
+		if b, _ := os.ReadFile(s.h.path(f.id)); strings.Contains(string(b), "waiting") {
+			t.Error("the file still says it is owed")
+		}
+	}
+}
+
+func TestDeletingUnknownHomesIsLimited(t *testing.T) {
+	s := newHomeSite(t, 1)
+	f := s.paired()
+	s.h.clients = map[string]bucket{}
+	ask := func(id string) int {
+		status, _, _ := s.do("DELETE", "/api/home", nil, "X-Home", id, "X-Home-Delete", f.drop)
+		return status
+	}
+	if status := ask(strings.Repeat("a", 32)); status != http.StatusNoContent || len(s.h.clients) != 1 {
+		t.Fatalf("an unknown one: %d, counted for %d", status, len(s.h.clients))
+	}
+	for who := range s.h.clients {
+		s.h.clients[who] = bucket{1, s.at} // as if it had asked all hour
+	}
+	if status := ask(f.id); status != http.StatusNoContent { // and counts once
+		t.Errorf("a real one: %d", status)
+	}
+	if status := ask(strings.Repeat("b", 32)); status != http.StatusTooManyRequests {
+		t.Errorf("one too many: %d", status)
+	}
 }

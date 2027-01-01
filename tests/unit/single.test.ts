@@ -22,6 +22,11 @@ describe("the answer", () => {
     assert.match(v, /count in megabytes\. There, one download alone reads about 26 MB\/s\./);
     assert.doesNotMatch(v, /throttl|provider/i);
   });
+  test("a page that was in the background gets no verdict", () => {
+    const v = singleVerdict(found(400, 420, 400), true);
+    assert.match(v.headline, /in the background, so there's no clear answer yet/);
+    assert.match(singleVerdict(found(400, 420, 400)).headline, /about as fast/);
+  });
   test("the two single runs may differ by a quarter, and no more", () => {
     assert.match(says(found(75, 300, 100)), /^All together/);
     assert.match(says(found(100, 300, 75)), /^All together/);

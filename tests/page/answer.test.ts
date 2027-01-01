@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { toHash } from "../../web/home/back.ts";
 import { ALL, browser, type Page } from "./browser.ts";
-import { result } from "./samples.ts";
+import { entry, history, HOUR, result } from "./samples.ts";
 
 let b: Awaited<ReturnType<typeof browser>>;
 before(async () => { b = await browser(); });
@@ -146,5 +146,84 @@ test("tools that the page opened are still open after a reload in the same tab",
   await p.settle();
   await p.reload();
   assert.deepEqual(await layers(p), [false, false]);
+  await p.close();
+});
+
+const spiky = { median: 12, min: 11, max: 900, jitter: 9, spikes: 8, count: 40 };
+const HOME = { download: 500, upload: 50 };
+const away = { ...good, download: 20, upload: 5 };
+const pressed = (p: Page, name: string) => p.eval((n) => [...document.querySelectorAll(".link button")].find((x) => x.textContent === n)?.getAttribute("aria-pressed"), name);
+
+test("a test that the browser says is on mobile data isn't held against the plan, now or later", async () => {
+  const phone = `Object.defineProperty(navigator, "connection", { value: { type: "cellular" } });`;
+  const p = await b.page({ before: phone, storage: { "speedtest.plan": HOME } });
+  await runs(p, away);
+  assert.match(await p.text(ANSWER), /mobile/);
+  assert.doesNotMatch(await p.text("main"), /you pay for\.|% of the download/);
+  const [at] = await p.saved<number[]>("speedtest.mobile");
+  assert.ok(at);
+  assert.match(await p.text("section[aria-labelledby=history]"), /On mobile data/);
+  await p.reload();
+  await p.eval(() => document.querySelector<HTMLElement>(".last")!.click());
+  await p.until(() => document.querySelector("#opened"));
+  assert.match(await p.text("section[aria-labelledby=opened]"), /ran on mobile data/);
+  assert.doesNotMatch(await p.text(".results"), /you pay for\./);
+  await p.click("On mobile data");
+  assert.deepEqual(await p.saved("speedtest.mobile"), []);
+  assert.match(await p.text(".results"), /4% of the download/);
+  await p.click("On mobile data");
+  assert.deepEqual(await p.saved("speedtest.mobile"), [at]);
+  await p.close();
+});
+
+test("the person can say that it was mobile data, and take it back", async () => {
+  const p = await b.page({ storage: { "speedtest.plan": HOME } });
+  await runs(p, away);
+  assert.match(await p.text(".results"), /4% of the download/);
+  await p.click("Mobile data", ".link");
+  assert.equal(await pressed(p, "Mobile data"), "true");
+  assert.equal((await p.saved<number[]>("speedtest.mobile")).length, 1);
+  assert.doesNotMatch(await p.text(".results"), /4% of the download/);
+  await p.click("Cable", ".link");
+  assert.deepEqual([await pressed(p, "Mobile data"), await pressed(p, "Cable"), await p.saved("speedtest.mobile")], ["false", "true", []]);
+  assert.match(await p.text(".results"), /4% of the download/);
+  await p.click("Mobile data", ".link");
+  await p.click("Mobile data", ".link");
+  assert.deepEqual([await pressed(p, "Mobile data"), await p.saved("speedtest.mobile")], ["false", []]);
+  await p.close();
+});
+
+test("the report for the provider leaves out tests on mobile data, and says so", async () => {
+  const now = Date.now();
+  const old = [entry(now - HOUR, { download: 480, upload: 48 }), entry(now - 2 * HOUR, { download: 20, upload: 5 })];
+  const p = await b.page({ storage: { "speedtest.plan": HOME, "speedtest.history": history(old), "speedtest.mobile": [now - 2 * HOUR] } });
+  await p.click("Make a report for your provider");
+  const report = (await p.text("article.report")).replace(/\s+/g, " ");
+  assert.match(report, /^Internet speed report 1 test,/);
+  assert.match(report, /1 test on mobile data is left out here\./);
+  assert.match(report, /0 of 1/);
+  await p.close();
+});
+
+test("a test named as on a cable gets advice for a cable, and naming one changes its answer", async () => {
+  const p = await b.page();
+  await runs(p, { ...good, ping: spiky });
+  assert.match(await p.text("section[aria-labelledby=diagnosis]"), /move closer to the router/);
+  assert.match(await p.text(".meter"), /Not on Wi-Fi\?/);
+  await p.fill(".meter input[list=names]", "On a cable");
+  await p.until(() => /isn't this device's Wi-Fi/.test(document.querySelector("section[aria-labelledby=answer]")!.textContent!));
+  assert.match(await p.text("section[aria-labelledby=diagnosis]"), /Try another network cable or port/);
+  assert.doesNotMatch(await p.text(".meter"), /Not on Wi-Fi\?/);
+  await p.close();
+});
+
+test("a test named after it ran is judged by others of that name", async () => {
+  const now = Date.now();
+  const olds = [...Array.from({ length: 6 }, (_, i) => entry(now - (i + 40) * HOUR, { download: 300 })), ...Array.from({ length: 3 }, (_, i) => entry(now - (i + 50.5) * HOUR, { download: 4 }, "Attic"))].sort((a, b) => b.at - a.at);
+  const p = await b.page({ storage: { "speedtest.history": history(olds) } });
+  await runs(p, { ...good, download: 4 });
+  assert.match(await p.text(ANSWER), /slower than usual here/);
+  await p.fill(".meter input[list=names]", "Attic");
+  await p.until(() => !/slower than usual here/.test(document.querySelector("section[aria-labelledby=answer]")!.textContent!));
   await p.close();
 });

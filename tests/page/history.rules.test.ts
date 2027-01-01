@@ -298,8 +298,8 @@ test("the CSV and the backup hold every test, not just the rows shown, in files 
   assert.deepEqual([csv.name, csv.type], ["speed-tests-2027-01-10-0505.csv", "text/csv"]);
   const lines = csv.text.trimEnd().split("\r\n");
   assert.deepEqual(lines.slice(1).map((l: string) => l.split(",")[0]), all.map((e) => new Date(e.at).toISOString()));
-  assert.ok(/,"Attic",yes,,,\d{4}-\d\d-\d\d \d\d:\d\d:\d\d,UTC\+09:00$/.test(lines[12]), lines[12]);
-  assert.ok(/,,,,,[\d-]+ [\d:]+,UTC\+09:00$/.test(lines[1]), lines[1]);
+  assert.ok(/,"Attic",yes,,,\d{4}-\d\d-\d\d \d\d:\d\d:\d\d,UTC\+09:00,$/.test(lines[12]), lines[12]);
+  assert.ok(/,,,,,[\d-]+ [\d:]+,UTC\+09:00,$/.test(lines[1]), lines[1]);
   assert.deepEqual([backup.name, backup.type], ["speed-tests-backup-2027-01-10-0505.json", "application/json"]);
   const { tests, crowded } = JSON.parse(backup.text);
   assert.deepEqual([tests, crowded], [JSON.parse(history(all)), [at(11)]]);

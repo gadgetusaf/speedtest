@@ -28,5 +28,6 @@ COPY --from=server /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certific
 COPY --from=server --chown=65532:65532 /empty /data
 USER 65532:65532
 EXPOSE 8080
-HEALTHCHECK --interval=30s --timeout=5s --start-period=5s CMD ["/speedtest", "-health=http://127.0.0.1:8080/healthz"]
+# "self" finds the port, which -addr can change.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s CMD ["/speedtest", "-health=self"]
 ENTRYPOINT ["/speedtest", "-addr=:8080", "-data-dir=/data"]
