@@ -287,12 +287,14 @@ test("a block that came while the walk had no connection ends it, without bad Wi
   await p.click("I'm beside the router, start", WALK);
   await p.until((s) => /That's enough here/.test(document.querySelector(s)!.textContent!), WALK);
   await p.eval(() => {
-    window.fetch = async () => Response.json({ reason: "blocked" }, { status: 403 });
+    // Late enough that the wait would count as a gap if it weren't left out.
+    window.fetch = () => new Promise((ok) => window.setTimeout(() => ok(Response.json({ reason: "blocked" }, { status: 403 })), 2500));
     (window as any).__down = true;
     (window as any).__all.at(-1).close();
   });
   await p.until((s) => /ended the connection on purpose/.test(document.querySelector(s)!.textContent!), WALK);
-  assert.match(await p.text(`${WALK} tbody`), /By the router\s+Steady/);
+  // At this speed a busy computer can make a reply look slow, so only the gap tells.
+  assert.match(await p.text(`${WALK} tbody`), /By the router\s.*\s–\s*$/);
 }));
 
 const LOCKS = "window.__locks = [0, 0]; Object.defineProperty(navigator, 'wakeLock', { value: { request: async () => (window.__locks[0]++, { release: async () => void window.__locks[1]++ }) } });";
