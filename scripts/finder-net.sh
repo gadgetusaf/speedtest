@@ -17,6 +17,7 @@ if [ "${1:-}" != inside ]; then
   cd "$(dirname "$0")/../server"
   dir=$(mktemp -d)
   trap 'rm -rf "$dir"' EXIT
+  chmod 755 "$dir" # the finder runs as another user in there
   arch=$(docker version --format '{{.Server.Arch}}')
   CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -o "$dir/finder" ./cmd/finder
   CGO_ENABLED=0 GOOS=linux GOARCH=$arch go test -c -o "$dir/finder.test" ./cmd/finder
