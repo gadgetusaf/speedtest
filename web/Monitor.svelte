@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hearTests } from "./tabs.ts";
   import { onDestroy, tick } from "svelte";
   import { keepAwake } from "./awake.ts";
   import { dateTime, ms } from "./format.ts";
@@ -115,34 +116,7 @@
     if (worker) tell(paused ? "pause" : "resume");
   });
   // A speed test in another tab fills the same connection, so tabs tell each other.
-  const CHANNEL = "speedtest.testing";
-  const me = Math.random();
-  $effect(() => {
-    if (!worker || !("BroadcastChannel" in window)) return;
-    const tabs = new BroadcastChannel(CHANNEL);
-    let limit: ReturnType<typeof setTimeout> | undefined;
-    tabs.onmessage = ({ data }) => {
-      if (typeof data?.on !== "boolean" || data.from === me) return;
-      clearTimeout(limit);
-      elsewhere = data.on;
-      // That tab may be closed before it says that it's done.
-      if (elsewhere) limit = setTimeout(() => (elsewhere = false), 90_000);
-    };
-    return () => {
-      tabs.close();
-      clearTimeout(limit);
-      elsewhere = false;
-    };
-  });
-  $effect(() => {
-    if (!testing || !("BroadcastChannel" in window)) return;
-    const tabs = new BroadcastChannel(CHANNEL);
-    tabs.postMessage({ from: me, on: true });
-    return () => {
-      tabs.postMessage({ from: me, on: false });
-      tabs.close();
-    };
-  });
+  $effect(() => (worker ? hearTests((on) => (elsewhere = on)) : undefined));
   /** The page may be closed because nothing loads any more. */
   function leave() {
     if (shown && since !== undefined) onchange([cutOff(shown), ...watches.slice(1)]);
@@ -235,14 +209,14 @@
     </p>
   {/if}
   {#if events.length}
-    <table>
+    <div class="scroll"><table>
       <thead><tr><th scope="col">Started</th><th scope="col">What happened</th><th scope="col">Lasted</th></tr></thead>
       <tbody>
         {#each all ? events : events.slice(0, 8) as d (d.start + d.kind)}
           <tr><th scope="row">{time(d.start)}</th><td><i class={d.kind}></i>{what(d)}</td><td>{d.end - d.start < 1500 ? "a moment" : lasted(d.end - d.start)}</td></tr>
         {/each}
       </tbody>
-    </table>
+    </table></div>
   {/if}
   <p class="note">A dropout can also be this site's server or its proxy restarting. If other sites kept working at that time, it wasn't your connection.</p>
   <div class="row">
@@ -288,7 +262,7 @@
   .tiles div { display: flex; flex-direction: column; min-width: 0; padding: 0.625rem 0.75rem; border: 1px solid var(--grid); border-radius: 0.875rem; }
   .tiles span { font-size: 0.8125rem; line-height: 1.4; color: var(--ink-2); }
   .tiles b { font-size: 1.25rem; font-weight: 600; line-height: 1.4; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-  .tiles .bad { color: var(--poor); }
+  .tiles .bad { font-weight: 700; color: var(--poor); }
   table { width: 100%; max-width: 46rem; margin-block: 0.75rem; border-collapse: collapse; font-variant-numeric: tabular-nums; }
   th, td { padding: 0.35rem 0.4rem; text-align: left; font-weight: 400; border-bottom: 1px solid var(--grid); }
   th:first-child { padding-left: 0; }

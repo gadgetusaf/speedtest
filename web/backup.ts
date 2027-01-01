@@ -1,5 +1,5 @@
 import { decode, encode, type Entry, MAX_ENTRIES } from "./record.ts";
-import { cleanCrowded, type Crowded } from "./crowded.ts";
+import { cleanCrowded, type Crowded, SURE, type Unsure } from "./crowded.ts";
 import { addWatches, cleanWatches, packWatches, type Watch } from "./drops.ts";
 import { type Found, merge, packFound, unpackFound } from "./finder.ts";
 import { cleanPlan, type Plan } from "./plan.ts";
@@ -12,15 +12,23 @@ export interface Saved {
   entries: Entry[];
   plan: Plan;
   crowded: Crowded;
+  /** Left out if there are none. */
+  unsure?: Unsure;
   watches: Watch[];
   found: Found | null;
 }
 
+const KINDS = ["hidden", "shared"] as const;
+/** Only those there are, so that most files stay as they were. */
+const marksOf = (entries: Entry[], u: Unsure) =>
+  Object.fromEntries(KINDS.flatMap((k) => { const ats = entries.flatMap((e) => (u[k].has(e.at) ? e.at : [])); return ats.length ? [[k, ats]] : []; }));
+
 /** Without spaces between, as a full one with them would be over MAX_FILE, and couldn't be restored. */
-export const toBackup = ({ entries, plan, crowded, watches, found }: Saved): string =>
+export const toBackup = ({ entries, plan, crowded, unsure = SURE, watches, found }: Saved): string =>
   JSON.stringify({
     app: "speedtest", version: 1, plan,
     crowded: entries.flatMap((e) => (crowded.has(e.at) ? e.at : [])),
+    ...marksOf(entries, unsure),
     watches: packWatches(watches),
     ...(found && { finder: packFound(found) }),
     tests: entries.map((e) => encode(e, true)),
@@ -32,6 +40,9 @@ export interface Restored {
   plan: Plan;
   /** Tests in the file that others may have slowed. */
   crowded: number[];
+  /** Those that a background tab or a shared connection may have. */
+  hidden: number[];
+  shared: number[];
   /** Drop monitor sessions and problem finder results in the file. */
   watches: Watch[];
   found: Found | null;
@@ -45,7 +56,7 @@ export interface Restored {
 
 /** Adds a backup's tests to `mine`, which always wins. Null if it isn't a backup. */
 export function restore(text: string, mine: Entry[]): Restored | null {
-  let file: Partial<Record<"app" | "version" | "plan" | "crowded" | "watches" | "finder" | "tests", unknown>> | null;
+  let file: Partial<Record<"app" | "version" | "plan" | "crowded" | "hidden" | "shared" | "watches" | "finder" | "tests", unknown>> | null;
   try {
     file = JSON.parse(text);
   } catch {
@@ -70,7 +81,7 @@ export function restore(text: string, mine: Entry[]): Restored | null {
   // Older tests in the file never push out ones that are already here.
   const fits = newest(fresh).slice(0, Math.max(0, MAX_ENTRIES - mine.length));
   return {
-    entries: newest([...mine, ...fits]), plan: cleanPlan(file.plan), crowded: cleanCrowded(file.crowded),
+    entries: newest([...mine, ...fits]), plan: cleanPlan(file.plan), crowded: cleanCrowded(file.crowded), hidden: cleanCrowded(file.hidden), shared: cleanCrowded(file.shared),
     watches: cleanWatches(file.watches), found: finder?.hours.length || finder?.outages.length ? finder : null,
     added: fits.length, known, unreadable, dropped: fresh.length - fits.length,
   };
@@ -94,6 +105,7 @@ export function restoredText(r: Restored | null, news: string[], added = true, l
 
 /** Adds a backup to what is here, which always wins. Names what is new, and says what was `left` out. */
 export function combine(have: Saved, r: Restored): { next: Saved; news: string[]; left: string[] } {
+  const { unsure = SURE } = have;
   const mine = new Set(have.entries.map((e) => e.at));
   const fresh = new Set(r.entries.map((e) => e.at).filter((t) => !mine.has(t)));
   const watches = addWatches(have.watches, r.watches);
@@ -103,11 +115,12 @@ export function combine(have: Saved, r: Restored): { next: Saved; news: string[]
   const found = joins && have.found && JSON.stringify(merged) === JSON.stringify(have.found) ? have.found : merged;
   // A plan entered here is newer than one in a file.
   const planned = !have.plan.download && !have.plan.upload && (r.plan.download > 0 || r.plan.upload > 0);
+  const marks = (old: Crowded, more: number[]) => new Set([...old, ...more.filter((t) => fresh.has(t))]);
   const n = watches.length - have.watches.length;
   const here = new Set(have.watches.map((w) => w.start));
   const over = r.watches.filter((w) => !here.has(w.start)).length - n;
   return {
-    next: { entries: r.entries, plan: planned ? r.plan : have.plan, crowded: new Set([...have.crowded, ...r.crowded.filter((t) => fresh.has(t))]), watches, found },
+    next: { entries: r.entries, plan: planned ? r.plan : have.plan, crowded: marks(have.crowded, r.crowded), ...((have.unsure || r.hidden.length + r.shared.length > 0) && { unsure: { hidden: marks(unsure.hidden, r.hidden), shared: marks(unsure.shared, r.shared) } }), watches, found },
     news: [
       r.added && count(r.added, "test"), n && count(n, "drop monitor session"), found !== have.found && "problem finder results", planned && "plan speeds",
     ].filter((s) => typeof s === "string"),
@@ -124,12 +137,15 @@ export function takeBack(now: Saved, before: Saved, next: Saved): Saved {
     const old = new Set(a.map(key));
     return new Set(b.map(key).filter((k) => !old.has(k)));
   };
+  const marks = (now: Crowded, before: Crowded, next: Crowded) => new Set([...now].filter((t) => before.has(t) || !next.has(t)));
+  const undo = (k: keyof Unsure) => marks((now.unsure ?? SURE)[k], (before.unsure ?? SURE)[k], (next.unsure ?? SURE)[k]);
   const tests = added((e) => e.at, before.entries, next.entries);
   const watches = added((w) => w.start, before.watches, next.watches);
   return {
     entries: now.entries.filter((e) => !tests.has(e.at)),
     plan: now.plan.download === next.plan.download && now.plan.upload === next.plan.upload ? before.plan : now.plan,
-    crowded: new Set([...now.crowded].filter((t) => before.crowded.has(t) || !next.crowded.has(t))),
+    crowded: marks(now.crowded, before.crowded, next.crowded),
+    ...(now.unsure && { unsure: { hidden: undo("hidden"), shared: undo("shared") } }),
     watches: now.watches.filter((w) => !watches.has(w.start)),
     found: now.found === next.found ? before.found : now.found,
   };

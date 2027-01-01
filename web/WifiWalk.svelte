@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hearTests } from "./tabs.ts";
   import { onDestroy, tick, untrack } from "svelte";
   import { lasted, steady } from "./drops.ts";
   import type { Level } from "./diagnose.ts";
@@ -73,7 +74,10 @@
   let turn = 0; // so that a lock that comes late is let go
   let audio: AudioContext | null = null;
 
-  const paused = $derived(testing || hidden);
+  /** Another tab runs a speed test. */
+  let elsewhere = $state(false);
+  $effect(() => (on ? hearTests((busy) => (elsewhere = busy)) : undefined));
+  const paused = $derived(testing || elsewhere || hidden);
   const here = $derived(walk.visits.at(-1)?.room ?? "");
   const waited = $derived(asked ? now - asked : 0);
   /** With the wait that is still going on. */
@@ -364,6 +368,7 @@
   const status = $derived(
     !on ? problem
     : testing ? "Paused during the speed test."
+    : elsewhere ? "Paused during a speed test in another tab."
     : hidden ? "Paused while the page is out of sight."
     : waited >= GAP ? `No reply for ${lasted(waited)}`
     : live ? `Reply after ${ms(recent.at(-1)!)} ms` : "Connecting…",
@@ -436,13 +441,13 @@
   </form>
 {:else if found}
   {#if found.verdict.worst}<div class="row"><button class="quiet go" onclick={() => { handover.take(found!.verdict.worst!); oncheck(); }}>Test the speed there with the Wi-Fi check</button></div>{/if}
-  <table>
+  <div class="scroll"><table>
     <thead><tr><th scope="col">Room</th><th scope="col">Replies</th><th scope="col">Longest gap</th>{#if signals}<th scope="col">Signal</th>{/if}</tr></thead>
     <tbody>
       {#each found.rooms as r (r.room)}<tr><th scope="row"><span class="name">{#if level(r)}<Mark level={level(r)!} />{/if}<span>{r.room}</span></span></th><td>{repliesText(r)}{r.bad.length ? "" : ", too short to count"}</td><td>{gapText(r)}</td>{#if signals}<td>{r.signal?.rssi != null ? signalText(r.signal.rssi) : "–"}</td>{/if}</tr>{/each}
       {#each walk.ways as w, i (i)}<tr><th scope="row">{w.from} to {w.to}</th><td>–</td><td>{lasted(w.ms)}</td>{#if signals}<td>–</td>{/if}</tr>{/each}
     </tbody>
-  </table>
+  </table></div>
   <p class="note">Browsers can't see {signals ? "" : "the signal strength or "}which mesh unit is in use, so causes are guesses. {kept ? "This browser keeps this list for an hour, so that a reload doesn't lose it." : "This list is gone when you close the page."}</p>
 {/if}
 </div>

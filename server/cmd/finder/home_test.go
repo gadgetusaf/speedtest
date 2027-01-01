@@ -365,10 +365,15 @@ func TestTheLineIsStopped(t *testing.T) {
 		if no != nil {
 			t.Fatal(no)
 		}
-		for !h.t.b.ours.during(clock(), clock().Add(time.Second)) {
+		runs := func() bool { // `during` also covers the last one
+			o := &h.t.b.ours
+			o.mu.Lock()
+			defer o.mu.Unlock()
+			return o.stop != nil
+		}
+		for !runs() {
 			time.Sleep(time.Millisecond)
 		}
-		time.Sleep(20 * time.Millisecond) // `during` also covers the last one
 		end(id)
 		h.jobs.Wait()
 		if h.line.State != "failed" || h.line.Text != want {
@@ -453,7 +458,7 @@ func TestARealTest(t *testing.T) {
 	if status, err := s.push(t.Context(), 4<<20); err != nil || status != 204 {
 		t.Error(status, err)
 	}
-	if _, got, err := s.ask(t.Context()); err != nil || got.Bytes != 4<<20 || got.T <= 0 {
+	if _, got, err := s.ask(t.Context(), stalled); err != nil || got.Bytes != 4<<20 || got.T <= 0 {
 		t.Errorf("%+v %v", got, err)
 	}
 	if status, _ := s.push(t.Context(), homePiece+1); status == 204 {
@@ -468,7 +473,7 @@ func TestARealTest(t *testing.T) {
 		res.Body.Close()
 	}
 	s.end("")
-	if _, _, err := s.ask(t.Context()); !errors.As(err, new(statusError)) {
+	if _, _, err := s.ask(t.Context(), stalled); !errors.As(err, new(statusError)) {
 		t.Error("it goes on", err)
 	}
 }

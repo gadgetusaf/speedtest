@@ -12,9 +12,14 @@ const EVERY_MS = 100;
 /** Enough for a slow link, which would need far longer for all of them. */
 const FEWEST = 10;
 
+/** How long an answer may take. */
+const PATIENCE_MS = 10_000;
+/** With no answer at all, one that was awaited this long still says how slow they are. */
+const TELLING_MS = 1_000;
+
 /** Times one small request. */
-export async function probe(url: string, stop?: AbortSignal): Promise<{ rtt: number; body: string; protocol: string }> {
-  const timeout = AbortSignal.timeout(10_000);
+export async function probe(url: string, stop?: AbortSignal, patience = PATIENCE_MS): Promise<{ rtt: number; body: string; protocol: string }> {
+  const timeout = AbortSignal.timeout(patience);
   url += `?n=${count++}`;
   // The browser stops recording timings once its list is full.
   performance.clearResourceTimings();
@@ -51,6 +56,7 @@ export async function measurePing(o: Session, onValue: (ms: number) => void): Pr
 export function watchPing(o: Session, stop: AbortSignal, ready: () => boolean, rtts: number[] = []): () => Latency | null {
   let asked = 0;
   let stopped = 0;
+  let given = 0; // the longest wait that was given up
   stop.addEventListener("abort", () => (stopped = performance.now()), { once: true });
   void (async () => {
     while (!stop.aborted) {
@@ -59,6 +65,7 @@ export function watchPing(o: Session, stop: AbortSignal, ready: () => boolean, r
         // A failure that matters also stops the transfer, which reports it.
         const answer = await probe(o.test, stop).catch(() => null);
         if (stop.aborted) return;
+        if (!answer) given = Math.max(given, performance.now() - asked);
         asked = 0;
         if (answer) rtts.push(answer.rtt);
       }
@@ -66,7 +73,11 @@ export function watchPing(o: Session, stop: AbortSignal, ready: () => boolean, r
     }
   })();
   return () => {
-    if (rtts.length === 0) return null;
+    if (rtts.length === 0) {
+      // None got through the queue in time. That is no missing number, but the worst one.
+      const most = Math.max(given, asked && stopped - asked - RECORD_MS);
+      return most >= TELLING_MS ? latency([most]) : null;
+    }
     // The slowest is the likeliest to be still under way at the end. It took at
     // least this long, and leaving it out would flatter the connection.
     const waited = asked && stopped - asked - RECORD_MS;

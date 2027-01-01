@@ -253,6 +253,7 @@ func openHomes(dir string, most int, contact string, now time.Time) (*homes, err
 			x.unsaved = x.unsaved || len(x.Push) > 0
 			x.Push = nil
 		}
+		h.flush() // or a crash now would bring them back
 	}
 	h.sweep(now)
 	return h, nil
@@ -275,6 +276,11 @@ func (h *homes) load(id string) {
 			h.damaged++
 			return
 		}
+	}
+	// Another version may know more push services. One of them is no reason to lose the home.
+	x.Push = slices.DeleteFunc(x.Push, func(e string) bool { return !knownPushService(e) })
+	if now := h.looked; x.Heard.After(now) && !x.Heard.IsZero() { // saved by a clock that was wrong
+		x.Heard = now
 	}
 	if err == nil && !x.good() {
 		err = errDamaged
@@ -299,7 +305,7 @@ func (f *homeFile) good() bool {
 		return s == nil || s.Version > 0 && s.Version <= maxVersion && len(s.Data) == smallSealed
 	}
 	return hexSecret.MatchString(f.Write) && hexSecret.MatchString(f.Read) && hexSecret.MatchString(f.Drop) && !f.Made.IsZero() && !f.Heard.IsZero() && small(f.State) && small(f.Name) &&
-		len(f.Push) <= maxDevices && !slices.ContainsFunc(f.Push, func(e string) bool { return !knownPushService(e) })
+		len(f.Push) <= maxDevices
 }
 
 // The results' file is the version in 8 bytes, then the sealed data.
@@ -607,6 +613,19 @@ func (h *homes) remove(id string) error {
 	defer h.mu.Unlock()
 	delete(h.all, id)
 	return nil
+}
+
+// removeLeft deletes what is left of a home that can't be read.
+func (h *homes) removeLeft(id string) error {
+	h.disk.Lock()
+	defer h.disk.Unlock()
+	h.mu.Lock()
+	_, known := h.all[id]
+	h.mu.Unlock()
+	if known {
+		return errNoHome // it was paired again just now
+	}
+	return h.removeFiles(id)
 }
 
 func (h *homes) removeFiles(id string) error {

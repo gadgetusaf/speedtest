@@ -88,6 +88,14 @@ func defaultDir() (string, error) {
 	return filepath.Join(base, "speedtest-finder"), err
 }
 
+// howToRun says what starts a finder that uses what was just saved.
+func howToRun() string {
+	if runtime.GOOS == "linux" && os.Geteuid() != 0 && os.Getenv("FINDER_DIR") == "" {
+		return "use \"finder run\", or \"sudo finder install\", which takes your results and settings along."
+	}
+	return "use \"finder install\" or \"finder run\"."
+}
+
 // patient tries again for a moment on Windows, which refuses to open or replace a
 // file while a finder and a report are both using it.
 func patient(use func() error) (err error) {
@@ -262,9 +270,30 @@ func openStore(dir string, shown func(string)) (*store, func(), error) {
 	return s, unlock, nil
 }
 
+// newest is when the last of the results was; 0 if there are none.
+func (r *results) newest() (t ms) {
+	for _, o := range r.Outages {
+		t = max(t, o.End)
+	}
+	for _, h := range r.Hours {
+		t = max(t, h.At)
+	}
+	for _, x := range r.Tests {
+		t = max(t, x.At)
+	}
+	return
+}
+
 // prune rewrites the log without old, joined or damaged lines.
 func (s *store) prune(now time.Time) error {
 	r, err := load(s.dir, now)
+	if err == nil && r.newest() == 0 {
+		// All of it is old. The computer may have been off for that long, but its clock may also
+		// have started years ahead. Until there are new results, what is on the disk stays.
+		if all, _ := load(s.dir, time.UnixMilli(0)); all.newest() > 0 {
+			r, err = load(s.dir, time.UnixMilli(int64(all.newest())))
+		}
+	}
 	if err != nil {
 		return err
 	}

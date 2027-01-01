@@ -1,3 +1,4 @@
+import { surest, type Unsure } from "./crowded.ts";
 import type { Latency, Result } from "../engine/index.ts";
 import { groupBy } from "../engine/compat.ts";
 import { median } from "../engine/stats.ts";
@@ -126,9 +127,9 @@ export function rebase<T>(saved: T[], before: T[], after: T[], at: (x: T) => num
 
 /** How a test compares with the tests before it, or null if they can't tell.
  * Those that ran alongside others don't show what is usual. */
-export function compare(entry: Entry, history: Entry[], crowded: ReadonlySet<number> = new Set()): string | null {
+export function compare(entry: Entry, history: Entry[], crowded: ReadonlySet<number> = new Set(), unsure?: Unsure): string | null {
   // A named test is compared with others of that name, if there are enough.
-  const earlier = history.filter((e) => e.at < entry.at && !crowded.has(e.at));
+  const earlier = surest(history.filter((e) => e.at < entry.at && !crowded.has(e.at)), unsure);
   const alike = entry.name ? earlier.filter((e) => e.name === entry.name) : [];
   const named = alike.length >= 2;
   const before = (named ? alike : earlier).slice(0, 10);

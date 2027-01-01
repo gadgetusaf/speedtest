@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, tick, untrack } from "svelte";
   import type { Phase } from "../engine/index.ts";
-  import type { Crowded } from "./crowded.ts";
+  import { type Crowded, SURE, type Unsure } from "./crowded.ts";
   import { add, ENDED, type Kept, loadKept, MOST, type Msg, NAMES, type Place, placeAfter, saveKept, type Seen, stepOf, toMsg } from "./help.ts";
   import { LIFE, Line, type Link, newMe, stayAwake } from "./helpline.ts";
   import { ms, speed } from "./format.ts";
@@ -18,13 +18,14 @@
     message: string;
     entries: Entry[];
     crowded: Crowded;
+    unsure?: Unsure;
     /** Any test is running or being repeated. */
     busy: boolean;
     /** Asks about data if it has to, then tests; null if it didn't finish. */
     test: (name?: string) => Promise<Entry | null>;
     stop: () => void;
   }
-  let { incoming = $bindable(), phase, live, latest, message, entries, crowded, busy, test, stop }: Props = $props();
+  let { incoming = $bindable(), phase, live, latest, message, entries, crowded, unsure = SURE, busy, test, stop }: Props = $props();
 
   /** `again` is the code, if it is worth another try. */
   type View = { at: "off" } | { at: "asking"; code: string } | { at: "on" } | { at: "over"; text: string; again: string | null };
@@ -122,7 +123,7 @@
   // A deleted test stops counting, so they're looked up each time.
   const seen = (): Seen[] => (kept?.tests ?? []).flatMap(({ at, ...how }) => {
     const entry = entries.find((e) => e.at === at) ?? (latest?.at === at ? latest : null);
-    return entry ? [{ ...how, entry, crowded: crowded.has(at) }] : [];
+    return entry ? [{ ...how, entry, crowded: crowded.has(at), hidden: unsure.hidden.has(at), shared: unsure.shared.has(at) }] : [];
   }).reduce(add, [] as Seen[]);
   const now = (): Msg => (phase && !earlier ? { t: "live", phase, value: live[phase] } : { t: "still", failed: unfinished });
 
@@ -213,10 +214,15 @@
       if (kept) quit(); // one helper at a time
       if (!works) view = { at: "over", text: "This needs the site's secure address, starting with https://.", again: null };
       else if (code) view = { at: "asking", code };
-      else view = { at: "over", text: "That link's code is damaged. Ask for the link again, or type the code under “Help someone”.", again: null };
+      else view = { at: "over", text: "That link's code is damaged. Ask for the link again, or open Tools, then “Help someone”, and type the code there.", again: null };
       void focus(true);
     });
   });
+  /** This card goes, so the focus moves to the main button. */
+  function close() {
+    view = { at: "off" };
+    document.querySelector<HTMLElement>(".meter > button")?.focus();
+  }
   function quit() {
     const old = line;
     finish(ENDED.helped.stopped);
@@ -247,7 +253,7 @@
       <p class="care"><b>Go on only if you know this person and asked for their help.</b> If someone called you out of the blue, press “No”.</p>
       <div class="row">
         <button class="main" onclick={agree}>Let them watch</button>
-        <button class="quiet" onclick={() => (view = { at: "off" })}>No, don't</button>
+        <button class="quiet" onclick={close}>No, don't</button>
       </div>
     {:else if view.at === "on"}
       <div role="status">
@@ -279,7 +285,7 @@
       <p role="status">{view.text}</p>
       <div class="row">
         {#if view.again}<button class="main" onclick={retry}>Try again</button>{/if}
-        <button class="quiet" onclick={() => (view = { at: "off" })}>Close</button>
+        <button class="quiet" onclick={close}>Close</button>
       </div>
     {/if}
   </section>

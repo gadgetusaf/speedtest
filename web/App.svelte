@@ -15,7 +15,8 @@
   import DataForm from "./DataForm.svelte";
   import Finder from "./Finder.svelte";
   import { type Found, loadFound, merge, packFound, saveFound } from "./finder.ts";
-  import { type Crowded, loadCrowded, saveCrowded } from "./crowded.ts";
+  import { hearTests, tellTest, testsElsewhere } from "./tabs.ts";
+  import { type Crowded, loadCrowded, type MarkName, saveCrowded, type Unsure } from "./crowded.ts";
   import Guide from "./Guide.svelte";
   import type { Go } from "./guide.ts";
   import Gauge from "./Gauge.svelte";
@@ -59,6 +60,8 @@
   const DURATION = 8;
   const UNSAVED = "This browser won't let the page save anything, so these will be gone when you close it.";
   const STOPPED = "Test stopped.";
+  const HIDDEN = "This page was in the background for part of the test, so the result may be low.";
+  const SHARED = "This site's setup put the whole test on one connection, so fast speeds may read low";
   const CROWDED = "Other tests were running on this server, so this may read low.";
 
   /** Some browsers block storage altogether, and even looking at it throws. */
@@ -70,7 +73,8 @@
     }
   }
   const readHistory = () => stored(() => load(localStorage), []);
-  const readCrowded = (es: Entry[]): Crowded => stored(() => loadCrowded(localStorage, es), new Set<number>());
+  const MARKS: MarkName[] = ["crowded", "hidden", "shared"];
+  const readMarks = (es: Entry[], name: MarkName): Crowded => stored(() => loadCrowded(localStorage, es, name), new Set<number>());
   const readPlan = () => stored(() => loadPlan(localStorage), NO_PLAN);
   const readWatches = () => stored(() => loadWatches(localStorage), []);
   const readFound = () => stored(() => loadFound(localStorage), null);
@@ -78,8 +82,8 @@
   let dataUnsaved = false;
   const readData = (or: DataUse) => stored(() => loadData(dataUnsaved ? { getItem: () => JSON.stringify(or) } : localStorage), or);
   /** What was last read or saved, to tell what changed here from what another tab changed. */
-  const disk = { history: readHistory(), crowded: [] as number[], plan: readPlan(), watches: readWatches(), found: readFound() };
-  disk.crowded = [...readCrowded(disk.history)];
+  const disk = { history: readHistory(), marks: { crowded: [], hidden: [], shared: [] } as Record<MarkName, number[]>, plan: readPlan(), watches: readWatches(), found: readFound() };
+  for (const name of MARKS) disk.marks[name] = [...readMarks(disk.history, name)];
 
   let phase = $state<Phase | null>(null);
   /** The last test run on this page. */
@@ -101,7 +105,10 @@
   /** The last one of those, as evidence. */
   let homeTest = $state.raw<FromHome | null>(stored(() => loadHome(localStorage), null));
   let history = $state.raw(disk.history);
-  let crowded = $state.raw<Crowded>(new Set(disk.crowded));
+  /** What may have slowed which tests. */
+  let marks = $state.raw<Record<MarkName, Crowded>>({ crowded: new Set(disk.marks.crowded), hidden: new Set(disk.marks.hidden), shared: new Set(disk.marks.shared) });
+  const crowded = $derived(marks.crowded);
+  const unsure: Unsure = $derived({ hidden: marks.hidden, shared: marks.shared });
   let saveFailed = $state(false);
   let message = $state("");
   let live = $state({ ping: 0, download: 0, upload: 0 });
@@ -146,6 +153,12 @@
   const running = $derived(phase !== null);
   /** Something fills the connection. */
   const filling = $derived(running || singleStep !== null);
+  /** Another tab tests. Both at once would share the line, and over plain HTTP a browser
+   * has too few connections for two, so neither would finish. */
+  let elsewhere = false;
+  $effect(() => hearTests((on) => (elsewhere = on)));
+  $effect(() => (filling ? tellTest() : undefined));
+  const ELSEWHERE = "Another tab is running a speed test. Wait until it's done, then try again.";
   const shown = $derived(running ? null : (linked ?? latest));
   const result = $derived(shown?.result ?? null);
   /** Opened from a link or the history, not just measured. */
@@ -153,12 +166,12 @@
   /** The one on screen as saved, with its name; undefined if it isn't ours. */
   const saved = $derived(shown ? history.find((e) => same(e, shown)) : undefined);
   const mine = $derived(saved !== undefined);
-  const comparison = $derived(saved ? compare(saved, history, crowded) : null);
+  const comparison = $derived(saved ? compare(saved, history, crowded, unsure) : null);
   // Someone else's result says nothing about this person's plan.
   const planFor = $derived(opened && !mine ? NO_PLAN : plan);
   const diagnosis = $derived(result && diagnose(result, planFor));
   /** Only for one's own new result: others say nothing about this connection now. */
-  const verdict = $derived(shown && !opened ? answer(shown, { entries: history, crowded, plan, watches, found, wifi: kept, home: inside ?? homeTest, hidden: wasHidden }, Date.now()) : null);
+  const verdict = $derived(shown && !opened ? answer(shown, { entries: history, crowded, unsure, plan, watches, found, wifi: kept, home: inside ?? homeTest, hidden: wasHidden, shared }, Date.now()) : null);
   const insideSays = $derived(inside ? homeVerdict(inside) : null);
   const active = $derived((Object.keys(TOOLS) as Tool[]).filter((t) => states[t]?.on));
   const reached = $derived(result && planText(result, planFor));
@@ -330,16 +343,20 @@
     const next = rebase(now, disk.history, entries, (e) => e.at).sort((a, b) => b.at - a.at);
     history = next;
     disk.history = now;
-    const marks = [...readCrowded(next)];
     const here = new Set(next.map((e) => e.at));
     if (mineOpen && !here.has(linked!.at)) clearLink(); // it was deleted
-    const gone = [...crowded].filter((t) => !here.has(t)); // these stay, for Undo
-    crowded = new Set([...rebase(marks, disk.crowded, [...crowded], (t) => t), ...gone]);
-    disk.crowded = marks;
+    const joined = { ...marks };
+    for (const name of MARKS) {
+      const saved = [...readMarks(next, name)];
+      const gone = [...marks[name]].filter((t) => !here.has(t)); // these stay, for Undo
+      joined[name] = new Set([...rebase(saved, disk.marks[name], [...marks[name]], (t) => t), ...gone]);
+      disk.marks[name] = saved;
+    }
+    marks = joined;
     if (!write) return;
     saveFailed = !stored(() => save(localStorage, next), false);
     if (!saveFailed) disk.history = next;
-    if (stored(() => (saveCrowded(localStorage, crowded), true), false)) disk.crowded = [...crowded];
+    for (const name of MARKS) if (stored(() => (saveCrowded(localStorage, joined[name], name), true), false)) disk.marks[name] = [...joined[name]];
   }
   function setPlan(p: Plan, write = true) {
     const [now, want] = [readPlan(), cleanPlan(p)];
@@ -373,7 +390,7 @@
    * dropouts saves every 2 seconds, and thousands of tests needn't be read again for that. */
   function catchUp(key: string | null = null) {
     const has = (name: string) => key === null || key === `speedtest.${name}`;
-    if (has("history") || has("crowded")) setHistory(history, false);
+    if (has("history") || MARKS.some(has)) setHistory(history, false);
     if (has("plan")) setPlan(plan, false);
     // While watching here, this happens at each ping, and the session on show stays.
     if (has("watches") && !states.monitor?.on) setWatches(watches, false);
@@ -412,11 +429,11 @@
   /** Everything saved here, as another tab may have changed it. */
   function everything(): Saved {
     catchUp();
-    return { entries: history, plan, crowded, watches, found };
+    return { entries: history, plan, crowded, unsure, watches, found };
   }
   /** Says so if the problem finder's results couldn't be saved; the list of tests does so itself. */
   function keep(s: Saved): string {
-    crowded = s.crowded;
+    marks = { ...marks, crowded: s.crowded, ...s.unsure };
     setHistory(s.entries);
     setPlan(s.plan);
     if (s.watches !== watches) setWatches(s.watches);
@@ -487,6 +504,11 @@
 
   /** Runs a test and says whether it finished. */
   async function run(name?: string): Promise<boolean> {
+    if (elsewhere && (await testsElsewhere())) {
+      message = ELSEWHERE;
+      return false;
+    }
+    if (abort) return false; // begun while that was asked
     // A name still being typed is saved before its field goes away.
     if (document.activeElement instanceof HTMLInputElement && meter?.contains(document.activeElement)) document.activeElement.blur();
     const controller = (abort = new AbortController());
@@ -521,7 +543,9 @@
       clearLink(); // a history link may have been clicked meanwhile
       shared = r.shared ?? false;
       latest = settle({ at: Date.now(), result: fair(r), ...(name && { name }) });
-      if (r.crowded) crowded = new Set([...crowded, latest.at]);
+      const { at } = latest;
+      const mark = (name: MarkName, on = false) => (on ? new Set([...marks[name], at]) : marks[name]);
+      marks = { crowded: mark("crowded", r.crowded), hidden: mark("hidden", wasHidden), shared: mark("shared", shared) };
       setHistory([latest, ...history]);
       return true;
     } catch (e) {
@@ -543,12 +567,15 @@
   const failText = (e: unknown) =>
     e instanceof RefusedError ? refusalText(e.refusal)
     : e instanceof LoadError ? "The test couldn't start. The site may have been updated since you opened it, so reload the page and try again."
+    : e instanceof TypeError ? "The test couldn't finish. Check your connection and try again." // the browser's own words help nobody
     : `The test couldn't finish (${(e as Error).message}). Check your connection and try again.`;
 
   /** Compares one download with several, and shows it below the results. */
   async function runCompare() {
     const mine = latest;
     if (!mine || !(await allowed(1, singleGB(mine.result.download))) || abort || latest !== mine) return;
+    if (elsewhere && (await testsElsewhere())) return void (singleProblem = ELSEWHERE);
+    if (abort || latest !== mine) return;
     const controller = (abort = new AbortController());
     const moved: Point[][] = [[], [], []];
     single = undefined;
@@ -614,7 +641,7 @@
 />
 <svelte:document onvisibilitychange={() => { if (running && document.hidden) wasHidden = true; }} />
 
-<Helped bind:incoming={watcher} {phase} {live} {latest} {message} entries={history} {crowded} busy={filling || repeating} test={runAsked} stop={() => abort?.abort()} />
+<Helped bind:incoming={watcher} {phase} {live} {latest} {message} entries={history} {crowded} {unsure} busy={filling || repeating} test={runAsked} stop={() => abort?.abort()} />
 <main>
   <h1>{site.name}</h1>
   <!-- Before the dial, as they say whose numbers those are. -->
@@ -624,7 +651,7 @@
       <p>{dateTime(shown.at)}</p>
       <p class="fine">
         {mine
-          ? [comparison ?? "This is one of your earlier tests.", crowded.has(shown.at) && CROWDED].filter(Boolean).join(" ")
+          ? [comparison ?? "This is one of your earlier tests.", crowded.has(shown.at) && CROWDED, unsure.hidden.has(shown.at) && HIDDEN, unsure.shared.has(shown.at) && `${SHARED}.`].filter(Boolean).join(" ")
           : "Someone sent you this result. It describes their connection, not yours, and links can be edited, so it isn't proof."}
       </p>
       <button class="quiet" onclick={() => { clearLink(); main?.focus(); }}>Close this result</button>
@@ -659,8 +686,8 @@
     <p class="fine">
       {#if result && !opened}
         {#if shown && crowded.has(shown.at)}{CROWDED}{/if}
-        {#if shared}This site's setup put the whole test on one connection, so fast speeds may read low{site.busyPing ? " and busy ping high" : ""}.{/if}
-        {#if wasHidden}This page was in the background for part of the test, so the result may be low.{/if}
+        {#if shared}{SHARED}{site.busyPing ? " and busy ping high." : "."}{/if}
+        {#if wasHidden}{HIDDEN}{/if}
       {:else if !running && !result && each === null}
         Fast connections can use several GB of data per test.
       {/if}
@@ -722,15 +749,15 @@
     {#snippet tool(id: Tool, state: Partial<State> | undefined, children: Snippet)}
       <ToolRow {id} {state} bind:open={open[id]} onchoose={(now) => choose(id, now)} {children} />
     {/snippet}
-    {#snippet guided()}<Guide known={{ entries: history, crowded, plan, watches, found, wifi: kept }} busy={filling || repeating} ongo={follow} />{/snippet}
+    {#snippet guided()}<Guide known={{ entries: history, crowded, unsure, plan, watches, found, wifi: kept }} busy={filling || repeating} ongo={follow} />{/snippet}
     {#snippet tests()}
       {#if saveFailed}<p class="fine">{UNSAVED}</p>{/if}
       <History entries={history} {crowded} current={saved?.at ?? null} onchange={setHistory} backup={() => toBackup(everything())} onrestore={(text) => addBackup(text)?.text ?? restoredText(null, [])} onpick={showPicked} />
     {/snippet}
-    {#snippet times()}<Insights entries={history} {crowded} {plan} {watches} {found} />{/snippet}
-    {#snippet wifi()}<WifiCheck entries={history} {crowded} {plan} busy={filling || repeating} {message} run={runCheck} {allowed} stop={() => abort?.abort()} keep={keepCheck} report={reports.wifi} />{/snippet}
+    {#snippet times()}<Insights entries={history} {crowded} {unsure} {plan} {watches} {found} />{/snippet}
+    {#snippet wifi()}<WifiCheck entries={history} {crowded} {unsure} {plan} busy={filling || repeating} {message} run={runCheck} {allowed} stop={() => abort?.abort()} keep={keepCheck} report={reports.wifi} />{/snippet}
     {#snippet walk()}<WifiWalk bind:incoming={signal} {names} testing={filling} oncheck={() => openTool("wifi")} report={reports.walk} show={() => show("walk")} />{/snippet}
-    {#snippet device()}<DeviceCheck bind:incoming={other} entries={history} {crowded} busy={filling || repeating} {message} run={runCheck} {allowed} stop={() => abort?.abort()} report={reports.device} show={() => show("device")} />{/snippet}
+    {#snippet device()}<DeviceCheck bind:incoming={other} entries={history} {crowded} {unsure} busy={filling || repeating} {message} run={runCheck} {allowed} stop={() => abort?.abort()} report={reports.device} show={() => show("device")} />{/snippet}
     {#snippet monitor()}<Monitor {watches} {found} onchange={setWatches} testing={filling} report={reports.monitor} />{/snippet}
     {#snippet finder()}<Finder {found} onchange={setFound} />{/snippet}
     {#snippet lookAfter()}<Homes bind:incoming={home} testing={filling} report={reports.homes} show={() => show("homes")} />{/snippet}
@@ -760,7 +787,7 @@
       <p id="group-tests">Look back</p>
       <div class="cards">
         {@render tool("history", { news: historyNews(history) }, tests)}
-        {#if history.length > 0 || found}{@render tool("times", { news: timesNews(history, crowded) }, times)}{/if}
+        {#if history.length > 0 || found}{@render tool("times", { news: timesNews(history, crowded, unsure) }, times)}{/if}
         {@render tool("move", states.move, move)}
       </div>
     </div>

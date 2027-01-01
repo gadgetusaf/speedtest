@@ -63,7 +63,7 @@ func spend(buckets map[string]bucket, key string, perHour int, now time.Time) (w
 func (a *api) homeFor(w http.ResponseWriter, r *http.Request, need access) string {
 	h, id, now := a.homes, r.Header.Get("X-Home"), a.homes.clock()
 	h.mu.Lock()
-	wait := spend(h.clients, clientKey(r, a.trustProxy), homeAsksPerHour, now)
+	wait := spend(h.clients, clientKey(r, a.trusts(r)), homeAsksPerHour, now)
 	h.mu.Unlock()
 	if wait > 0 {
 		tooMany(w, http.StatusTooManyRequests, wait)
@@ -95,7 +95,7 @@ func (a *api) homeFor(w http.ResponseWriter, r *http.Request, need access) strin
 func (a *api) addHome(w http.ResponseWriter, r *http.Request) {
 	h, now := a.homes, a.homes.clock()
 	h.mu.Lock()
-	wait := spend(h.joins, clientKey(r, a.trustProxy), registersPerHour, now)
+	wait := spend(h.joins, clientKey(r, a.trusts(r)), registersPerHour, now)
 	h.mu.Unlock()
 	if wait > 0 {
 		tooMany(w, http.StatusTooManyRequests, wait)
@@ -352,6 +352,11 @@ func (a *api) deleteHome(w http.ResponseWriter, r *http.Request) {
 	known := h.all[id] != nil
 	h.mu.Unlock()
 	if homeNumber.MatchString(id) && !known {
+		// Its file may have been damaged. Nobody else knows the number.
+		if err := h.removeLeft(id); err != nil {
+			notSaved(w)
+			return
+		}
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}

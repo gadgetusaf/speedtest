@@ -32,6 +32,7 @@ var publicServices6 = [len(publicServices)]netip.Addr{
 
 const (
 	pingWait   = time.Second
+	secondWait = 3 * time.Second         // a full line can hold an answer up for longer than pingWait
 	slowWait   = 4 * time.Second         // for lookups and the owner's site
 	serverWait = 1300 * time.Millisecond // per name server, so that three fit in slowWait
 	farthest   = 6                       // steps in which the provider must show up
@@ -197,7 +198,11 @@ var stopwatch = func() (elapsed func() time.Duration) {
 	return func() time.Duration { return time.Since(start) }
 }
 
-// ask pings, and on a second try also connects. Being refused is an answer too.
+var sendPing = ping // tests delay it
+
+// ask pings. A second try decides if there is an outage, so it also connects, and waits longer,
+// or a full upload would look like one. Being refused is an answer too. It pings each second,
+// to notice soon when an outage ends.
 func ask(a netip.Addr, second bool, ports ...uint16) (time.Duration, bool) {
 	if !a.IsValid() {
 		return 0, false
@@ -206,18 +211,34 @@ func ask(a netip.Addr, second bool, ports ...uint16) (time.Duration, bool) {
 		rtt time.Duration
 		ok  bool
 	}
-	answers := make(chan answer, 1+len(ports))
-	go func() {
-		r, err := ping(a, plentySize, pingWait)
-		answers <- answer{r.rtt, err == nil && !r.expired}
-	}()
-	n := 1
+	pings, wait := 1, pingWait
+	if second {
+		pings, wait = int(secondWait/pingWait), secondWait
+	}
+	answers := make(chan answer, pings+len(ports))
+	done := make(chan struct{})
+	defer close(done)
+	for i := range pings {
+		go func() {
+			late := time.Duration(i) * pingWait
+			if late > 0 {
+				select {
+				case <-done:
+					return
+				case <-time.After(late):
+				}
+			}
+			r, err := sendPing(a, plentySize, wait-late)
+			answers <- answer{r.rtt, err == nil && !r.expired}
+		}()
+	}
+	n := pings
 	if second {
 		for _, port := range ports {
 			n++
 			go func() {
 				elapsed := stopwatch()
-				c, err := net.DialTimeout("tcp", netip.AddrPortFrom(a, port).String(), pingWait)
+				c, err := net.DialTimeout("tcp", netip.AddrPortFrom(a, port).String(), wait)
 				if err == nil {
 					c.Close()
 				}

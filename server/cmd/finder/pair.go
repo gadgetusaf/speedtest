@@ -471,7 +471,7 @@ func (c pairCommand) soon() string {
 	if running(c.dir) {
 		return "The running finder uses it within a minute."
 	}
-	return "The site hears of it once the finder runs: use \"finder install\" or \"finder run\"."
+	return "The site hears of it once the finder runs: " + howToRun()
 }
 
 var (

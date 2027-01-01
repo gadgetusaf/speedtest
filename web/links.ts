@@ -41,7 +41,7 @@ const timeout = () => AbortSignal.timeout(10_000);
 export async function makeLink(store: Store, entry: Entry): Promise<ShortLink> {
   const data = encode(entry);
   const res = await fetch("/api/links", { method: "POST", body: data, signal: timeout() }).catch(() => null);
-  if (res?.status === 429) throw new Error("You've made a lot of short links. Try again in a few minutes, or copy the long link.");
+  if (res?.status === 429) throw new Error("You've made a lot of short links. Delete some or try again later, or copy the long link.");
   if (res?.status === 403) throw new Error("This site doesn't accept short links from your network. The long link works.");
   const made = (await res?.json().catch(() => null)) as Partial<ShortLink> | null;
   if (!res?.ok || !made || !/^[a-z2-7]{8}$/.test(made.code ?? "") || !made.key || !made.until) throw new Error("The short link couldn't be made. The long link works.");

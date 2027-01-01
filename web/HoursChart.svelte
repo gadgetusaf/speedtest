@@ -62,14 +62,14 @@
 {#if table}
   <details>
     <summary>Show as a table</summary>
-    <table>
+    <div class="scroll"><table>
       <thead><tr><th scope="col">Hour</th><th scope="col">Down Mbps</th><th scope="col">Up Mbps</th><th scope="col">Tests</th></tr></thead>
       <tbody>
         {#each hours.filter((h) => h.count) as h (h.hour)}
           <tr><th scope="row">{hourName(h.hour)}</th><td>{speed(h.download)}</td><td>{speed(h.upload)}</td><td>{h.count}</td></tr>
         {/each}
       </tbody>
-    </table>
+    </table></div>
   </details>
 {/if}
 

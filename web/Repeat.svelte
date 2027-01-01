@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { once } from "./twice.ts";
   import { keepAwake } from "./awake.ts";
   import { alone, type Crowded } from "./crowded.ts";
   import { askPermission, isSlow, notifySlow, type Permission, suggestLimit } from "./alerts.ts";
@@ -146,7 +147,7 @@
 </p>
 <div class="row">
   <label>Every <select bind:value={minutes} disabled={active}>{#each CHOICES as c (c)}<option value={c}>{c} minutes</option>{/each}</select></label>
-  <button class="quiet" disabled={blocked && !active} onclick={toggle}>{active ? "Stop repeating" : "Start repeating"}</button>
+  <button class="quiet" disabled={blocked && !active} onclick={once(toggle)}>{active ? "Stop repeating" : "Start repeating"}</button>
 </div>
 {#if !active && last}<p class="note">{dataText(last, minutes)}</p>{/if}
 {#if slow.length}<div class="slow" role="status"><b>Below your limit:</b> {slow.map((e) => `${time(e.at)}, ${speed(e.result.download)} Mbps`).join("; ")}</div>{/if}
@@ -169,7 +170,7 @@
   .note { font-size: 0.875rem; color: var(--ink-2); max-width: 46rem; }
   .row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin-block: 0.75rem; }
   .alerts { gap: 0.25rem 0.75rem; margin-bottom: 0; padding-top: 0.75rem; border-top: 1px solid var(--grid); }
-  label { display: inline-flex; align-items: center; gap: 0.5rem; min-height: 2.5rem; }
+  label { display: inline-flex; flex-wrap: wrap; max-width: 100%; align-items: center; gap: 0.5rem; min-height: 2.5rem; }
   .status { font-weight: 600; font-variant-numeric: tabular-nums; }
   .bars { display: block; max-width: 100%; margin-block: 0.75rem 0.5rem; }
   .bars rect { fill: var(--download); }

@@ -173,3 +173,11 @@ test("the kept home test is read as strictly as the link", () => {
     assert.equal(loadHome(store), null, bad);
   }
 });
+test("the plan isn't the limit while the other direction gets far less than it", () => {
+  const a = say(line({ download: 40, upload: 0.95 }), { plan: { download: 100, upload: 1 } });
+  assert.equal(a.says, "You get much less than you pay for. It isn't clear yet why.");
+  assert.match(a.reasons[0]!, /40% of the download/);
+});
+test("all of a small plan arrives, so Wi-Fi isn't to blame", () => {
+  assert.equal(say(line({ download: 3.95, upload: 0.98 }), { plan: { download: 4, upload: 1 }, wifi: wifi() }).says, "Your plan itself is what limits you.");
+});

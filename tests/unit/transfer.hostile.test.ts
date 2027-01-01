@@ -363,9 +363,10 @@ test("download: byte counts far past 32 bits stay exact", async () => {
   close(shown.at(-1)!, 8e6, "live");
 });
 
-test("download: a test of no length is an error, not a speed of 0 or NaN", async () => {
+test("download: a test of no length still measures between two samples, not a speed of 0 or NaN", async () => {
   serve({ download: steady });
-  sameError(await download({ duration: 0 }), "The test ended before warm-up finished");
+  const end = await download({ duration: 0 });
+  assert.ok(end.value!.mbps > 0, JSON.stringify(end));
 });
 
 class FakeSocket {
@@ -394,14 +395,49 @@ function sockets(script: (ws: FakeSocket) => void) {
   return FakeSocket.all;
 }
 
-test("download: a socket the proxy keeps cutting ends the test and closes the others", async () => {
-  serve({});
+test("download: a stream whose socket is cut twice goes on with plain requests, and says so", async () => {
+  const seen = serve({ download: steady });
   const all = sockets((ws) => {
     add(() => ws.onmessage!({ data: new ArrayBuffer(1000) }), 5, 10);
     if (all.length === 2 || all.length > 3) add(() => ws.onclose!(), all.length > 3 ? 1 : 100);
   });
-  sameError(await download({ sockets: true, streams: 3, duration: 5 }), "The connection closed early");
-  assert.deepEqual(all.map((ws) => [ws.url, ws.closed]), Array(6).fill(["ws://test/api/test/1/socket/download", true]));
+  const end = await download({ sockets: true, streams: 3, duration: 5 });
+  assert.equal(end.value?.fell, true);
+  assert.deepEqual(all.map((ws) => [ws.url, ws.closed]), Array(4).fill(["ws://test/api/test/1/socket/download", true]));
+  assert.equal(seen.filter((s) => s.kind === "download").length, 1);
+  assert.equal(stillOpen(seen), 0);
+});
+
+test("download: sockets that open but bring nothing give way to plain requests", async () => {
+  const seen = serve({ download: steady });
+  const all = sockets((ws) => add(() => ws.onopen!(), 5));
+  const end = await download({ sockets: true, streams: 3, duration: 1 });
+  assert.ok(end.value!.mbps > 0 && end.value!.fell, JSON.stringify(end));
+  assert.equal(all.length, 3);
+  assert.equal(seen.filter((s) => s.kind === "download").length, 3);
+});
+
+test("download: one that begins and then brings nothing was cut off, and isn't slow", async () => {
+  serve({});
+  sockets((ws) => { for (let i = 1; i < 60; i++) add(() => ws.onmessage!({ data: new ArrayBuffer(1000) }), i * 10); });
+  sameError(await download({ sockets: true, duration: 8 }), "no data came for 5 seconds");
+});
+
+test("download: pings that never get through the queue count as the wait they had", async () => {
+  serve({ download: steady, ping: (init) => never(init.signal) });
+  const end = await download({ warmup: 1, duration: 4 });
+  assert.equal(end.value!.ping!.count, 1);
+  assert.ok(end.value!.ping!.median > 3_000, JSON.stringify(end.value));
+});
+
+test("upload: in a queue longer than the test, it goes on until two counts can be compared", async () => {
+  // The first after the start comes at once, and the rest only every 6 seconds.
+  serve({ ping: async (_, n) => {
+    if (n > 1) await new Promise<void>((r) => add(r, 6_000));
+    return Response.json({ t: now, bytes: n ? now * 125 : 0 });
+  }, upload: hold });
+  const end = await upload({ warmup: 2, duration: 3 });
+  assert.ok(Math.abs(end.value!.mbps - 1) < 0.05, JSON.stringify(end));
 });
 
 test("download: a text message on the socket can't keep the test running forever", async () => {
@@ -482,11 +518,11 @@ test("upload: a test the server forgot midway ends with the status", async () =>
   assert.equal(stillOpen(seen), 0);
 });
 
-test("upload: a report that never comes is given up on after 10 seconds", async () => {
+test("upload: a report that never comes is given up on after 25 seconds", async () => {
   const seen = serve({ ping: (init, n) => (n < 3 ? reports(good)(init, n) : never(init.signal)), upload: hold });
   const end = await upload();
   assert.equal(end.error?.name, "TimeoutError");
-  assert.equal(now - seen.filter((s) => s.kind === "ping").at(-1)!.at, 10_000);
+  assert.equal(now - seen.filter((s) => s.kind === "ping").at(-1)!.at, 25_000);
   assert.equal(stillOpen(seen), 0);
 });
 

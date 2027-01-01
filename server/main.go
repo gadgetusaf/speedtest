@@ -27,11 +27,14 @@ var staticFiles embed.FS
 func main() {
 	var c Config
 	addr := flag.String("addr", "127.0.0.1:8080", "address to listen on")
+	adminHosts := flag.String("admin-hosts", "", "the only names under which the status page, and with SECUREADMIN=1 all of the owner's pages, answer; separated by commas")
 	metricsAddr := flag.String("metrics-addr", "", "address for the status page and /metrics; keep it private (default off)")
 	flag.IntVar(&c.MaxTests, "max-tests", 10, "tests at the same time; 0 for no limit")
 	flag.IntVar(&c.PerHour, "tests-per-hour", 30, "tests per visitor per hour; 0 for no limit")
 	dailyGB := flag.Float64("daily-gb", 0, "stop starting tests after this much data in a UTC day, in GB; 0 for no limit")
+	visitorGB := flag.String("visitor-gb", "", "the same for each visitor, in GB; 0 for no limit (default a quarter of -daily-gb)")
 	flag.BoolVar(&c.TrustProxy, "trust-proxy", true, "take visitors' addresses from X-Forwarded-For; turn off if visitors can connect without a proxy")
+	trustedProxies := flag.String("trusted-proxies", "", "believe X-Forwarded-For only from these addresses or ranges, such as 172.20.0.5 (default whoever connects)")
 	flag.BoolVar(&c.HideBusyPing, "hide-busy-ping", false, "leave out ping under load; for when a proxy in front adds delay of its own")
 	flag.Float64Var(&c.MaxDownload, "max-download", 0, "the most a visitor can download through this server, in Mbps; results near it read \"at least\" (default unknown)")
 	flag.Float64Var(&c.MaxUpload, "max-upload", 0, "the same for upload")
@@ -61,6 +64,16 @@ func main() {
 		log.Fatal("-daily-gb is too large, or not a number")
 	}
 	c.DailyBytes = int64(*dailyGB * 1e9)
+	var err error
+	if c.VisitorBytes, err = readShare(*visitorGB, c.DailyBytes); err != nil {
+		log.Fatalf("-visitor-gb: %v", err)
+	}
+	if c.Proxies, err = readProxies(*trustedProxies); err != nil {
+		log.Fatalf("-trusted-proxies: %v", err)
+	}
+	if len(c.Proxies) > 0 && !c.TrustProxy {
+		log.Fatal("-trusted-proxies needs -trust-proxy")
+	}
 
 	if err := c.tidyBrand(); err != nil {
 		log.Fatal(err)
@@ -81,8 +94,14 @@ func main() {
 	if c.OpenAdmin, err = readSwitch("SECUREADMIN"); err != nil {
 		log.Fatal(err)
 	}
+	if c.AdminHosts, err = readHosts(*adminHosts); err != nil {
+		log.Fatalf("-admin-hosts: %v", err)
+	}
 	if c.OpenAdmin && *metricsAddr != "" {
 		log.Print("warning: SECUREADMIN is on, so the owner's pages ask for no password. Whoever reaches their port can read and change everything there: let only a proxy that asks for a sign-in reach it")
+		if len(c.AdminHosts) == 0 {
+			log.Print("warning: ADMIN_HOSTS (-admin-hosts) is empty, so if their port is 80 or 443, another website can read those pages through your browser. Set it to the name that you open them under")
+		}
 	}
 	// Before the folder is opened, which deletes what is too old: another copy with other settings
 	// may be using it.
@@ -134,7 +153,7 @@ func main() {
 		Protocols:         protocols,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       60 * time.Second,
-		MaxHeaderBytes:    16 << 10,
+		MaxHeaderBytes:    8 << 10,
 	}
 
 	if private != nil {
@@ -143,7 +162,10 @@ func main() {
 		log.Printf("status page on %s", siteAt(private.Addr(), "/"))
 		log.Printf("metrics on %s", siteAt(private.Addr(), "/metrics"))
 	}
-	log.Printf("limits: %d tests at once, %d per visitor per hour, %g GB per day (0 = no limit)", c.MaxTests, c.PerHour, *dailyGB)
+	log.Printf("limits: %d tests at once, %d per visitor per hour, %g GB per day, %g GB of it per visitor (0 = no limit)", c.MaxTests, c.PerHour, *dailyGB, float64(c.VisitorBytes)/1e9)
+	if a, ok := public.Addr().(*net.TCPAddr); ok && !a.IP.IsLoopback() && c.TrustProxy && len(c.Proxies) == 0 {
+		log.Print("whoever can reach this port without the proxy can fake their address: set -trusted-proxies, or keep others out")
+	}
 	if c.Operator == "" || c.Contact == "" {
 		log.Print("the privacy policy doesn't say who runs this site: set -operator and -contact before going public")
 	}
@@ -153,7 +175,7 @@ func main() {
 	stop, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	failed := make(chan error, 1)
-	go func() { failed <- srv.Serve(public) }()
+	go func() { failed <- srv.Serve(newDoor(public, c)) }()
 	log.Printf("listening on %s", siteAt(public.Addr(), ""))
 	select {
 	case err := <-failed:
@@ -170,13 +192,14 @@ func main() {
 		log.Print("stopped with requests still running")
 	}
 	<-ended // Shutdown doesn't wait for it, and the log needs the tests it cut off
-	c.Log.close(time.Second)
-	c.Homes.close()
+	// The log comes last, as it can take seconds, and Docker is about to lose patience.
 	close(keeping)
 	select {
 	case <-kept:
-	case <-time.After(500 * time.Millisecond): // Docker is about to lose patience
+	case <-time.After(500 * time.Millisecond):
 	}
+	c.Homes.close()
+	c.Log.close(time.Second)
 }
 
 // listen reads an empty address as port 80, as Go's own server does.
@@ -275,6 +298,7 @@ func (c *Config) sweepData(now time.Time) {
 	c.Links.sweep(now)
 	if c.Log != nil && c.Names != nil {
 		c.Names.sweep(c.Log.oldest(now))
+		c.Names.dropDamaged(now, max(1, c.Log.days))
 	}
 }
 
@@ -304,7 +328,7 @@ func readSwitch(name string) (bool, error) {
 
 // ownersPages are the status page and, behind a password, all the others.
 func ownersPages(tests *registry, c Config, password string) http.Handler {
-	status := privateHandler(tests, c.SiteName)
+	status := onlyKnown(c.AdminHosts, privateHandler(tests, c.SiteName))
 	if password == "" && !c.OpenAdmin || c.Log == nil && c.Blocks == nil && c.Links == nil && c.Homes == nil {
 		return status
 	}
@@ -321,5 +345,8 @@ func ownersPages(tests *registry, c Config, password string) http.Handler {
 		mux.Handle(path, pages)
 	}
 	mux.Handle("/", status)
+	if c.OpenAdmin {
+		return onlyKnown(c.AdminHosts, mux)
+	}
 	return mux
 }

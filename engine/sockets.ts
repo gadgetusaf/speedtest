@@ -7,20 +7,33 @@ import { probe, sleep } from "./ping.ts";
 const CHUNK = 64 << 10;
 
 /** Opens a socket and settles only when it fails or is stopped. */
-function run(url: string, signal: AbortSignal, use: (ws: WebSocket) => void): Promise<void> {
+function run(url: string, signal: AbortSignal, use: (ws: WebSocket, fail: (e: Error) => void) => void): Promise<void> {
   return new Promise((_, reject) => {
     signal.throwIfAborted();
     const ws = new WebSocket(url.replace(/^http/, "ws"));
     ws.binaryType = "arraybuffer";
     signal.addEventListener("abort", () => { ws.close(); reject(signal.reason); }, { once: true });
     ws.onclose = () => reject(new Error("The connection closed early"));
-    use(ws);
+    use(ws, reject);
   });
 }
 
+/** An open socket that brings nothing: something in between holds its data back. */
+export class SilentError extends Error {}
+const SILENT_MS = 3_000;
+
 export const socketDownload = (test: string, signal: AbortSignal, received: (bytes: number) => void) =>
-  run(`${test}/socket/download`, signal, (ws) => {
+  run(`${test}/socket/download`, signal, (ws, fail) => {
+    let late: ReturnType<typeof setTimeout> | undefined;
+    signal.addEventListener("abort", () => clearTimeout(late), { once: true });
+    ws.onopen = () => {
+      late = setTimeout(() => {
+        fail(new SilentError("The connection brings no data"));
+        ws.close();
+      }, SILENT_MS);
+    };
     ws.onmessage = ({ data }: MessageEvent<ArrayBuffer | string>) => {
+      clearTimeout(late);
       if (typeof data !== "string") received(data.byteLength); // text can only come from something in between
     };
   });

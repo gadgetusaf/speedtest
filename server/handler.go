@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"net/netip"
 	"runtime/debug"
 	"strconv"
 	"sync"
@@ -34,8 +35,9 @@ var payload = func() []byte {
 type Config struct {
 	Limits
 	TrustProxy       bool
-	HideBusyPing     bool   // for proxies that add delay of their own under load
-	SiteName, Accent string // see tidyBrand
+	Proxies          []netip.Prefix // the only ones to trust; empty for whoever connects
+	HideBusyPing     bool           // for proxies that add delay of their own under load
+	SiteName, Accent string         // see tidyBrand
 	// The most a visitor can get through this server, in Mbps; 0 if unknown.
 	MaxDownload, MaxUpload float64
 	// Shown in the privacy policy.
@@ -48,6 +50,7 @@ type Config struct {
 	Homes                      *homes   // nil without homes
 	MaxHomes                   int      // see openData
 	OpenAdmin                  bool     // the owner's pages ask for no password, as a proxy does the signing in
+	AdminHosts                 []string // names under which pages without a password may be asked for; see known
 	// An iPhone shortcut that reads the Wi-Fi signal; "" if the owner has none.
 	SignalShortcut string
 }
@@ -57,6 +60,7 @@ type api struct {
 	links      *links
 	homes      *homes
 	trustProxy bool
+	proxies    []netip.Prefix
 	warnProxy  sync.Once
 }
 
@@ -64,7 +68,7 @@ func newHandler(static fs.FS, c Config) (http.Handler, *registry) {
 	if c.SiteName == "" {
 		c.SiteName = defaultName
 	}
-	a := &api{registry: newRegistry(c.Limits), trustProxy: c.TrustProxy}
+	a := &api{registry: newRegistry(c.Limits), trustProxy: c.TrustProxy, proxies: c.Proxies}
 	a.log, a.blocks, a.links, a.homes = c.Log, c.Blocks, c.Links, c.Homes
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/test", a.unlessBlocked(a.create))
@@ -134,7 +138,11 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 func (a *api) checkProxy(r *http.Request) {
 	forwarded := r.Header.Get("X-Forwarded-For") != ""
 	switch {
-	case !a.trustProxy && forwarded && a.limits.PerHour > 0:
+	case a.trustProxy && forwarded && !a.trusts(r):
+		a.warnProxy.Do(func() {
+			log.Print("warning: a request with X-Forwarded-For came from an address that isn't in -trusted-proxies, so that header was ignored. If it was your proxy, all visitors may share one limit: add its address. If not, someone is getting past the proxy")
+		})
+	case !a.trustProxy && forwarded && (a.limits.PerHour > 0 || a.limits.VisitorBytes > 0):
 		a.warnProxy.Do(func() {
 			log.Print("warning: requests come through a proxy but -trust-proxy is off, so all visitors may share one hourly limit")
 		})
@@ -142,10 +150,15 @@ func (a *api) checkProxy(r *http.Request) {
 		a.warnProxy.Do(func() {
 			log.Print("warning: requests come through a proxy but -trust-proxy is off, so the test log and the block list only see the proxy's address, and one block could keep everyone out")
 		})
-	case a.trustProxy && !forwarded && (a.limits.PerHour > 0 || a.blocks != nil || a.log != nil):
+	// With a list of proxies, whoever comes past them can't fake anything.
+	case a.trustProxy && a.trusts(r) && !forwarded && (a.limits.PerHour > 0 || a.limits.VisitorBytes > 0 || a.blocks != nil || a.log != nil):
 		// Someone trying it out on the same computer is no reason to worry.
 		if ip, _ := clientAddress(r, false); ip.IsValid() && !ip.IsLoopback() {
 			a.warnProxy.Do(func() {
+				if len(a.proxies) > 0 {
+					log.Print("warning: an address in -trusted-proxies sent a request without X-Forwarded-For, so all its visitors may share one limit. If it is your proxy, it must add that header")
+					return
+				}
 				log.Print("warning: a visitor came without X-Forwarded-For but -trust-proxy is on, so visitors may be able to fake their address. If there is no proxy, set -trust-proxy=false; if there is one, it must add that header")
 			})
 		}

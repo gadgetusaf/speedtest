@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { once } from "./twice.ts";
   import { tick } from "svelte";
   import { download } from "./card.ts";
   import { alone, type Crowded } from "./crowded.ts";
@@ -107,7 +108,7 @@
 
 {#if groups.length > 0}
   <h3>By name</h3>
-  <table>
+  <div class="scroll"><table>
     <thead>
       <tr>
         <th scope="col">Typical result</th><th scope="col">Down<span class="unit">&nbsp;Mbps</span></th><th scope="col">Up<span class="unit">&nbsp;Mbps</span></th>
@@ -119,13 +120,13 @@
         <tr><th scope="row">{g.name}</th><td>{speed(g.download)}</td><td>{speed(g.upload)}</td>{#if site.busyPing}<td>{g.busy === null ? "–" : ms(g.busy)}</td>{/if}<td>{g.count}</td></tr>
       {/each}
     </tbody>
-  </table>
+  </table></div>
   {#if left}<p class="note">{left} {left === 1 ? "test" : "tests"} made while others were testing {left === 1 ? "is" : "are"} left out here.</p>{/if}
   <h3>All tests</h3>
 {/if}
 
 {#if entries.length > 0}
-  <table bind:this={table}>
+  <div class="scroll"><table bind:this={table}>
     <thead>
       <tr>
         <th scope="col">Test</th><th scope="col">Down<span class="unit">&nbsp;Mbps</span></th><th scope="col">Up<span class="unit">&nbsp;Mbps</span></th>
@@ -143,14 +144,14 @@
           {#if site.busyPing}<td class="wide">{e.busy ? ms(e.busy.ping) : "–"}</td>
           <td>{e.busy?.grade ?? "–"}</td>{/if}
           <td>
-            <button class="delete" aria-label="Delete test from {dateTime(e.at)}" onclick={() => remove(entries.filter((x) => x.at === e.at))}>
+            <button class="delete" aria-label="Delete test from {dateTime(e.at)}" onclick={once(() => remove(entries.filter((x) => x.at === e.at)))}>
               <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
             </button>
           </td>
         </tr>
       {/each}
     </tbody>
-  </table>
+  </table></div>
 {/if}
 {#if entries.length > FIRST}
   <div class="actions">
@@ -169,7 +170,7 @@
   {/if}
   <button class="quiet" onclick={() => file?.click()}>Restore a backup</button>
   <input bind:this={file} type="file" accept=".json,application/json" hidden onchange={(e) => pick(e.currentTarget)} />
-  {#if entries.length > 0}<button class="quiet all" onclick={() => remove(entries)}>Delete all</button>{/if}
+  {#if entries.length > 0}<button class="quiet all" onclick={once(() => remove(entries))}>Delete all</button>{/if}
 </div>
 {#if entries.length > 1}<Compare {entries} />{/if}
 <p class={{ note: true, undoable: removed.length > 0 }} role="status">
@@ -202,9 +203,10 @@
   .delete:hover { background: var(--grid); color: var(--ink); }
   .delete svg { width: 1rem; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
   h3 { margin: 1.5rem 0 0; font-size: 0.875rem; font-weight: 600; }
-  h3 + table { margin-top: 0.25rem; }
+  h3 + .scroll table { margin-top: 0.25rem; }
   .name { display: block; font-size: 0.875rem; color: var(--ink-2); }
   tbody th { overflow-wrap: anywhere; }
+  th, td { min-width: 0; }
   .undo { min-height: 2.5rem; padding: 0.2rem 0.5rem; border: 0; background: none; font: inherit; color: var(--ink); text-decoration: underline; cursor: pointer; }
   .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.75rem; }
   .all { margin-left: auto; }

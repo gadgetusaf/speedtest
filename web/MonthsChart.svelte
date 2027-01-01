@@ -63,14 +63,14 @@
 </div>
 <details>
   <summary>Show as a table</summary>
-  <table>
+  <div class="scroll"><table>
     <thead><tr><th scope="col">Month</th><th scope="col">Down Mbps</th><th scope="col">Up Mbps</th><th scope="col">Tests</th></tr></thead>
     <tbody>
       {#each months as m (m.month)}
         <tr><th scope="row">{monthName(m.month, true)}</th><td>{speed(m.download)}</td><td>{speed(m.upload)}</td><td>{m.count}</td></tr>
       {/each}
     </tbody>
-  </table>
+  </table></div>
 </details>
 
 <style>

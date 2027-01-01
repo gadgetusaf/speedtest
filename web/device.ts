@@ -3,6 +3,7 @@ import { median } from "../engine/stats.ts";
 import { speed } from "./format.ts";
 import { atLimit, least } from "./limit.ts";
 import { tidyName } from "./record.ts";
+import { type Doubt, HIDDEN, ONE } from "./wifi.ts";
 
 // Is it this device, or everything here? The first device's speeds travel to a
 // second one in a link, after the #, which browsers never send to the server.
@@ -50,9 +51,10 @@ export const isFresh = (d: Device, now: number) => now - d.at < FRESH && d.at - 
 export const nameOf = (d: Device) => d.name || "the other device";
 
 /** `slow` is the device in question, `here` this one's tests. */
-export function deviceVerdict(slow: Device, here: Speeds[], crowded = false): { headline: string; notes: string[] } | null {
+export function deviceVerdict(slow: Device, here: Speeds[], crowded = false, { hidden, shared }: Doubt = {}): { headline: string; notes: string[] } | null {
   if (slow.tests.length < EACH || here.length < EACH) return null;
   if (crowded) return { headline: "This site's server was busy, so there's no clear answer yet.", notes: ["Other people's tests ran during some of yours, which can slow them. Start again in a few minutes."] };
+  if (hidden) return { headline: HIDDEN, notes: ["Browsers slow down pages that aren't in front. Start again, and keep this page open until it's done."] };
   const quoted = slow.name ? `“${slow.name}”` : "the other device";
   const cap = (s: string) => s[0]!.toUpperCase() + s.slice(1);
   const compared = KEYS.map((key) => {
@@ -73,6 +75,7 @@ export function deviceVerdict(slow: Device, here: Speeds[], crowded = false): { 
     headline: `${cap(quoted)} gets ${lost[0]!.a > 0 ? Math.min(99, Math.round(lost[0]!.share * 100)) : 100}% less ${lost[0]!.key} than this device in the same spot, so suspect ${quoted}.`,
     notes: [...both, "Restart it, update its system, and look for a VPN, a security program or a download running in the background. An older device can also simply have slower Wi-Fi."],
   };
+  if (shared) return { headline: ONE, notes: [...both, "That comes from how this site is set up. It can hide a difference between the devices."] };
   if (compared.some((c) => c.faster)) return {
     headline: lost.length ? "Each device was faster in one direction, so this can't tell." : `This device is slower than ${quoted}, so it can't tell.`,
     notes: [...both, "Try again with a newer device as the second one."],

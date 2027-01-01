@@ -19,7 +19,7 @@ const read = (s: Saved, mine: Entry[] = []): Restored => {
   assert.ok(r, "the page's own backup was refused");
   return r;
 };
-const blank: Restored = { entries: [], plan: { download: 0, upload: 0 }, crowded: [], watches: [], found: null, added: 0, known: 0, unreadable: 0, dropped: 0 };
+const blank: Restored = { entries: [], plan: { download: 0, upload: 0 }, crowded: [], hidden: [], shared: [], watches: [], found: null, added: 0, known: 0, unreadable: 0, dropped: 0 };
 /** `n` tests, newest first, ending at time 1. */
 const many = (n: number) => Array.from({ length: n }, (_, i) => entry(n - i));
 const times = (es: Entry[]) => es.map((e) => e.at);

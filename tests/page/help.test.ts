@@ -78,7 +78,15 @@ test("a helper sees each test live and says what to try, and finds that it is th
     await says(helped, CARD, /Testing\. Stay where you are/);
     await says(helper, HELP, /Testing their download/);
     await helper.until((s) => /87\.6/.test(document.querySelector(`${s} svg .value`)?.textContent ?? ""), HELP);
-    assert.ok(await helper.eval((s) => [...document.querySelectorAll<HTMLButtonElement>(`${s} .steps button`)].slice(0, -1).every((x) => x.disabled), HELP));
+    assert.ok(await helper.eval((s) => [...document.querySelectorAll<HTMLButtonElement>(`${s} .steps button`)].slice(0, -1).every((x) => x.ariaDisabled === "true"), HELP));
+    assert.ok(await helper.eval((s) => { // they keep the focus, and do nothing
+      const [, other] = document.querySelectorAll<HTMLButtonElement>(`${s} .steps button`);
+      other!.focus();
+      other!.click();
+      return document.activeElement === other;
+    }, HELP));
+    await says(helper, HELP, /Testing their download/);
+    assert.equal(await helper.eval((s) => document.querySelectorAll(`${s} .steps button`)[1]!.getAttribute("aria-pressed"), HELP), "false");
     await shot(helper, "helper-live");
     await shot(helped, "helped-live");
   });

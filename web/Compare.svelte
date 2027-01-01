@@ -27,7 +27,7 @@
     {#if before === after}
       <p>Pick two different tests.</p>
     {:else}
-      <table>
+      <div class="scroll"><table>
         <thead><tr><th scope="col"><span class="sr">Measure</span></th><th scope="col">Before</th><th scope="col">After</th><th scope="col">Change</th></tr></thead>
         <tbody>
           {#each rows as r (r.name)}
@@ -35,7 +35,7 @@
               <td class={{ plain: r.better === null }}>{#if r.better !== null}<i class={r.better ? "good" : "poor"} aria-hidden="true">{r.better ? "▲" : "▼"}</i> <span class="sr">{r.better ? "Better:" : "Worse:"}</span>{/if}{r.change}</td></tr>
           {/each}
         </tbody>
-      </table>
+      </table></div>
       <p>Two single tests can differ by luck. To be sure, run a few before and after, give them names, and compare the names.</p>
     {/if}
   </div>

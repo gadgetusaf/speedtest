@@ -31,8 +31,10 @@ const (
 	logQueue       = 1000 // records waiting for the disk; more are dropped, never waited for
 	maxAgent       = 300  // bytes kept of what a browser calls itself
 	maxLine        = 64 << 10
-	maxRefusedKeys = 10_000 // visitors and reasons per hour; the rest is counted together
-	maxMonitorLogs = 1000   // per day, or opening and closing them could push out the tests
+	maxRefusedKeys = 10_000    // visitors and reasons per hour; the rest is counted together
+	maxMonitorLogs = 1000      // per day, or opening and closing them could push out the tests
+	maxMonitorsBy  = 100       // of those by one visitor
+	leastShare     = 512 << 10 // of the room, for one visitor on one day
 	monitorWorth   = 10 * time.Second
 	maxLogDays     = 400
 )
@@ -46,6 +48,7 @@ const (
 	endFailed   = "failed"
 	endLost     = "lost" // the visitor was gone without a word
 	endRestart  = "restart"
+	endLimit    = "limit" // it went on for too long after a data limit was used up
 )
 
 const (
@@ -73,6 +76,8 @@ type record struct {
 	// Refusals only: how often in this hour.
 	Reason string `json:"reason,omitempty"`
 	Count  int64  `json:"count,omitempty"`
+
+	who string // scrambled, to share the room fairly; never written down
 }
 
 // visitor is who asks: the key their limits go by, and what the log keeps.
@@ -92,7 +97,10 @@ type testLog struct {
 	dropped atomic.Int64
 	saidAt  atomic.Int64 // when trouble was last reported, in Unix seconds
 
-	files sync.Mutex // held while files change; reading needs no lock
+	files  sync.Mutex       // held while files change; reading needs no lock
+	took   map[string]int64 // bytes that each visitor's records took on tookOn; held like the files
+	tookOn string
+	ahead  time.Time // since when there are days that are still to come; held like the files
 
 	mu           sync.Mutex
 	closed       bool
@@ -101,7 +109,8 @@ type testLog struct {
 	monitors     map[*record]struct{} // open now
 	monitorDay   string
 	monitorCount int
-	roomFrom     string // the days before it were deleted to make room
+	monitorsBy   map[string]int // on monitorDay, by visitor
+	roomFrom     string         // the days before it were deleted to make room
 }
 
 var logName = regexp.MustCompile(`^tests-(\d{4}-\d\d-\d\d)\.jsonl$`)
@@ -154,6 +163,7 @@ func (l *testLog) run() {
 		case now := <-tick.C:
 			l.flushRefused(now, false)
 			l.expire(now)
+			l.forget(now)
 		case <-l.quit:
 			for rs := l.waiting(); len(rs) > 0; rs = l.waiting() {
 				l.write(rs, time.Now())
@@ -279,7 +289,7 @@ func (l *testLog) monitorOpened(v visitor, now time.Time) *record {
 	if l == nil {
 		return nil
 	}
-	m := &record{Kind: kindMonitor, Start: now, Address: v.address, Agent: v.agent}
+	m := &record{Kind: kindMonitor, Start: now, Address: v.address, Agent: v.agent, who: scramble(v.key)}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.monitors[m] = struct{}{}
@@ -307,10 +317,13 @@ func (l *testLog) addMonitor(m record, now time.Time) {
 	day := now.UTC().Format(time.DateOnly)
 	l.mu.Lock()
 	if day != l.monitorDay {
-		l.monitorDay, l.monitorCount = day, 0
+		l.monitorDay, l.monitorCount, l.monitorsBy = day, 0, map[string]int{}
 	}
-	l.monitorCount++
-	many := l.monitorCount > maxMonitorLogs
+	many := l.monitorCount >= maxMonitorLogs || l.monitorsBy[m.who] >= maxMonitorsBy
+	if !many {
+		l.monitorCount++
+		l.monitorsBy[m.who]++
+	}
 	l.mu.Unlock()
 	if many {
 		l.lost(1, errors.New("too many drop monitors today"))
@@ -336,6 +349,8 @@ func (l *testLog) oldest(now time.Time) string {
 func (l *testLog) write(rs []record, now time.Time) {
 	lines := map[string]*bytes.Buffer{}
 	counts := map[string]int{}
+	l.files.Lock()
+	defer l.files.Unlock()
 	for _, r := range rs {
 		day := r.Start.Format(time.DateOnly)
 		if day < l.oldest(now) {
@@ -344,15 +359,22 @@ func (l *testLog) write(rs []record, now time.Time) {
 		if lines[day] == nil {
 			lines[day] = &bytes.Buffer{}
 		}
+		before := lines[day].Len()
 		if err := json.NewEncoder(lines[day]).Encode(r); err != nil {
 			l.lost(1, err)
 			continue
 		}
+		if n := lines[day].Len(); r.who != "" && !l.fits(r.who, int64(n-before), now) {
+			lines[day].Truncate(before)
+			l.lost(1, errors.New("one visitor reached their share of -log-max-mb for today"))
+			continue
+		}
 		counts[day]++
 	}
-	l.files.Lock()
-	defer l.files.Unlock()
 	for day, b := range lines {
+		if b.Len() == 0 {
+			continue
+		}
 		// Making room only ever deletes older days.
 		size := int64(b.Len())
 		if s, err := os.Stat(l.path(day)); err == nil {
@@ -367,6 +389,35 @@ func (l *testLog) write(rs []record, now time.Time) {
 		}
 	}
 	l.makeRoom(now)
+}
+
+// forget drops who logged how much on a day that is over.
+func (l *testLog) forget(now time.Time) {
+	day := now.UTC().Format(time.DateOnly)
+	l.files.Lock()
+	if l.tookOn != day {
+		l.took = nil
+		l.tookOn = ""
+	}
+	l.files.Unlock()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.monitorDay != day {
+		l.monitorDay, l.monitorCount, l.monitorsBy = "", 0, nil
+	}
+}
+
+// fits counts what a visitor's records take today, up to a share. Without it, one visitor could
+// fill the log and so push out everybody's older tests. l.files must be held.
+func (l *testLog) fits(who string, n int64, now time.Time) bool {
+	if day := now.UTC().Format(time.DateOnly); day != l.tookOn {
+		l.tookOn, l.took = day, map[string]int64{}
+	}
+	if l.took[who]+n > max(leastShare, l.maxBytes/200) {
+		return false
+	}
+	l.took[who] += n
+	return true
 }
 
 func appendTo(path string, b []byte) error {
@@ -446,8 +497,20 @@ func (l *testLog) expire(now time.Time) {
 	l.files.Lock()
 	defer l.files.Unlock()
 	l.dropCopies()
-	for _, f := range l.list() {
-		if f.day < l.oldest(now) {
+	days := l.list()
+	// Days still to come were written by a clock that was wrong. Or it is wrong now, as after
+	// starting without a battery, so they get a day.
+	latest, future := now.UTC().AddDate(0, 0, 1).Format(time.DateOnly), false
+	for _, f := range days {
+		future = future || f.day > latest
+	}
+	if !future {
+		l.ahead = time.Time{}
+	} else if l.ahead.IsZero() {
+		l.ahead = now
+	}
+	for _, f := range days {
+		if f.day < l.oldest(now) || f.day > latest && now.Sub(l.ahead) > 24*time.Hour {
 			if err := os.Remove(l.path(f.day)); err != nil {
 				log.Printf("a day of the test log couldn't be deleted: %v", err)
 			}
@@ -459,10 +522,12 @@ func (l *testLog) expire(now time.Time) {
 func (l *testLog) makeRoom(now time.Time) {
 	fs := l.list()
 	total := int64(0)
-	for _, f := range fs {
-		total += f.size
-	}
 	today := now.UTC().Format(time.DateOnly)
+	for _, f := range fs {
+		if f.day <= today { // the others go anyway
+			total += f.size
+		}
+	}
 	for _, f := range fs {
 		if total <= l.maxBytes || f.day >= today {
 			return
@@ -552,7 +617,7 @@ func removeFrom(path string, match func(record) bool) (removed int, err error) {
 	hit := false
 	if err := readLines(path, func(line []byte) (bool, error) {
 		var r record
-		hit = json.Unmarshal(line, &r) == nil && match(r)
+		hit = json.Unmarshal(line, &r) != nil || match(r)
 		return !hit, nil
 	}); err != nil || !hit {
 		return 0, err
@@ -579,7 +644,7 @@ func removeFrom(path string, match func(record) bool) (removed int, err error) {
 	err = cmp.Or(err, f.Sync())
 	err = cmp.Or(err, f.Close())
 	if err == nil {
-		err = os.Rename(path+".new", path)
+		err = moveOver(path)
 	}
 	if err != nil {
 		return 0, err

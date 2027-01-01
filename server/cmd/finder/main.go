@@ -3,6 +3,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -226,7 +228,7 @@ func start(args []string) error {
 			_, err := os.Stdout.Write(append(b, '\n'))
 			return err
 		}
-		if err := replace(*out, b, 0o644); err != nil {
+		if err := writeOut(*out, b); err != nil {
 			return err
 		}
 		fmt.Printf("Wrote %s\n", *out)
@@ -238,6 +240,22 @@ func start(args []string) error {
 		return fmt.Errorf("unknown command %q", command)
 	}
 	return nil
+}
+
+// writeOut replaces a file whole. A link stays one, and so does a device such as /dev/stdout.
+func writeOut(path string, b []byte) error {
+	if to, err := filepath.EvalSymlinks(path); err == nil {
+		path = to
+	}
+	if i, err := os.Stat(path); err != nil || i.Mode().IsRegular() || i.IsDir() {
+		return replace(path, b, 0o644)
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(b)
+	return cmp.Or(err, f.Close())
 }
 
 // exported is the file for the page. If it would be too big to open, it goes without the

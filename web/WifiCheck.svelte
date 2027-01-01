@@ -3,17 +3,18 @@
   import type { Result } from "../engine/index.ts";
   import { median } from "../engine/stats.ts";
   import { keepAwake } from "./awake.ts";
-  import type { Crowded } from "./crowded.ts";
+  import { type Crowded, SURE, type Unsure } from "./crowded.ts";
   import { least } from "./limit.ts";
   import { DIRECTIONS, type Plan } from "./plan.ts";
   import { type Entry, MAX_NAME, tidyName } from "./record.ts";
   import { testGB, upTo } from "./repeat.ts";
   import type { State } from "./tools.ts";
-  import { type Check, type KeptCheck, kindOf, EACH, handover, isOld, loadCheck, nearName, NEW_CHECK, roomName, saveCheck, wifiVerdict } from "./wifi.ts";
+  import { type Check, doubtOf, type KeptCheck, kindOf, EACH, handover, isOld, loadCheck, nearName, NEW_CHECK, roomName, saveCheck, wifiVerdict } from "./wifi.ts";
 
   interface Props {
     entries: Entry[];
     crowded: Crowded;
+    unsure?: Unsure;
     plan: Plan;
     /** Another test is running or being repeated. */
     busy: boolean;
@@ -28,7 +29,7 @@
     keep: (k: KeptCheck) => void;
     report: (s: State) => void;
   }
-  let { entries, crowded, plan, busy, message, run, allowed, stop, keep, report }: Props = $props();
+  let { entries, crowded, unsure = SURE, plan, busy, message, run, allowed, stop, keep, report }: Props = $props();
 
   let check = $state.raw(read());
   let spot = $state<"near" | "far" | null>(null);
@@ -61,7 +62,7 @@
   const results = (ats: number[]) => ats.flatMap((at) => entries.find((e) => e.at === at)?.result ?? []);
   const near = $derived(results(check.near));
   const far = $derived(results(check.far));
-  const verdict = $derived(spot ? null : wifiVerdict(near, far, check, plan, [...check.near, ...check.far].some((at) => crowded.has(at))));
+  const verdict = $derived(spot ? null : wifiVerdict(near, far, check, plan, [...check.near, ...check.far].some((at) => crowded.has(at)), doubtOf([...check.near, ...check.far], unsure)));
   const last = $derived(entries[0]?.result);
   /** The spot that is being tested, or comes next. */
   const step = $derived(spot ?? (near.length < EACH ? "near" : far.length < EACH ? "far" : null));
@@ -225,7 +226,7 @@
   fieldset { display: flex; flex-wrap: wrap; gap: 0 1.25rem; margin: 0; padding: 0; border: 0; }
   fieldset:disabled label { color: var(--ink-2); }
   legend { padding: 0; margin-bottom: 0.25rem; }
-  label { display: inline-flex; align-items: center; gap: 0.5rem; min-height: 2.5rem; }
+  label { display: inline-flex; flex-wrap: wrap; max-width: 100%; align-items: center; gap: 0.5rem; min-height: 2.5rem; }
   input[type="radio"] { width: 1.1rem; height: 1.1rem; margin: 0; flex: none; accent-color: var(--accent); }
   .room { flex-wrap: wrap; font-size: 0.875rem; color: var(--ink-2); }
   .room input { width: 13rem; max-width: 100%; min-height: 2.5rem; padding: 0.4rem 0.6rem; font: inherit; font-size: 1rem; color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 0.5rem; }

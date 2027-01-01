@@ -32,7 +32,7 @@ func privacyPage(static fs.FS, c Config) http.Handler {
 	var page bytes.Buffer
 	t := template.Must(template.New("privacy").Parse(string(text)))
 	if err := t.Execute(&page, map[string]any{
-		"Name": c.SiteName, "Named": c.SiteName != defaultName, "Operator": c.Operator, "Contact": c.Contact, "ContactLink": link, "Hosting": c.Hosting, "PerHour": c.PerHour, "DailyData": c.DailyBytes > 0,
+		"Name": c.SiteName, "Named": c.SiteName != defaultName, "Operator": c.Operator, "Contact": c.Contact, "ContactLink": link, "Hosting": c.Hosting, "PerHour": c.PerHour, "PerVisitor": c.VisitorBytes > 0,
 		"Proxied": c.TrustProxy, "ProxyLogs": c.ProxyLogs,
 		"LinkDays": linkDays, "Homes": c.Homes != nil, "HomeMessages": c.Homes != nil && c.Homes.push != nil, "Blocks": c.Blocks != nil, "LogDays": keeps, "LogAddresses": addresses,
 	}); err != nil {

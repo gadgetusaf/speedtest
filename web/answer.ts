@@ -1,6 +1,6 @@
 import type { Result } from "../engine/index.ts";
 import { median } from "../engine/stats.ts";
-import { alone } from "./crowded.ts";
+import { alone, surest } from "./crowded.ts";
 import { diagnose, distant, fair, heldUp, unsteady } from "./diagnose.ts";
 import { type Go, guide, type Known } from "./guide.ts";
 import { type FromHome, fromHash } from "./home/back.ts";
@@ -29,6 +29,8 @@ export interface Evidence extends Omit<Known, "now"> {
   home: FromHome | null;
   /** The page was in the background for part of this test, where browsers slow it down. */
   hidden?: boolean;
+  /** All of this test had to share one connection. */
+  shared?: boolean;
 }
 
 const DAYS = 30;
@@ -98,7 +100,7 @@ function almost(r: Result, keys: Key[], plan: Plan, home: FromHome | null, wifi:
 function slow(e: Entry, keys: Key[], k: Evidence, home: FromHome | null, wifi: KeptCheck | null, now: number): OneAnswer {
   const r = e.result;
   const kind = "problem";
-  const others = alone(within(k.entries, DAYS, now), k.crowded).filter((x) => x.at !== e.at);
+  const others = surest(alone(within(k.entries, DAYS, now), k.crowded).filter((x) => x.at !== e.at), k.unsure);
   // A named test is about one place, and only tests of that name tell what is usual there.
   const alike = e.name ? others.filter((x) => x.name === e.name) : others;
   const usual = (es: Entry[], key: Key) => median(es.map((x) => x.result[key]));
@@ -112,10 +114,14 @@ function slow(e: Entry, keys: Key[], k: Evidence, home: FromHome | null, wifi: K
     reasons: [`${usually(alike)} Something else may have been using the connection.`],
     next: { text: "Pause other downloads and streams, then test again.", ...AGAIN },
   };
-  const low = keys.filter((key) => (share(r, k.plan, key) ?? 1) < LOW_SHARE);
+  const less = (keys: Key[]) => keys.filter((key) => !atLimit(r[key], key) && (share(r, k.plan, key) ?? 1) < LOW_SHARE);
+  // The other direction can be far below the plan too, and then the plan isn't the limit.
+  const own = less(keys);
+  const low = own.length ? own : less([...DIRECTIONS]);
   const paid = low.length ? [`You got ${parts(r, k.plan, low)} you pay for.`] : [];
   const by = culprit(r, home, wifi, low[0] ?? keys[0]!);
-  if (by?.who === "wifi") return { kind, says: "Your Wi-Fi is likely what slows you down.", reasons: [...paid, by.why], next: WALK };
+  const paidFor = keys.every((key) => (share(r, k.plan, key) ?? 0) >= CLOSE_SHARE); // better Wi-Fi wouldn't give more
+  if (by?.who === "wifi" && !paidFor) return { kind, says: "Your Wi-Fi is likely what slows you down.", reasons: [...paid, by.why], next: WALK };
   const known = keys.every((key) => k.plan[key] > 0);
   if (low.length) return by
     ? { kind, says: by.who === "line" ? "It's likely your internet line, not your Wi-Fi." : "It's likely your provider or the router, not your Wi-Fi.", reasons: [...paid, by.why], next: REPORT }
@@ -138,6 +144,8 @@ export function answer(e: Entry, k: Evidence, now: number): OneAnswer {
   if (a.kind === "fine") return a;
   if (k.crowded.has(e.at)) return { kind: "unclear", says: "This test may be off, as this site's server was busy.", reasons: ["Other people's tests ran at the same time, which can slow yours and raise its ping."], next: { text: "Test again in a few minutes.", ...AGAIN } };
   if (k.hidden) return { kind: "unclear", says: "This test may be off, as the page was in the background.", reasons: ["Browsers slow down pages that aren't in front."], next: { text: "Test again, and keep this page open until it's done.", ...AGAIN } };
+  // Testing again wouldn't help, and neither would a complaint.
+  if (k.shared) return { kind: "unclear", says: "This test may be off, as all of it ran over one connection.", reasons: ["That comes from how this site is set up. It can slow down fast lines, and raise ping while they're busy."], next: a.next?.go === "times" ? null : a.next };
   return a;
 }
 

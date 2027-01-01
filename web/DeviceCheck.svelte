@@ -2,19 +2,21 @@
   import { onMount, tick } from "svelte";
   import { median } from "../engine/stats.ts";
   import { keepAwake } from "./awake.ts";
-  import type { Crowded } from "./crowded.ts";
+  import { type Crowded, SURE, type Unsure } from "./crowded.ts";
   import { type Device, deviceVerdict, EACH, fromHash, isFresh, nameOf, toHash } from "./device.ts";
   import { least } from "./limit.ts";
   import { qr } from "./qr.ts";
   import Qr from "./Qr.svelte";
   import { type Entry, MAX_NAME, tidyName } from "./record.ts";
   import type { State } from "./tools.ts";
+  import { doubtOf } from "./wifi.ts";
 
   interface Props {
     /** The other device's speeds from the address; null if they were damaged. */
     incoming: Device | null | undefined;
     entries: Entry[];
     crowded: Crowded;
+    unsure?: Unsure;
     /** Another test is running or being repeated. */
     busy: boolean;
     /** Why the last test didn't finish, if it didn't. */
@@ -27,7 +29,7 @@
     /** Opens this tool, as it needs an answer. */
     show: () => void;
   }
-  let { incoming = $bindable(), entries, crowded, busy, message, run, allowed, stop, report, show }: Props = $props();
+  let { incoming = $bindable(), entries, crowded, unsure = SURE, busy, message, run, allowed, stop, report, show }: Props = $props();
 
   // Phones drop pages from memory, and a reload would lose what the link brought.
   const KEY = "speedtest.device-check";
@@ -64,9 +66,10 @@
   const mine = $derived(kept.tests.flatMap((at) => entries.find((e) => e.at === at) ?? []));
   const done = $derived(!step && mine.length >= EACH);
   const busyServer = $derived(mine.some((e) => crowded.has(e.at)));
-  const verdict = $derived(done && kept.other ? deviceVerdict(kept.other, mine.map((e) => e.result), busyServer) : null);
+  const doubt = $derived(doubtOf(kept.tests, unsure));
+  const verdict = $derived(done && kept.other ? deviceVerdict(kept.other, mine.map((e) => e.result), busyServer, doubt) : null);
   const link = $derived.by(() => {
-    if (!done || kept.other || busyServer) return "";
+    if (!done || kept.other || busyServer || doubt.hidden) return "";
     const d = { at: Math.max(...mine.map((e) => e.at)), name: kept.name, tests: mine.map((e) => e.result) };
     const page = location.origin + location.pathname;
     // A long name in another script may not fit a small code.
@@ -130,6 +133,10 @@
     }
   }
 
+  // After a reload, what is still to do here mustn't be hidden in a closed row.
+  onMount(() => {
+    if (kept.other && isFresh(kept.other, Date.now()) && !verdict) show();
+  });
   $effect(() => {
     if (incoming === undefined || step) return; // after the tests under way
     const d = incoming;
@@ -173,6 +180,7 @@
         {#each verdict.notes as n (n)}<p>{n}</p>{/each}
       </div>
     {:else if done && busyServer && !kept.other}<p>Other people's tests ran during some of yours, which can slow them. Test again in a few minutes.</p>
+    {:else if done && doubt.hidden && !kept.other}<p>This page was in the background for some of the tests, which can slow them. Test again, and keep it open until it's done.</p>
     {:else if link}<p>This device got {usual("download")} Mbps down and {usual("upload")} up.</p><p class="next">Now scan this with another device in the same spot, within an hour:</p>{/if}
   </div>
   {#if link}
@@ -188,7 +196,7 @@
   div:focus { outline: none; }
   p { max-width: 46rem; overflow-wrap: anywhere; }
   .note, label { font-size: 0.875rem; color: var(--ink-2); }
-  label { display: grid; gap: 0.4rem; max-width: 16rem; margin-top: 0.75rem; }
+  label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.4rem; max-width: min(16rem, 100%); margin-top: 0.75rem; }
   input { min-height: 2.5rem; padding: 0.4rem 0.6rem; font: inherit; font-size: 1rem; color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 0.5rem; }
   .link { width: 100%; max-width: 30rem; margin-bottom: 0.75rem; }
   .row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; margin-block: 0.75rem; }

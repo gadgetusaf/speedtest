@@ -20,6 +20,45 @@ Built December 30, 2026. The owner gave a free hand to make the page better. No 
 - **Every tool** was gone through: Wi-Fi check and walk, drop monitor, repeated tests, sharing, moving, help, My homes,
   the owner's pages, the finder and the server. `git log` has the details.
 
+## Fixed after an audit
+
+- **Lines with a long download queue** no longer fail with "it was interrupted, as when a device sleeps". The last
+  answer's own delay is taken off before a gap counts as sleep, on the page and in the finder.
+- **`VISITOR_GB`** limits what one visitor moves in a day: a quarter of `DAILY_GB` unless set. A test that moves
+  data for more than 35 seconds is cut off once a daily limit is used up; ours need 32 at most.
+- **`TRUSTED_PROXIES`** says whose `X-Forwarded-For` counts. Without it, whoever connects is believed, as before.
+- **Tests in a background tab or over one connection** are remembered, and no longer count against anyone if there
+  are better ones. The Wi-Fi check, the device comparison and the guide give no blame from them alone. Times of day
+  and months are only compared among tests of one kind, and a helper hears of it too.
+- **The finder** waits 3 seconds, not 1, before it calls silence an outage, so a full upload isn't one.
+
+A second, deeper look found these:
+
+- **Messages to phones** never left the Docker image, which had no root certificates. The failure also hid a silent home.
+- **Open connections** have a limit: 3,000, and 500 from one visitor's own address. One computer could fill the memory.
+- **Deleting** now reaches damaged files, half-written log lines and days dated in the future.
+- **The finder** no longer counts sleep as part of an outage, nor splits one when the disk is slow. It keeps its results
+  when the clock starts years ahead. A full line no longer counts as lost pings, as trouble with names or as a site
+  that is down, unless answers take over 3 seconds.
+- **A double tap** counts once where the second tap would hit something else, as with × in the list of tests.
+- **Text twice as large** fits a phone; only wide tables scroll sideways. The Wi-Fi walk pauses for tests in other tabs.
+- **Lines with a very long queue** get a result: a test goes on until it can compare two counts. If no ping
+  came back during the download, its wait counts, so the page no longer calls such a line fine. The problem finder does the same.
+- **A download that is cut off** for 5 seconds is an error, and no longer passes for a slow line.
+- **Two tabs** no longer test at the same time.
+- **Proxies that break WebSockets** no longer end the test. It goes on with plain requests, and says it may read low.
+- **The answer and the guide** agree in more cases: a plan isn't the limit while one direction gets far less than it,
+  and tests in other rooms don't count as a slow time of day.
+- **Answers that come 3 to 30 seconds late** are no outage any more, as long as they keep coming. The problem finder
+  says that the line is full instead.
+- **Installing on Linux** takes along the results, alerts and pairing from a finder that ran without `sudo`.
+- **One visitor** can have 100 short links at a time, and fill a 200th of the test log a day.
+- **The status page and `/metrics`**, and with `SECUREADMIN=1` all of the owner's pages, refuse names that another website
+  could point at your server. If you open them with a full name and a port, as in `http://status.example.com:9191`,
+  put that name in `ADMIN_HOSTS`.
+- **Publishing the finder** tries again if GitHub has trouble, and checks that every download is there. If GitHub has no
+  Mac free to try it on, only the Mac's downloads wait.
+
 ## What stays true
 
 - A new visitor sees one button and two closed parts.

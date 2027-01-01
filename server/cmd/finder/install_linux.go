@@ -6,6 +6,9 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"os/user"
+	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -71,6 +74,15 @@ WantedBy=multi-user.target
 }
 
 func begin(program, site string, more ...string) error {
+	dir, err := installedDir()
+	if err != nil {
+		return err
+	}
+	if from := ownDir(); from != "" {
+		if err := adopt(from, dir); err != nil {
+			return err
+		}
+	}
 	if err := replace(unitPath, unit(program, site, more...), 0o644); err != nil {
 		return err
 	}
@@ -92,6 +104,68 @@ func end() error {
 	}
 	exec.Command("systemctl", "reset-failed", service).Run()
 	return command("systemctl", "daemon-reload")
+}
+
+// ownDir is where the person who used sudo has the results and settings of a finder that ran
+// without admin rights; "" if there are none, or if a finder is using them.
+func ownDir() string {
+	u, err := user.Lookup(os.Getenv("SUDO_USER"))
+	if err != nil || u.Uid == "0" {
+		return ""
+	}
+	dir := filepath.Join(u.HomeDir, ".config", service)
+	if _, err := os.Stat(dir); err != nil {
+		return ""
+	}
+	if running(dir) {
+		fmt.Printf("Another finder is running in %s, so its results and settings stay there. To take them along, stop it and install again.\n", dir)
+		return ""
+	}
+	return dir
+}
+
+// adopt moves what the installed finder doesn't have yet. Results and each kind of setting go
+// together. The folder belongs to someone else than root, so links out of it aren't followed.
+func adopt(from, to string) error {
+	source, err := os.OpenRoot(from)
+	if err != nil {
+		return nil // nothing that can be read
+	}
+	defer source.Close()
+	if err := os.MkdirAll(to, 0o700); err != nil {
+		return err
+	}
+	var moved []string
+	for _, group := range [][]string{{logName, nowName, testsName}, {alertName, queueName}, {homeName}, {pairName, pairStateName}} {
+		if _, err := os.Stat(filepath.Join(to, group[0])); err == nil {
+			continue // this one has its own
+		}
+		if info, err := source.Lstat(group[0]); err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		// The first of them comes last, so an attempt that was cut short is made again.
+		for _, name := range slices.Backward(group) {
+			info, err := source.Lstat(name)
+			if err != nil || !info.Mode().IsRegular() {
+				continue
+			}
+			b, err := source.ReadFile(name)
+			if err == nil {
+				err = savePrivately(to, name, b)
+			}
+			if err != nil {
+				return fmt.Errorf("couldn't take over %s from %s: %w", name, from, err)
+			}
+			moved = append(moved, name)
+		}
+	}
+	for _, name := range moved {
+		source.Remove(name)
+	}
+	if len(moved) > 0 {
+		fmt.Printf("The results and settings from %s are in %s now.\n", from, to)
+	}
+	return nil
 }
 
 // elsewhere says where results are if this user can't see them.

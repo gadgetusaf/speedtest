@@ -54,6 +54,7 @@
     : link === "away" ? "The other person's connection was lost. This goes on when they're back."
     : link === "lost" ? "Your connection was lost. Trying again…"
     : live ? PHASES[live.phase]
+    : pending === "done" ? "Ending…"
     : pending ? `Asked: “${stepOf(pending).pick}”. Waiting for them to press the button.${failed ? " The last test didn't finish." : ""}`
     : failed ? "Their test didn't finish."
     : found.verdict ? "There is an answer below. Go on, or finish with “All done, thank you”."
@@ -170,7 +171,7 @@
   }));
   onDestroy(() => line?.leave());
 
-  const conditions = (s: Seen) => [s.vpnOff && "VPN off", s.paused && "other downloads paused", s.crowded && "other tests ran on this server, so it may read low"].filter(Boolean).join(", ");
+  const conditions = (s: Seen) => [s.vpnOff && "VPN off", s.paused && "other downloads paused", s.crowded && "other tests ran on this server, so it may read low", s.hidden && "their page was in the background, so it may read low", s.shared && "all on one connection, so it may read low"].filter(Boolean).join(", ");
 </script>
 
 <div bind:this={box} tabindex="-1">
@@ -208,7 +209,7 @@
         <p class="note">Only to the person you talk to. You can leave this page to send it, then come back.</p>
         <h3>Or read them the code</h3>
         <p class="code">{showCode(kept.code)}</p>
-        <p class="note">They open {location.host}, then “Help someone”, then “I got a code”.</p>
+        <p class="note">They open {location.host}, then Tools, then “Help someone”, then “I got a code”.</p>
       </div>
       {#if dots}<div>
         <h3>Or let them scan this</h3>
@@ -227,7 +228,7 @@
         <h3 id="help-steps">Ask them to…</h3>
         <ul class="steps" aria-labelledby="help-steps">
           {#each STEP_NAMES as s (s)}
-            <li><button class={["quiet", { next: next === s }]} disabled={link !== "connected" || pending === "done" || (live !== null && s !== "done")} aria-pressed={pending === s} aria-describedby={next === s ? "help-next" : undefined} onclick={() => ask(s)}>{stepOf(s).pick}</button>{#if next === s}<span id="help-next" class="note">A good next step</span>{/if}</li>
+            <li><button class={["quiet", { next: next === s }]} disabled={link !== "connected" || pending === "done"} aria-disabled={live !== null && s !== "done"} aria-pressed={pending === s} aria-describedby={next === s ? "help-next" : undefined} onclick={() => { if (live === null || s === "done") ask(s); }}>{stepOf(s).pick}</button>{#if next === s}<span id="help-next" class="note">A good next step</span>{/if}</li>
           {/each}
         </ul>
       </div>{/if}

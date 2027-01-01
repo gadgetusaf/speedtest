@@ -197,7 +197,8 @@ func TestRulesStatusPage_srvmonitor(t *testing.T) {
 		_, labels, rows := srvmonitorRulesRows(t, privateHandler(g, "x"))
 		srvmonitorRulesWant(t, rows, map[string]string{
 			"Refused: server full": "11", "Refused: too many at once from one visitor": "22",
-			"Refused: visitor's hourly limit": "33", "Refused: daily data limit": "44", "Refused: visitor's share of the daily data": "55",
+			"Refused: visitor's hourly limit": "33", "Refused: daily data limit": "44",
+			"Refused: visitor's daily data limit": "55",
 		})
 		n := 0
 		for _, l := range labels {

@@ -1,197 +1,227 @@
 package main
 
 import (
-	"errors"
-	"fmt"
+	"bytes"
 	"log"
-	"net/http"
 	"net/http/httptest"
 	"net/netip"
-	"net/url"
 	"os"
 	"strings"
 	"testing"
 	"testing/fstest"
+	"testing/synctest"
 	"time"
 )
 
-var shareNoon = time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
-
-// shareStart starts a test, and ends it at once after it moved these bytes.
-func shareStart(g *registry, client string, now time.Time, bytes int64) string {
-	id, no := g.begin(client, now)
-	if no != nil {
-		return no.Reason
-	}
-	g.countSent(g.tests[id], bytes/2)
-	g.countReceived(g.tests[id], bytes-bytes/2)
-	g.finish(id)
-	return ""
-}
-
-func TestShareOfTheDay(t *testing.T) {
-	limits := Limits{PerHour: 30, DailyBytes: 1000}
-	t.Run("a quarter each, and the others go on", func(t *testing.T) {
-		g := newRegistry(limits)
-		for i, want := range []string{"", "", "client_daily"} {
-			if got := shareStart(g, "203.0.113.7", shareNoon, 125); got != want {
-				t.Errorf("test %d: %q, want %q", i+1, got, want)
-			}
+func TestOneVisitorCantUseEveryonesData(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := newRegistry(Limits{DailyBytes: 4000, VisitorBytes: 1000})
+		id, no := g.begin("a", time.Now())
+		if no != nil {
+			t.Fatal(no)
 		}
-		_, no := g.begin("203.0.113.7", shareNoon)
-		if no == nil || no.RetryAfter != 12*3600 {
-			t.Errorf("wait %+v, want until midnight", no)
+		g.countSent(g.find(id, time.Now()), 600)
+		if _, no := g.begin("a", time.Now()); no != nil {
+			t.Fatalf("refused below the limit: %+v", no)
 		}
-		if got := shareStart(g, "203.0.113.8", shareNoon, 1); got != "" {
-			t.Errorf("a neighbor: %q", got)
+		g.countReceived(g.find(id, time.Now()), 400)
+		if _, no := g.begin("a", time.Now()); no == nil || no.Reason != "client_daily" || no.RetryAfter != 24*3600 {
+			t.Errorf("at the limit: got %+v", no)
 		}
-		if got := shareStart(g, "203.0.113.7", shareNoon.Add(12*time.Hour), 1); got != "" {
-			t.Errorf("the next day: %q", got)
+		if _, no := g.begin("b", time.Now()); no != nil {
+			t.Errorf("another visitor was refused: %+v", no)
 		}
-	})
-	t.Run("the networks of an IPv6 /48 share it", func(t *testing.T) {
-		g := newRegistry(limits)
-		shareStart(g, "2001:db8:1:1::/64", shareNoon, 250)
-		if got := shareStart(g, "2001:db8:1:2::/64", shareNoon, 1); got != "client_daily" {
-			t.Errorf("the same /48: %q", got)
+		time.Sleep(24 * time.Hour)
+		g.sweep(time.Now())
+		if len(g.used) != 0 {
+			t.Errorf("addresses are still in memory after midnight: %v", g.used)
 		}
-		if got := shareStart(g, "2001:db8:2:1::/64", shareNoon, 1); got != "" {
-			t.Errorf("another /48: %q", got)
-		}
-	})
-	t.Run("a proxy's address may be everybody", func(t *testing.T) {
-		for _, client := range []string{"172.18.0.1", "192.168.65.1", "127.0.0.1", "100.64.3.4", "fd00:1:2:3::/64", "fe80::/64", "unknown", ""} {
-			g := newRegistry(limits)
-			shareStart(g, client, shareNoon, 900)
-			if got := shareStart(g, client, shareNoon, 1); got != "" {
-				t.Errorf("%q: %q", client, got)
-			}
-		}
-	})
-	t.Run("not without limits per visitor, or for the day", func(t *testing.T) {
-		for _, l := range []Limits{{DailyBytes: 1000}, {PerHour: 30}} {
-			g := newRegistry(l)
-			shareStart(g, "203.0.113.7", shareNoon, 900)
-			if got := shareStart(g, "203.0.113.7", shareNoon, 1); got != "" || len(g.used) > 0 {
-				t.Errorf("%+v: %q, %d remembered", l, got, len(g.used))
-			}
-		}
-	})
-	t.Run("addresses are forgotten at midnight", func(t *testing.T) {
-		g := newRegistry(limits)
-		shareStart(g, "203.0.113.7", shareNoon, 10)
-		if g.sweep(shareNoon.Add(11 * time.Hour)); len(g.used) != 1 {
-			t.Error("forgotten too early")
-		}
-		if g.sweep(shareNoon.Add(12 * time.Hour)); len(g.used) != 0 {
-			t.Error("still kept")
+		if _, no := g.begin("a", time.Now()); no != nil {
+			t.Errorf("refused the next day: %+v", no)
 		}
 	})
 }
 
-func TestWideIPv6(t *testing.T) {
-	network := func(i int) string { return fmt.Sprintf("2001:db8:1:%x::/64", i) }
-	t.Run("at once", func(t *testing.T) {
-		g := newRegistry(Limits{MaxTests: 10, PerHour: 30})
-		for i := range maxPerWide + 1 {
-			_, no := g.begin(network(i), shareNoon)
-			if (no != nil) != (i == maxPerWide) || no != nil && no.Reason != "client_busy" {
-				t.Errorf("test %d: %+v", i+1, no)
-			}
-		}
-		if _, no := g.begin("2001:db8:2:1::/64", shareNoon); no != nil {
-			t.Errorf("someone else: %+v", no)
-		}
-	})
-	t.Run("an hour", func(t *testing.T) {
-		g := newRegistry(Limits{PerHour: 2})
-		for i := range 2 * widePerHour {
-			if got := shareStart(g, network(i), shareNoon, 1); got != "" {
-				t.Fatalf("test %d: %q", i+1, got)
-			}
-		}
-		_, no := g.begin(network(99), shareNoon)
-		if no == nil || no.Reason != "hourly" || no.RetryAfter != 450 {
-			t.Fatalf("got %+v, want hourly and 450 s", no)
-		}
-		if len(g.buckets) != 2*widePerHour {
-			t.Error("the refusal cost something")
-		}
-		if got := shareStart(g, network(99), shareNoon.Add(450*time.Second), 1); got != "" {
-			t.Errorf("after waiting as told: %q", got)
-		}
-		if g.sweep(shareNoon.Add(3 * time.Hour)); len(g.wide) != 0 {
-			t.Error("the /48 is never forgotten")
-		}
-	})
-}
-
-func TestBlockOneIPv6Address(t *testing.T) {
-	b, err := openBlocks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	now := time.Now()
-	for address, want := range map[string]string{
-		"2001:db8:1:2:aaaa::1": "2001:db8:1:2::/64", "2001:db8:1:3::1/128": "2001:db8:1:3::1/128",
-		"2001:db8:5::/48": "2001:db8:5::/48", "203.0.113.7": "203.0.113.7/32", "::ffff:203.0.113.8": "203.0.113.8/32",
+func TestALongTestIsCutOffOnlyPastALimit(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		l     Limits
+		every time.Duration
+		cut   time.Duration
+	}{
+		{"past the visitor's limit", Limits{VisitorBytes: 10}, 100 * time.Millisecond, longTest * time.Second},
+		{"past the day's limit", Limits{DailyBytes: 10}, 100 * time.Millisecond, longTest * time.Second},
+		{"below both", Limits{DailyBytes: 1e9, VisitorBytes: 1e9}, 100 * time.Millisecond, 0},
+		{"no limits", Limits{}, 100 * time.Millisecond, 0},
+		{"seconds without data don't count", Limits{VisitorBytes: 10}, 3 * time.Second, 0},
 	} {
-		if p, err := b.add(address, "", 1, now); err != nil || p.String() != want {
-			t.Errorf("%s: blocked %v, %v; want %s", address, p, err, want)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				g := newRegistry(tc.l)
+				id, _ := g.begin("a", time.Now())
+				test := g.find(id, time.Now())
+				var cut time.Duration
+				for time.Since(test.start) < testLife-5*time.Second && cut == 0 {
+					g.countSent(test, 1)
+					g.countReceived(test, 1)
+					if test.over.Err() != nil {
+						cut = time.Since(test.start)
+					}
+					time.Sleep(tc.every)
+				}
+				if cut != tc.cut {
+					t.Errorf("cut off after %v, want %v", cut, tc.cut)
+				}
+				if gone := g.find(id, time.Now()) == nil; gone != (cut > 0) {
+					t.Errorf("gone is %v", gone)
+				}
+				test.end()
+			})
+		})
 	}
-	if b.until(netip.MustParseAddr("2001:db8:1:2:bbbb::1"), now).IsZero() {
-		t.Error("a new address in the same home gets through")
-	}
-	a := &admin{blocks: b}
-	for given, want := range map[string]string{"2001:db8:1:2:aaaa::1": "2001:db8:1:2::/64", "203.0.113.7": "203.0.113.7", "2001:db8:1::/48": "2001:db8:1::/48"} {
-		w := newAsk(a.listBlocks, "/blocks?address="+url.QueryEscape(given))
-		if !strings.Contains(w, `name="address" value="`+want+`"`) {
-			t.Errorf("%s: the form doesn't offer %s", given, want)
+}
+
+func TestReadShare(t *testing.T) {
+	for _, tc := range []struct {
+		text  string
+		daily int64
+		want  int64
+		bad   bool
+	}{
+		{"", 0, 0, false}, {"", 100e9, 25e9, false}, {"", 1, 1, false}, {"0", 100e9, 0, false}, {"2.5", 0, 2.5e9, false},
+		{"-1", 0, 0, true}, {"NaN", 0, 0, true}, {"9e9", 0, 0, true}, {"lots", 0, 0, true},
+	} {
+		if got, err := readShare(tc.text, tc.daily); got != tc.want || (err != nil) != tc.bad {
+			t.Errorf("%q of %d: got %d, %v", tc.text, tc.daily, got, err)
 		}
 	}
 }
 
-func TestPushFailureIsLogged(t *testing.T) {
-	p, _, err := openPusher(t.TempDir(), "ann@example.com")
-	if err != nil {
-		t.Fatal(err)
+func TestReadProxies(t *testing.T) {
+	list, err := readProxies("172.20.0.5, 10.0.0.0/8,,fd00::/64")
+	if err != nil || len(list) != 3 || list[0].String() != "172.20.0.5/32" || list[2].String() != "fd00::/64" {
+		t.Errorf("got %v, %v", list, err)
 	}
-	p.client.Transport = roundTrip(func(*http.Request) (*http.Response, error) {
-		return nil, errors.New("certificate signed by unknown authority")
+	if list, err := readProxies(""); list != nil || err != nil {
+		t.Errorf("nothing: got %v, %v", list, err)
+	}
+	for _, bad := range []string{"proxy", "10.0.0.0/33", "10.0.0.5, x"} {
+		if _, err := readProxies(bad); err == nil {
+			t.Errorf("%q was taken", bad)
+		}
+	}
+}
+
+// Only our own proxy's word counts, or whoever gets past it could be a new visitor each time.
+func TestOnlyTrustedProxiesNameTheVisitor(t *testing.T) {
+	proxies := []netip.Prefix{netip.MustParsePrefix("172.20.0.5/32"), netip.MustParsePrefix("fd00::/64")}
+	for _, tc := range []struct {
+		name, from string
+		trust      bool
+		proxies    []netip.Prefix
+		want       string
+		warned     int
+	}{
+		{"the proxy", "172.20.0.5:1", true, proxies, "203.0.113.9", 0},
+		{"the proxy, as IPv6 writes it", "[::ffff:172.20.0.5]:1", true, proxies, "203.0.113.9", 0},
+		{"one in the range", "[fd00::7]:1", true, proxies, "203.0.113.9", 0},
+		{"someone else", "198.51.100.7:1", true, proxies, "198.51.100.7", 1},
+		{"no list", "198.51.100.7:1", true, nil, "203.0.113.9", 0},
+		{"no proxy", "198.51.100.7:1", false, nil, "198.51.100.7", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logged := srvhandlerRulesLog(t)
+			h, g := newHandler(fstest.MapFS{}, Config{Limits: Limits{PerHour: 30}, TrustProxy: tc.trust, Proxies: tc.proxies})
+			for range 2 {
+				r := httptest.NewRequest("POST", "/api/test", nil)
+				r.RemoteAddr = tc.from
+				r.Header.Set("X-Forwarded-For", "203.0.113.9")
+				h.ServeHTTP(httptest.NewRecorder(), r)
+			}
+			for _, test := range g.tests {
+				if test.client != tc.want {
+					t.Errorf("taken for %s, want %s", test.client, tc.want)
+				}
+			}
+			if n := strings.Count(logged.String(), "warning"); n != tc.warned || len(g.tests) != 2 {
+				t.Errorf("%d tests, warned %d times, want %d: %q", len(g.tests), n, tc.warned, logged)
+			}
+			if strings.Contains(logged.String(), "198.51.100.7") {
+				t.Errorf("the log has a visitor's address: %q", logged)
+			}
+		})
+	}
+}
+
+func TestThePolicySaysWhatTheShareKeeps(t *testing.T) {
+	files := fstest.MapFS{"privacy.html": {Data: []byte("{{if .PerVisitor}}until shortly after midnight{{end}}")}}
+	for limit, want := range map[int64]bool{0: false, 5: true} {
+		c := serve(t, Config{Limits: Limits{VisitorBytes: limit}}, files)
+		if _, _, body := c.do("GET", "/privacy", nil); strings.Contains(body, "midnight") != want {
+			t.Errorf("limit %d: got %q", limit, body)
+		}
+	}
+}
+
+func TestBlockingOneIPv6AddressOffersItsHome(t *testing.T) {
+	for given, want := range map[string]string{
+		"2001:db8:1:2:3:4:5:6": "2001:db8:1:2::/64", "2001:db8::/32": "2001:db8::/32", "203.0.113.7": "203.0.113.7", "home": "home", "": "",
+	} {
+		if got := wholeHome(given); got != want {
+			t.Errorf("%q: got %q, want %q", given, got, want)
+		}
+	}
+}
+
+func TestANewDayIsANewShare(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		time.Sleep(24*time.Hour - 20*time.Second)
+		g := newRegistry(Limits{VisitorBytes: 1000})
+		id, _ := g.begin("a", time.Now())
+		x := g.find(id, time.Now())
+		g.countSent(x, 1000)
+		cut := 0
+		for i := 1; i <= 60 && cut == 0; i++ {
+			time.Sleep(time.Second)
+			if g.countSent(x, 1); x.over.Err() != nil {
+				cut = i
+			}
+		}
+		if cut != 0 {
+			t.Errorf("cut after %d seconds for yesterday's data", cut)
+		}
+		if used := g.used["a"]; used == nil || used.Load() < 20 {
+			t.Error("the new day's data isn't counted")
+		}
+		g.countSent(x, 1000)
+		time.Sleep(time.Second)
+		g.countSent(x, 1)
+		if x.over.Err() == nil {
+			t.Error("not cut for today's data")
+		}
 	})
-	var logged strings.Builder
-	log.SetOutput(&logged)
+}
+
+func TestAMappedRangeIsTheSameRange(t *testing.T) {
+	for given, want := range map[string]string{"::ffff:172.20.0.0/112": "172.20.0.0/16", "::ffff:172.20.0.5": "172.20.0.5/32", "2001:db8::1/64": "2001:db8::/64"} {
+		if got := readNetwork(given).String(); got != want {
+			t.Errorf("%s: got %s, want %s", given, got, want)
+		}
+	}
+}
+
+func TestATrustedProxyWithoutTheHeaderIsReported(t *testing.T) {
+	var b bytes.Buffer
+	log.SetOutput(&b)
 	defer log.SetOutput(os.Stderr)
-	for range 3 {
-		if how, _ := p.send(aPhone, "topic", time.Now()); how != noNetwork {
-			t.Fatal(how)
+	proxies, _ := readProxies("172.20.0.5")
+	a := &api{trustProxy: true, proxies: proxies, registry: newRegistry(Limits{PerHour: 1})}
+	r := httptest.NewRequest("POST", "/api/test", nil)
+	for _, from := range []string{"203.0.113.7:1", "172.20.0.5:1"} {
+		r.RemoteAddr = from
+		a.checkProxy(r)
+		if told := strings.Contains(b.String(), "without X-Forwarded-For"); told != (from == "172.20.0.5:1") {
+			t.Errorf("%s: %q", from, b.String())
 		}
 	}
-	got := logged.String()
-	if strings.Count(got, "\n") != 1 || !strings.Contains(got, "unknown authority") {
-		t.Errorf("logged %q, want the reason once", got)
-	}
-	if u, _ := url.Parse(aPhone); strings.Contains(got, u.Path) {
-		t.Errorf("the device's address is in the log: %q", got)
-	}
-}
-
-func TestPolicyOnDailyData(t *testing.T) {
-	text, err := os.ReadFile("../web/privacy.html")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for l, want := range map[Limits]bool{{PerHour: 30, DailyBytes: 1}: true, {PerHour: 30}: false, {DailyBytes: 1}: false} {
-		c := serve(t, Config{Limits: l}, fstest.MapFS{"privacy.html": {Data: text}})
-		if _, _, body := c.do("GET", "/privacy", nil); strings.Contains(body, "until midnight UTC") != want {
-			t.Errorf("%+v: the policy is wrong about the day's data", l)
-		}
-	}
-}
-
-func newAsk(h http.HandlerFunc, path string) string {
-	w := httptest.NewRecorder()
-	h(w, httptest.NewRequest("GET", path, nil))
-	return w.Body.String()
 }

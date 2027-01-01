@@ -34,20 +34,8 @@ func openBlocks(dir string) (*blocks, error) {
 	return &blocks{s}, nil
 }
 
-// toBlock is the range that one address stands for. Devices change the second half of their
-// IPv6 address by themselves, so it is the /64, which the limits count as one visitor too.
-// A range is meant as written, even a /128.
-func toBlock(address string) netip.Prefix {
-	address = strings.TrimSpace(address)
-	p := readNetwork(address)
-	if p.IsValid() && p.Addr().Is6() && !strings.Contains(address, "/") {
-		p, _ = p.Addr().Prefix(64)
-	}
-	return p
-}
-
 func (b *blocks) add(address, reason string, days int, now time.Time) (netip.Prefix, error) {
-	p := toBlock(address)
+	p := readNetwork(strings.TrimSpace(address))
 	reason = strings.TrimSpace(reason)
 	switch {
 	case !p.IsValid():
@@ -75,6 +63,7 @@ func (b *blocks) remove(p string) error {
 func (b *blocks) sweep(now time.Time) {
 	if b != nil {
 		b.drop(func(_ string, x block) bool { return !now.Before(x.Until) })
+		b.dropDamaged(now, maxBlockDays)
 	}
 }
 
@@ -96,7 +85,7 @@ func (a *api) refuseBlocked(w http.ResponseWriter, r *http.Request) bool {
 	if a.blocks == nil {
 		return false
 	}
-	ip, _ := clientAddress(r, a.trustProxy)
+	ip, _ := clientAddress(r, a.trusts(r))
 	now := time.Now()
 	end := a.blocks.until(ip, now)
 	if end.IsZero() {

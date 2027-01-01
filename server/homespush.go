@@ -7,6 +7,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
@@ -24,7 +25,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -67,7 +67,6 @@ type pusher struct {
 	client  *http.Client
 	mu      sync.Mutex
 	tokens  map[string]token // by service
-	warned  atomic.Int64     // when a service couldn't be reached, in Unix seconds
 }
 
 type token struct {
@@ -214,6 +213,7 @@ const (
 	tryLater
 	noNetwork
 	refusedIt
+	notTrusted // its certificate, so our network works
 )
 
 // send gives one device an empty message. A later one about the same home replaces it.
@@ -236,8 +236,10 @@ func (p *pusher) send(endpoint, topic string, now time.Time) (sent, int) {
 	req.Header.Set("Urgency", "high") // or a phone that sleeps gets it hours later
 	req.Header.Set("User-Agent", "speedtest")
 	res, err := p.client.Do(req)
-	if err != nil {
-		p.failed(err)
+	if bad := (*tls.CertificateVerificationError)(nil); errors.As(err, &bad) {
+		return notTrusted, 0
+	}
+	if err != nil { // it holds the address, so it goes nowhere
 		return noNetwork, 0
 	}
 	res.Body.Close()
@@ -250,19 +252,6 @@ func (p *pusher) send(endpoint, topic string, now time.Time) (sent, int) {
 		return tryLater, c
 	default:
 		return refusedIt, c
-	}
-}
-
-// failed logs why a push service can't be reached, at most once an hour. The device's
-// address is in the outer error only, and stays out of the log.
-func (p *pusher) failed(err error) {
-	var outer *url.Error
-	if !errors.As(err, &outer) {
-		return
-	}
-	now := time.Now().Unix()
-	if last := p.warned.Load(); now-last >= 3600 && p.warned.CompareAndSwap(last, now) {
-		log.Printf("warning: a message about a home couldn't be sent, as the push service can't be reached: %v", outer.Err)
 	}
 }
 
@@ -287,6 +276,8 @@ func (h *homes) deliver(m message) {
 			var status int
 			if found[i], status = h.push.send(endpoint, h.push.topic(m.home, endpoint), now); found[i] == refusedIt {
 				log.Printf("a push service refused a message about a home (status %d)", status)
+			} else if found[i] == notTrusted {
+				log.Print("a message about a home couldn't be sent, as the push service's certificate can't be checked. This computer may lack the usual root certificates, or its clock is wrong")
 			}
 		})
 	}
@@ -301,7 +292,7 @@ func (h *homes) deliver(m message) {
 		case noNetwork:
 			failed++
 			again = append(again, m.to[i])
-		case tryLater:
+		case tryLater, notTrusted:
 			again = append(again, m.to[i])
 		}
 	}

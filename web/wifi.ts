@@ -1,5 +1,6 @@
 import type { Result } from "../engine/index.ts";
 import { median } from "../engine/stats.ts";
+import type { Unsure } from "./crowded.ts";
 import { speed } from "./format.ts";
 import { atLimit, least } from "./limit.ts";
 import { CLOSE_SHARE, DIRECTIONS, LOW_SHARE, type Plan } from "./plan.ts";
@@ -68,10 +69,17 @@ export function loadKept(store: Pick<Storage, "getItem">): KeptCheck | null {
 }
 export const saveKept = (store: Pick<Storage, "setItem">, k: KeptCheck) => store.setItem(KEPT, JSON.stringify(k));
 
+/** What else may have slowed the tests of a check. */
+export interface Doubt { hidden?: boolean; shared?: boolean }
+export const doubtOf = (ats: number[], u: Unsure): Doubt => ({ hidden: ats.some((at) => u.hidden.has(at)), shared: ats.some((at) => u.shared.has(at)) });
+export const HIDDEN = "This page was in the background for some of the tests, so there's no clear answer yet.";
+export const ONE = "Each test ran over a single connection, so there's no clear answer.";
+
 /** Null until both spots have enough tests. */
-export function wifiVerdict(near: Result[], far: Result[], check: Check, plan: Plan, crowded = false): WifiVerdict | null {
+export function wifiVerdict(near: Result[], far: Result[], check: Check, plan: Plan, crowded = false, { hidden, shared }: Doubt = {}): WifiVerdict | null {
   if (near.length < EACH || far.length < EACH) return null;
   if (crowded) return { headline: "This site's server was busy, so there's no clear answer yet.", notes: ["Other people's tests ran during some of yours, which can slow them. Test both spots again in a few minutes."] };
+  if (hidden) return { headline: HIDDEN, notes: ["Browsers slow down pages that aren't in front. Test both spots again, and keep this page open until it's done."] };
   const room = roomName(check);
   const first = check.cable ? "on the cable" : "by the router";
   const usual = (rs: Result[], key: "download" | "upload") => median(rs.map((r) => r[key]));
@@ -88,6 +96,8 @@ export function wifiVerdict(near: Result[], far: Result[], check: Check, plan: P
     b > 0 && +(1 - a / b).toFixed(6) >= LOSS && Math.min(...far.map((r) => r[key])) > Math.max(...near.map((r) => r[key])));
   const lost = compared.filter((c) => c.loss >= LOSS && c.clear).sort((a, b) => b.loss - a.loss);
   const unclear = compared.some((c) => c.loss >= LOSS && !c.clear);
+  // One connection can hold a fast line back in both spots, which hides a difference.
+  if (shared && !lost.length) return { headline: ONE, notes: ["That comes from how this site is set up. It can hide a difference between the spots."] };
   const notes: string[] = [];
   let headline: string;
   if (lost.length) {
@@ -109,6 +119,7 @@ export function wifiVerdict(near: Result[], far: Result[], check: Check, plan: P
     notes.push("Suspect the cable, its adapter or the port, as some stop at about 100 Mbps. Try another cable or port before you judge your provider.");
     return { headline, notes };
   }
+  if (shared) return { headline, notes }; // nor does it say what the plan gives
   const under = (share: number) => DIRECTIONS.filter((key) => plan[key] > 0 && usual(near, key) / plan[key] < share && !atLimit(usual(near, key), key));
   const parts = (keys: readonly ("download" | "upload")[]) => keys.map((key) => `${Math.round((usual(near, key) / plan[key]) * 100)}% of your plan's ${key} speed`).join(" and ");
   const low = under(LOW_SHARE);
