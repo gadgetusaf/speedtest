@@ -1,7 +1,7 @@
 import type { Result } from "../engine/index.ts";
 import { ms, speed } from "./format.ts";
 import type { Entry } from "./record.ts";
-import { dateTime } from "./format.ts";
+import { apart, dateTime } from "./format.ts";
 
 export interface Change {
   name: string;
@@ -39,4 +39,4 @@ export function changes(before: Result, after: Result): Change[] {
   ];
 }
 
-export const optionText = (e: Entry) => `${dateTime(e.at)}${e.name ? `, ${e.name}` : ""}: ${speed(e.result.download)} / ${speed(e.result.upload)} Mbps`;
+export const optionText = (e: Entry) => `${apart(dateTime(e.at))}${e.name ? `, ${apart(e.name)}` : ""}: ${speed(e.result.download)} / ${speed(e.result.upload)} Mbps`;

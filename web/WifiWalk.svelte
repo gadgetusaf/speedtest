@@ -4,7 +4,7 @@
   import { ASK_AGAIN, BLOCKED, blockedText, isBlocked } from "./blocked.ts";
   import { lasted, steady } from "./drops.ts";
   import type { Level } from "./diagnose.ts";
-  import { ms } from "./format.ts";
+  import { apart, ms } from "./format.ts";
   import Mark from "./Mark.svelte";
   import { MAX_NAME, tidyName } from "./record.ts";
   import { detailText, type Signal, signalText, signalVerdict } from "./signal.ts";
@@ -215,7 +215,7 @@
     if (!s) said = "That signal couldn't be read. The shortcut's text needs the strength, noise, channel and both rates in this order, with commas between them.";
     else if (on && s.rssi !== null) {
       walk = measured(walk, s);
-      said = `Signal in “${here}”: ${signalText(s.rssi)}. ${detailText(s)}`;
+      said = `Signal in “${apart(here)}”: ${signalText(s.rssi)}. ${detailText(s)}`;
       save();
     } else alone = signalVerdict(s);
   }

@@ -34,7 +34,7 @@ export interface Seen {
 const LESS = 0.8;
 const MORE = 1.25;
 /** From this share of its port on, the port may be what held a test back. */
-const AT_PORT = 0.8;
+export const AT_PORT = 0.8;
 /** From this share of what the finder's computer sends to itself, it may be too slow.
  * Real networks cost it more than that. Our own judgment. */
 const AT_PACE = 0.5;

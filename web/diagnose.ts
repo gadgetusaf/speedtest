@@ -124,6 +124,9 @@ function gaming(r: Result, busy: number): Rating {
 export const heldUp = (r: Result, busy: NonNullable<Diagnosis["busy"]>): boolean =>
   busy.added >= 60 && (r.ping.median <= GAME_PING.fair || busy.added >= r.ping.median / 2);
 
+/** What that ping harms. As in the ratings, calls put up with more of it than games. */
+export const suffers = (busy: NonNullable<Diagnosis["busy"]>) => (busy.ping < CALL_PING.good ? "games" : "calls and games");
+
 /** High ping that is mostly there when idle too, even if it takes some load to pass the limit. */
 export const distant = (r: Result, busy: Diagnosis["busy"]) =>
   r.ping.median > GAME_PING.fair || (busy !== null && busy.added < 60 && busy.ping > GAME_PING.fair);
@@ -144,10 +147,16 @@ export function unsteady(r: Result): { spikes: number; count: number; max: numbe
 function advise(r: Result, busy: Diagnosis["busy"], plan: Plan, link: Link | null): Advice[] {
   const mobile = link === "mobile";
   const advice: Advice[] = [];
+  // Where this server is what held the test back, the line can't be judged.
+  const own = DIRECTIONS.filter((key) => !atLimit(r[key], key));
   if (busy && heldUp(r, busy)) {
+    const pace = (key: (typeof DIRECTIONS)[number]) => speed(r[key] * 0.9);
+    const start = own.length === 2 ? `${pace("download")} Mbps down and ${pace("upload")} up`
+      : own[0] ? `${pace(own[0])} Mbps ${own[0] === "download" ? "down" : "up"} and 90% of your plan's ${own[0] === "download" ? "upload" : "download"}`
+      : "90% of your plan's speeds";
     if (!mobile) advice.push({
       title: "Look for “Smart Queue” or “QoS” in your router's settings",
-      detail: `It stops big transfers from holding up everything else. If it asks for speeds, start at about ${speed(r.download * 0.9)} Mbps down and ${speed(r.upload * 0.9)} up, then test again.`,
+      detail: `It stops big transfers from holding up everything else. If it asks for speeds, start at about ${start}, then test again.`,
     });
     advice.push(
       busy.during === "uploading"
@@ -176,8 +185,6 @@ function advise(r: Result, busy: Diagnosis["busy"], plan: Plan, link: Link | nul
       detail: "High ping when idle usually means a long route: a VPN, a satellite link or a distant server.",
     });
   }
-  // Where this server is what held the test back, the line can't be judged.
-  const own = DIRECTIONS.filter((key) => !atLimit(r[key], key));
   const low = own.filter((key) => (share(r, plan, key) ?? 1) < LOW_SHARE);
   const slow = own.filter((key) => r[key] < (key === "download" ? UHD : CALL.good));
   const unknown = slow.filter((key) => !plan[key]);
@@ -219,7 +226,7 @@ function headline(r: Result, busy: Diagnosis["busy"]): string {
   const use = weak ? `${speeds}. Upload is too slow for video calls` : speeds;
   const jumps = unsteady(r);
   if (busy && heldUp(r, busy))
-    return `${use}. When the connection is busy, ping climbs from ${ms(r.ping.median)} to ${ms(busy.ping)} ms, so calls and games may stutter.`;
+    return `${use}. When the connection is busy, ping climbs from ${ms(r.ping.median)} to ${ms(busy.ping)} ms, so ${suffers(busy)} may stutter.`;
   if (distant(r, busy))
     return `${use}. But ping is ${ms(r.ping.median)} ms even when idle, so calls and games will feel delayed.`;
   if (jumps) return `${use}. But it's unsteady: ping jumps as high as ${ms(jumps.max)} ms.`;

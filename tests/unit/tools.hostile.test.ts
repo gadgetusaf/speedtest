@@ -271,8 +271,9 @@ test("compare: words, arrow and size always agree with the numbers", () => {
 });
 
 test("picker: a name with markup or placeholders is shown letter for letter", () => {
-  for (const name of ['<img src=x onerror="alert(1)">', "</option><script>", "$& $1 ${x}", "a, b: 9 / 9 Mbps", "0", "👩‍👩‍👧".repeat(6), "مطبخ e\u0301"])
+  for (const name of ['<img src=x onerror="alert(1)">', "</option><script>", "$& $1 ${x}", "a, b: 9 / 9 Mbps", "0", "👩‍👩‍👧".repeat(6)])
     assert.equal(optionText(entry(5e11, 94.25, name)), `${dateTime(5e11)}, ${name}: 94.3 / 40.0 Mbps`);
+  assert.equal(optionText(entry(5e11, 94.25, "مطبخ e\u0301")), `${dateTime(5e11)}, \u2068مطبخ e\u0301\u2069: 94.3 / 40.0 Mbps`, "kept apart from the numbers");
 });
 
 test("picker: a name of only spaces, or one that can't be decoded, leaves no stray comma", () => {

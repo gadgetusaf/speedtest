@@ -104,7 +104,8 @@ test("between 70 and 90% of a small plan, a faster one isn't the only way", () =
   assert.deepEqual([say(r, { plan }).says, say(r, { plan }).next?.go], ["You get most of what you pay for, but not all.", "wifi"]);
   assert.match(diagnose(r, plan).advice[0]!.detail, /Wi-Fi often takes that much/, "as the details say");
   assert.equal(say(r, { plan, wifi: wifi() }).next?.go, "walk");
-  assert.match(say(r, { plan, wifi: wifi({ kind: "same", cable: true }) }).says, /about what you pay for/);
+  const cable = say(r, { plan, wifi: wifi({ kind: "same", cable: true }) });
+  assert.deepEqual([cable.says, cable.next], ["You get most of what you pay for, but not all.", null]);
   assert.equal(say(line({ download: 4 }), { plan: { download: 5, upload: 40 } }).next?.go, "wifi");
 });
 test("a small plan that fills up still gets the step that helps", () => {
