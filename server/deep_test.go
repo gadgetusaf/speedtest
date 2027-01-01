@@ -56,7 +56,8 @@ func TestDaysToComeDontStayInTheLog(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer l.close(time.Second)
-	now := time.Now()
+	// At noon: 25 hours later must be tomorrow, also if this runs in the last hour of a day.
+	now := time.Now().UTC().Truncate(24 * time.Hour).Add(12 * time.Hour)
 	line := func(day time.Time, n int) {
 		os.WriteFile(l.path(day.UTC().Format(time.DateOnly)), []byte(strings.Repeat(`{"v":1,"id":"x","address":"203.0.113.7"}`+"\n", n)), 0o600)
 	}

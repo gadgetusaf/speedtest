@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { browser, type Page, type PageOptions, sleep } from "./browser.ts";
 import { toHash } from "../../web/record.ts";
+import { FAST } from "./fast.ts";
 import { entry, history, HOUR, result } from "./samples.ts";
 
 let b: Awaited<ReturnType<typeof browser>>;
@@ -213,20 +214,6 @@ test("an old or damaged device link only says so", async () => {
 });
 
 const WALK = "section[aria-labelledby=walk]";
-/** Ten times as fast as real life, with replies that take as long as told. */
-const FAST = `{
-  const [now, later, often] = [Date.now, setTimeout, setInterval], began = now();
-  Date.now = () => began + (now() - began) * 10;
-  window.setTimeout = (f, t = 0, ...a) => later(f, t / 10, ...a);
-  window.setInterval = (f, t = 0, ...a) => often(f, t / 10, ...a);
-  window.__takes = 10;
-  window.WebSocket = class {
-    static OPEN = 1; readyState = 0;
-    constructor() { window.setTimeout(() => { this.readyState = 1; this.onopen?.(); }, 20); }
-    send() { window.setTimeout(() => this.readyState === 1 && this.onmessage?.({}), window.__takes); }
-    close() { this.readyState = 3; this.onclose?.({ code: 1006 }); }
-  };
-}`;
 test("a walk with one bad room is ranked, and leads to the Wi-Fi check", () => on({ before: FAST }, async (p) => {
   const stay = async (room: string, takes: number) => {
     await p.eval((t) => ((window as any).__takes = t), takes);
@@ -246,10 +233,13 @@ test("a walk with one bad room is ranked, and leads to the Wi-Fi check", () => o
   assert.equal(await p.eval(() => document.querySelector<HTMLInputElement>("section[aria-labelledby=wifi] .room input")!.value), "Bedroom", "the room goes along");
 }));
 test("a walk against the real server gets a reply twice a second", () => on({}, async (p) => {
+  // By the page's own clock, as a busy computer can take longer for all of this.
+  const began = await p.eval(() => performance.now());
   await p.click("I'm beside the router, start", WALK);
   await sleep(4000);
-  const bars = await p.count(`${WALK} rect`);
-  assert.ok(bars >= 6 && bars <= 9, `${bars} replies in 4 seconds`);
+  const [bars, took] = await p.eval((s) => [document.querySelectorAll(`${s} rect`).length, performance.now()] as const, WALK);
+  const due = (took - began) / 500;
+  assert.ok(bars >= due - 3 && bars <= due + 2, `${bars} replies in ${Math.round(took - began)} ms`);
   await p.click("Finish", WALK);
   assert.match(await p.text(WALK), /Not enough yet/);
   assert.match(await p.text(WALK), /Steady|1 in \d+ slow/); // a busy computer can be late once
@@ -273,14 +263,15 @@ const notBlocked = (p: Page) => void (p.errors = p.errors.filter((e) => !/status
 test("a walk outlives a broken connection, and counts the break as a gap", () => on({ before: FAST.replace("constructor() {", "constructor() { (window.__all ??= []).push(this); if (window.__down) return void window.setTimeout(() => this.close(), 50);") }, async (p) => {
   await p.click("I'm beside the router, start", WALK);
   await p.until((s) => document.querySelectorAll(`${s} rect`).length > 5, WALK);
-  await p.eval(() => { (window as any).__down = true; (window as any).__all.at(-1).close(); });
+  const from = await p.eval(() => { (window as any).__down = true; (window as any).__all.at(-1).close(); return Date.now(); });
   await p.until((s) => /No reply for/.test(document.querySelector(s)!.textContent!), WALK);
   await sleep(300);
-  await p.eval(() => ((window as any).__down = false));
+  const down = (await p.eval(() => { (window as any).__down = false; return Date.now(); })) - from;
   await p.until((s) => document.querySelectorAll(`${s} rect.bad`).length === 1, WALK);
   await p.until((s) => /Reply after/.test(document.querySelector(s)!.textContent!), WALK);
   await p.click("Finish", WALK);
-  assert.match(await p.text(`${WALK} tbody`), /[3-9] s\s*$/);
+  const gap = 1000 * Number((await p.text(`${WALK} tbody`)).match(/(\d+) s\s*$/)?.[1]);
+  assert.ok(gap > down - 1000 && gap < down + 2000, `down for ${down} ms, and the gap is ${gap} ms`);
   notBlocked(p);
 }));
 test("a block that came while the walk had no connection ends it, without bad Wi-Fi", () => on({ before: FAST.replace("constructor() {", "constructor() { (window.__all ??= []).push(this); if (window.__down) return void window.setTimeout(() => this.close(), 50);") }, async (p) => {
@@ -293,8 +284,7 @@ test("a block that came while the walk had no connection ends it, without bad Wi
     (window as any).__all.at(-1).close();
   });
   await p.until((s) => /ended the connection on purpose/.test(document.querySelector(s)!.textContent!), WALK);
-  // At this speed a busy computer can make a reply look slow, so only the gap tells.
-  assert.match(await p.text(`${WALK} tbody`), /By the router\s.*\s–\s*$/);
+  assert.match(await p.text(`${WALK} tbody`), /By the router\s+Steady, 10 ms\s+–\s*$/);
 }));
 
 const LOCKS = "window.__locks = [0, 0]; Object.defineProperty(navigator, 'wakeLock', { value: { request: async () => (window.__locks[0]++, { release: async () => void window.__locks[1]++ }) } });";
