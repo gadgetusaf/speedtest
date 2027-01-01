@@ -50,6 +50,15 @@ func TestBatchedWaitsOnlyForMore(t *testing.T) {
 	if d := took(batchBuffer, -1, 1000, 200); d > 100*batchWait {
 		t.Errorf("a full one had to wait: %v", d)
 	}
+	// Waiting then could overflow the connection's buffer, which costs far more than it saves.
+	b := &batched{from: &bits{batchEnough, 1 << 30}, had: batchBuffer, left: -1}
+	start := time.Now()
+	for range 200 {
+		b.Read(make([]byte, batchBuffer))
+	}
+	if d := time.Since(start); d > 100*batchWait {
+		t.Errorf("one that brought much had to wait: %v", d)
+	}
 	if d := took(0, -1, 10, 200); d > 100*batchWait {
 		t.Errorf("a small upload had to wait: %v", d)
 	}
