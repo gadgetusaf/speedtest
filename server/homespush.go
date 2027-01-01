@@ -24,6 +24,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -66,6 +67,7 @@ type pusher struct {
 	client  *http.Client
 	mu      sync.Mutex
 	tokens  map[string]token // by service
+	warned  atomic.Int64     // when a service couldn't be reached, in Unix seconds
 }
 
 type token struct {
@@ -234,7 +236,8 @@ func (p *pusher) send(endpoint, topic string, now time.Time) (sent, int) {
 	req.Header.Set("Urgency", "high") // or a phone that sleeps gets it hours later
 	req.Header.Set("User-Agent", "speedtest")
 	res, err := p.client.Do(req)
-	if err != nil { // it holds the address, so it goes nowhere
+	if err != nil {
+		p.failed(err)
 		return noNetwork, 0
 	}
 	res.Body.Close()
@@ -247,6 +250,19 @@ func (p *pusher) send(endpoint, topic string, now time.Time) (sent, int) {
 		return tryLater, c
 	default:
 		return refusedIt, c
+	}
+}
+
+// failed logs why a push service can't be reached, at most once an hour. The device's
+// address is in the outer error only, and stays out of the log.
+func (p *pusher) failed(err error) {
+	var outer *url.Error
+	if !errors.As(err, &outer) {
+		return
+	}
+	now := time.Now().Unix()
+	if last := p.warned.Load(); now-last >= 3600 && p.warned.CompareAndSwap(last, now) {
+		log.Printf("warning: a message about a home couldn't be sent, as the push service can't be reached: %v", outer.Err)
 	}
 }
 

@@ -93,8 +93,8 @@ server doesn't start, and `docker compose logs` says why.
 | In `.env` | Option | Default | What it does |
 |---|---|---|---|
 | `MAX_TESTS` | `-max-tests` | 10 | Tests at the same time. More than the server's connection can carry gives everyone low results. |
-| `TESTS_PER_HOUR` | `-tests-per-hour` | 30 | Tests per visitor (IPv4 address or IPv6 /64) per hour. Also allows only 3 at once each. |
-| `DAILY_GB` | `-daily-gb` | 0 | Stops starting tests after this much data in a UTC day. Without `-data-dir`, restarting resets the count. |
+| `TESTS_PER_HOUR` | `-tests-per-hour` | 30 | Tests per visitor (IPv4 address or IPv6 /64) per hour. Also allows only 3 at once each. An IPv6 /48 gets 4 times that an hour, and 6 at once. |
+| `DAILY_GB` | `-daily-gb` | 0 | Stops starting tests after this much data in a UTC day. One visitor (IPv4 address or IPv6 /48) can start no more after using a quarter of it, unless `TESTS_PER_HOUR` is 0. Without `-data-dir`, restarting resets the count. |
 | `TRUST_PROXY` | `-trust-proxy` | true | Reads visitors' addresses from `X-Forwarded-For`. Use `false` if visitors connect without a proxy, or they can fake their address and dodge the limits. |
 
 `0` turns a limit off. Limits apply when a test starts, never halfway through.
@@ -215,16 +215,24 @@ from your computer with
 
 `STATUS_ADDR=0.0.0.0:9191` opens it on all addresses, at `http://your-server:9191`. Anyone can then
 read the status page unless a firewall stops them, and your password for the other pages travels
-unprotected. If you do this, let only your own address in.
+unprotected. If you do this, let only your own address in, with your hosting company's firewall or a router.
+**`ufw` on the server doesn't protect this port**, as Docker's published ports bypass it.
 
 `SECUREADMIN=1` takes the password off all these pages, for when your proxy asks for a sign-in before it lets
 anyone through. `ADMIN_PASSWORD` is then not needed, and not used if it is set. The server can't tell who came
 through the proxy: **whoever reaches the port directly can read every visitor's address, and delete or block at
-will.** So turn on the proxy's sign-in, and have a firewall keep everyone else off the port, before you set it.
+will.** Before you set it:
+
+- Turn on the proxy's sign-in.
+- Leave `STATUS_ADDR=127.0.0.1:9090`. A proxy on the same Docker network reaches the pages at
+  `http://speedtest:9090`, and one on the server itself at `http://127.0.0.1:9090`. No open port is needed.
+- If the proxy is on another machine and you must open the port, don't rely on `ufw`, as above. Let only the
+  proxy in with your hosting company's firewall, then check from elsewhere, such as a phone on mobile data, that
+  the port doesn't answer.
 
 A VPN address also works, but if the VPN isn't up when Docker starts, Docker can't
 use the address and **the whole site stays down**. Other containers on the proxy's
-network can reach the status page too.
+network can reach the status page too, and with `SECUREADMIN=1` all of these pages.
 
 `/healthz` answers `ok`; Docker checks it every 30 s. `/metrics` is in Prometheus
 format. Worth an alert:
@@ -287,6 +295,8 @@ move their history, make short links, help someone or use My homes. The privacy 
 
 - Many homes can share one address, and one block then stops them all.
 - If the proxy doesn't pass on visitors' addresses, everybody looks the same, and one block stops everybody.
+- A single IPv6 address blocks its whole /64, usually one home, as devices change their address by themselves.
+  Some homes have a /56 or /48, and need that range. Add `/128` to block one address only.
 - Blocks go on to their end even if you take the password away.
 
 ### Short links
@@ -380,6 +390,14 @@ instead of `macos-arm64` it can be `macos-intel`, `linux-amd64`, `linux-arm64` o
     chmod +x finder
     ./finder check             # each step once, now
     sudo ./finder install      # start it now, and with the computer
+
+Downloaded with a browser instead, a Mac says "Apple could not verify" it and doesn't open it, because the
+finder isn't signed with Apple. Click Done, not Move to Trash, and allow this one file:
+
+    xattr -d com.apple.quarantine ~/Downloads/finder-macos-arm64
+    mv ~/Downloads/finder-macos-arm64 finder
+
+Then go on with `chmod` above.
 
 On Windows, in PowerShell:
 

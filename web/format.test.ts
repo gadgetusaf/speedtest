@@ -22,5 +22,6 @@ test("a refusal says how long to wait", () => {
   assert.match(refusalText({ reason: "hourly", retryAfter: 61 }), /in about 2 minutes/);
   assert.match(refusalText({ reason: "hourly", retryAfter: 60 }), /in about 1 minute\./);
   assert.match(refusalText({ reason: "daily", retryAfter: 5 * 3600 }), /resets in about 5 hours/);
+  assert.match(refusalText({ reason: "client_daily", retryAfter: 5 * 3600 }), /its share .* in about 5 hours/);
   assert.match(refusalText({ reason: "new", retryAfter: 3600 }), /in about 1 hour\./);
 });

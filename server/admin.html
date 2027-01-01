@@ -290,8 +290,8 @@ pre { margin: 0; padding: .75rem; border-radius: .5rem; background: var(--grid);
 <label>Reason, for yourself <input name="reason" maxlength="200" autocomplete="off"></label>
 </div>
 <div class="row"><button>Block</button></div>
-<p class="fine">Blocked visitors can read the page, but can't run tests, watch for drops, move their history or make short links.</p>
-<details><summary>Before you block</summary><p class="fine">Many homes can share one address. If your proxy doesn't pass on visitors' addresses, all look the same, and one block stops everybody. An IPv6 home usually has a whole /64.</p></details>
+<p class="fine">Blocked visitors can read the page, but can't run tests, watch for drops, move their history or make short links. A single IPv6 address blocks its whole /64, usually one home, as devices change their address by themselves. Some homes have a /56 or /48; enter that if they come back.</p>
+<details><summary>Before you block</summary><p class="fine">Many homes can share one address. If your proxy doesn't pass on visitors' addresses, all look the same, and one block stops everybody.</p></details>
 </form>
 {{if .Blocks}}<div class="card"><div class="wide"><table class="list">
 <thead><tr><th scope="col">Address or range</th><th scope="col">Reason</th><th scope="col">Since</th><th scope="col">Until</th><th scope="col"></th></tr></thead>

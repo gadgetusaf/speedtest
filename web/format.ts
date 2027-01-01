@@ -64,6 +64,7 @@ export function refusalText({ reason, retryAfter }: Refusal): string {
     case "busy": return "This server is busy with other tests, and squeezing yours in would give a wrong result. Try again in a minute.";
     case "client_busy": return "Your network is already running several tests here, and they'd slow each other down. Try again when they finish.";
     case "hourly": return `Your network has run a lot of tests recently. You can run another in about ${wait}.`;
+    case "client_daily": return `Your network has used its share of this site's data for today. You can test again in about ${wait}.`;
     case "daily": return `This site has reached its data limit for today. It resets in about ${wait}.`;
     case "blocked": return "This site doesn't accept tests from your network. Its privacy policy says whom to ask.";
     default: return `The server can't run a test right now. Try again in about ${wait}.`;

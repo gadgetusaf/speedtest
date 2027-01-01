@@ -22,12 +22,20 @@ const (
 	quietAfter   = 25 * time.Second // with open transfers but nothing moving, it was probably cut off; one that runs asks something every 20 s or so
 	maxTransfers = 11               // per test; a browser opens 5, and again if they break before we notice
 	maxPerClient = 3                // tests at once; more would only slow each other down
+
+	// An IPv6 /48 holds 65,536 visitors as clientKey counts them, and may be one person's. It
+	// may also be many people's, so it gets more than one visitor.
+	maxPerWide  = 2 * maxPerClient
+	widePerHour = 4 // times PerHour
+
+	// One network may use a quarter of the day's data, or one person could end the day for all.
+	dailyShare = 4
 )
 
 // Limits are checked when a test starts, never during one. Zero means no limit.
 type Limits struct {
 	MaxTests   int   // at the same time, for the whole server
-	PerHour    int   // per client; zero also lifts maxPerClient
+	PerHour    int   // per client; zero also lifts the other limits per client
 	DailyBytes int64 // sent and received, per UTC day
 }
 
@@ -36,7 +44,7 @@ type refusal struct {
 	RetryAfter int    `json:"retryAfter"` // seconds
 }
 
-var refusalReasons = []string{"busy", "client_busy", "hourly", "daily"}
+var refusalReasons = []string{"busy", "client_busy", "hourly", "daily", "client_daily"}
 
 // reasons are the ones this server can give.
 func (g *registry) reasons() []string {
@@ -49,7 +57,9 @@ func (g *registry) reasons() []string {
 // speedTest is one visitor's test, from start to finish.
 type speedTest struct {
 	client string
-	who    visitor // for the log
+	wide   string        // the IPv6 /48 it came from, if any
+	used   *atomic.Int64 // today's bytes of its network, if they are limited
+	who    visitor       // for the log
 	start  time.Time
 	over   context.Context // done once the visitor ends the test
 	end    context.CancelFunc
@@ -91,7 +101,9 @@ type registry struct {
 	mu       sync.Mutex
 	tests    map[string]*speedTest
 	buckets  map[string]bucket
-	refused  map[string]int64 // by reason
+	wide     map[string]bucket        // by IPv6 /48
+	used     map[string]*atomic.Int64 // today's bytes, by network
+	refused  map[string]int64         // by reason
 	day      string
 	dayStart int64 // total bytes when the day began
 	// Tests started before today, and open drop monitors.
@@ -101,7 +113,7 @@ type registry struct {
 }
 
 func newRegistry(l Limits) *registry {
-	return &registry{limits: l, moves: newMovers(), helps: newHelpers(), stopping: make(chan struct{}), tests: map[string]*speedTest{}, buckets: map[string]bucket{}, refused: map[string]int64{}, monitorsBy: map[string]int{}}
+	return &registry{limits: l, moves: newMovers(), helps: newHelpers(), stopping: make(chan struct{}), tests: map[string]*speedTest{}, buckets: map[string]bucket{}, wide: map[string]bucket{}, used: map[string]*atomic.Int64{}, refused: map[string]int64{}, monitorsBy: map[string]int{}}
 }
 
 func (g *registry) begin(client string, now time.Time) (string, *refusal) {
@@ -118,26 +130,48 @@ func (g *registry) beginFor(who visitor, now time.Time) (string, *refusal) {
 		return "", &refusal{reason, max(1, int(math.Ceil(wait.Seconds())))}
 	}
 
+	tomorrow := now.UTC().Truncate(24 * time.Hour).Add(24 * time.Hour).Sub(now)
 	if today := g.today(now); g.limits.DailyBytes > 0 && today >= g.limits.DailyBytes {
-		return refuse("daily", now.UTC().Truncate(24*time.Hour).Add(24*time.Hour).Sub(now))
+		return refuse("daily", tomorrow)
 	}
-	if reason := g.full(client, now); reason != "" {
+	network, wide := usageNetwork(client)
+	var used *atomic.Int64
+	if g.limits.PerHour > 0 && g.limits.DailyBytes > 0 && network != "" {
+		if used = g.used[network]; used == nil {
+			used = new(atomic.Int64)
+		}
+		if used.Load() >= max(1, g.limits.DailyBytes/dailyShare) {
+			return refuse("client_daily", tomorrow)
+		}
+	}
+	if reason := g.full(client, wide, now); reason != "" {
 		return refuse(reason, 30*time.Second)
 	}
 	if g.limits.PerHour > 0 {
-		b := refill(g.buckets, client, g.limits.PerHour, now)
-		if b.tokens < 1-1e-6 { // rounding mustn't refuse someone who waited as told
-			return refuse("hourly", time.Duration((1-b.tokens)/float64(g.limits.PerHour)*float64(time.Hour)))
+		b, wait := take(g.buckets, client, g.limits.PerHour, now)
+		var all bucket
+		if wide != "" {
+			var longer time.Duration
+			all, longer = take(g.wide, wide, widePerHour*g.limits.PerHour, now)
+			wait = max(wait, longer)
 		}
-		b.tokens--
+		if wait > 0 {
+			return refuse("hourly", wait)
+		}
 		g.buckets[client] = b
+		if wide != "" {
+			g.wide[wide] = all
+		}
+	}
+	if used != nil {
+		g.used[network] = used
 	}
 
 	raw := make([]byte, 16)
 	rand.Read(raw)
 	id := hex.EncodeToString(raw)
 	over, end := context.WithCancel(context.Background())
-	g.tests[id] = &speedTest{client: client, who: who, start: now, over: over, end: end, seen: now, sentBefore: g.sent.Load(), receivedBefore: g.received.Load()}
+	g.tests[id] = &speedTest{client: client, wide: wide, used: used, who: who, start: now, over: over, end: end, seen: now, sentBefore: g.sent.Load(), receivedBefore: g.received.Load()}
 	g.started.Add(1)
 	return id, nil
 }
@@ -165,6 +199,16 @@ func refill(buckets map[string]bucket, client string, perHour int, now time.Time
 	return bucket{min(full, b.tokens+full*now.Sub(b.at).Hours()), now}
 }
 
+// take returns the client's bucket with one test less, or how long to wait for one.
+func take(buckets map[string]bucket, client string, perHour int, now time.Time) (bucket, time.Duration) {
+	b := refill(buckets, client, perHour, now)
+	if b.tokens < 1-1e-6 { // rounding mustn't refuse someone who waited as told
+		return b, time.Duration((1 - b.tokens) / float64(perHour) * float64(time.Hour))
+	}
+	b.tokens--
+	return b, 0
+}
+
 func (t *speedTest) holdsPlace(now time.Time) bool {
 	return now.Sub(t.start) < testLife && (t.transfers > 0 || now.Sub(t.seen) < idleAfter)
 }
@@ -190,14 +234,22 @@ func (g *registry) endQuiet(now time.Time) {
 // countSent and countReceived note data that moved.
 func (g *registry) countSent(t *speedTest, n int64) {
 	t.sent.Add(n)
+	t.use(n)
 	g.sent.Add(n)
 	t.moving(n)
 }
 
 func (g *registry) countReceived(t *speedTest, n int64) {
 	t.received.Add(n)
+	t.use(n)
 	g.received.Add(n)
 	t.moving(n)
+}
+
+func (t *speedTest) use(n int64) {
+	if t.used != nil {
+		t.used.Add(n)
+	}
 }
 
 func (t *speedTest) moving(n int64) {
@@ -207,13 +259,19 @@ func (t *speedTest) moving(n int64) {
 }
 
 // full says why there is no place for another of this client's tests, if so.
-func (g *registry) full(client string, now time.Time) (reason string) {
+func (g *registry) full(client, wide string, now time.Time) (reason string) {
 	g.endQuiet(now)
 	all, mine := g.active(client, now)
+	near := 0
+	for _, t := range g.tests {
+		if wide != "" && t.wide == wide && t.holdsPlace(now) {
+			near++
+		}
+	}
 	switch {
 	case g.limits.MaxTests > 0 && all >= g.limits.MaxTests:
 		return "busy"
-	case g.limits.PerHour > 0 && mine >= maxPerClient:
+	case g.limits.PerHour > 0 && (mine >= maxPerClient || near >= maxPerWide):
 		return "client_busy"
 	}
 	return ""
@@ -241,6 +299,7 @@ func (g *registry) today(now time.Time) int64 {
 		if g.day != "" { // the first day began with the server
 			g.dayStart = total
 			g.dayStarted = g.started.Load()
+			clear(g.used)
 		}
 		g.day = day
 	}
@@ -257,7 +316,7 @@ func (g *registry) find(id string, now time.Time) *speedTest {
 	}
 	// A test that went quiet gave up its place, and needs a free one to go on.
 	// Otherwise tests could be saved up and then run all at once.
-	if !t.holdsPlace(now) && g.full(t.client, now) != "" {
+	if !t.holdsPlace(now) && g.full(t.client, t.wide, now) != "" {
 		return nil
 	}
 	t.seen = now
@@ -358,6 +417,9 @@ func (g *registry) sweep(now time.Time) {
 	maps.DeleteFunc(g.buckets, func(c string, _ bucket) bool {
 		return refill(g.buckets, c, g.limits.PerHour, now).tokens >= float64(g.limits.PerHour)
 	})
+	maps.DeleteFunc(g.wide, func(c string, _ bucket) bool {
+		return refill(g.wide, c, widePerHour*g.limits.PerHour, now).tokens >= float64(widePerHour*g.limits.PerHour)
+	})
 }
 
 // clientKey identifies who is asking: an IPv4 address, or an IPv6 /64, since
@@ -372,6 +434,31 @@ func clientKey(r *http.Request, trustProxy bool) string {
 		return p.String()
 	}
 	return ip.String()
+}
+
+// sharedInside is for addresses inside a provider's network, which VPNs such as NetBird use too.
+var sharedInside = netip.MustParsePrefix("100.64.0.0/10")
+
+// usageNetwork says whose data a clientKey's tests use: the IPv4 address, or the IPv6 /48, which is
+// also returned as wide. It is empty for addresses that aren't on the internet, such as a
+// proxy's or Docker's, as those can stand for every visitor.
+func usageNetwork(client string) (network, wide string) {
+	ip, err := netip.ParseAddr(client)
+	if err != nil {
+		p, err := netip.ParsePrefix(client)
+		if err != nil {
+			return "", ""
+		}
+		ip = p.Addr()
+	}
+	if !ip.IsGlobalUnicast() || ip.IsPrivate() || sharedInside.Contains(ip) {
+		return "", ""
+	}
+	if ip.Is4() {
+		return client, ""
+	}
+	p, _ := ip.Prefix(48)
+	return p.String(), p.String()
 }
 
 // visitor is who sent a request. Without a log, only the key is kept.

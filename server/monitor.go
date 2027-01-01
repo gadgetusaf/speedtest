@@ -68,7 +68,7 @@ var statusHTML string
 var statusPage = template.Must(template.New("status").Parse(statusHTML))
 
 var refusalNames = map[string]string{
-	"busy": "server full", "client_busy": "too many at once from one visitor", "hourly": "visitor's hourly limit", "daily": "daily data limit", "blocked": "on the block list",
+	"busy": "server full", "client_busy": "too many at once from one visitor", "hourly": "visitor's hourly limit", "client_daily": "visitor's share of the daily data", "daily": "daily data limit", "blocked": "on the block list",
 }
 
 // privateHandler serves the owner's pages. They belong on a private address only.

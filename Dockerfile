@@ -18,6 +18,8 @@ RUN mkdir -m 700 /empty
 
 # Only the program: no shell, no packages to keep patched, and not run as root.
 FROM scratch
+# To trust the push services, for messages about homes.
+COPY --from=server /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=server /speedtest /speedtest
 # For all that is kept over a restart. A new volume takes over its owner, who must be the user below.
 COPY --from=server --chown=65532:65532 /empty /data

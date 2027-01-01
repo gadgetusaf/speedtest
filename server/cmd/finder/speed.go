@@ -234,11 +234,12 @@ type refusedTest struct {
 }
 
 var refusals = map[string]string{
-	"busy":        "the site is busy with other tests",
-	"client_busy": "other tests from this home are running",
-	"hourly":      "the site allows no more tests from this home for now",
-	"daily":       "the site has used up its data for today",
-	"blocked":     "the site doesn't allow tests from here",
+	"busy":         "the site is busy with other tests",
+	"client_busy":  "other tests from this home are running",
+	"hourly":       "the site allows no more tests from this home for now",
+	"client_daily": "this home has used its share of the site's data for today",
+	"daily":        "the site has used up its data for today",
+	"blocked":      "the site doesn't allow tests from here",
 }
 
 func (r refusedTest) Error() string {
