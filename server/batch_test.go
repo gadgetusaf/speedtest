@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"testing"
 	"testing/fstest"
+	"testing/synctest"
 	"time"
 )
 
@@ -30,40 +31,35 @@ func (b *bits) Read(p []byte) (int, error) {
 	return n, nil
 }
 
+// On a clock that only moves while everything sleeps, so a slow machine can't change the answer.
 func TestBatchedWaitsOnlyForMore(t *testing.T) {
-	took := func(had, left int64, size, reads int) time.Duration {
-		b := &batched{from: &bits{size, 1 << 30}, had: had, left: left}
-		start := time.Now()
-		for range reads {
-			if _, err := b.Read(make([]byte, 1000)); err != nil {
-				t.Fatal(err)
+	const reads = 20
+	for _, c := range []struct {
+		name              string
+		had, left         int64
+		size, room, waits int
+	}{
+		{"an emptied connection", batchBuffer, -1, 10, 1000, reads - 1},
+		{"the same with a known length", batchBuffer, 1 << 30, 10, 1000, reads - 1},
+		{"a full buffer", batchBuffer, -1, 1000, 1000, 0},
+		// Waiting then could overflow the connection's buffer, which costs far more than it saves.
+		{"a read that brought much", batchBuffer, -1, batchEnough, batchBuffer, 0},
+		{"one just short of that", batchBuffer, -1, batchEnough - 1, batchBuffer, reads - 1},
+		{"a small upload", 0, -1, 10, 1000, 0},
+		{"the end of a request", batchBuffer, batchBuffer, 10, 1000, 0},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			b := &batched{from: &bits{c.size, 1 << 30}, had: c.had, left: c.left}
+			start := time.Now()
+			for range reads {
+				if _, err := b.Read(make([]byte, c.room)); err != nil {
+					t.Fatal(err)
+				}
 			}
-		}
-		return time.Since(start)
-	}
-	if d := took(batchBuffer, -1, 10, 11); d < 10*batchWait {
-		t.Errorf("an emptied connection was read again after %v", d/10)
-	}
-	if d := took(batchBuffer, 1<<30, 10, 11); d < 10*batchWait {
-		t.Errorf("the same with a known length: %v", d/10)
-	}
-	if d := took(batchBuffer, -1, 1000, 200); d > 100*batchWait {
-		t.Errorf("a full one had to wait: %v", d)
-	}
-	// Waiting then could overflow the connection's buffer, which costs far more than it saves.
-	b := &batched{from: &bits{batchEnough, 1 << 30}, had: batchBuffer, left: -1}
-	start := time.Now()
-	for range 200 {
-		b.Read(make([]byte, batchBuffer))
-	}
-	if d := time.Since(start); d > 100*batchWait {
-		t.Errorf("one that brought much had to wait: %v", d)
-	}
-	if d := took(0, -1, 10, 200); d > 100*batchWait {
-		t.Errorf("a small upload had to wait: %v", d)
-	}
-	if d := took(batchBuffer, batchBuffer, 10, 200); d > 100*batchWait {
-		t.Errorf("the end of a request had to wait: %v", d)
+			if got, want := time.Since(start), time.Duration(c.waits)*batchWait; got != want {
+				t.Errorf("%s: waited %v; want %v", c.name, got, want)
+			}
+		})
 	}
 }
 
