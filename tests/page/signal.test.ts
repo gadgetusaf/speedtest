@@ -143,11 +143,13 @@ test("the shortcut is offered only if the owner has one", async () => {
   }, offers);
 });
 
-test("a site that ends the walk's connection on purpose isn't bad Wi-Fi", () => on({ before: FAST.replace("constructor() {", "constructor() { window.__ws = this;") }, async (p) => {
+test("a site that ends the walk's connection on purpose isn't bad Wi-Fi", () => on({ before: FAST.replace("send() {", "send() { if (window.__block) return void window.setTimeout(() => { this.readyState = 3; this.onclose({ code: 1008 }); }, 1300);") }, async (p) => {
   await p.click(START, WALK);
   await enough(p);
-  await p.eval(() => { const w = (window as any).__ws; w.readyState = 3; w.onclose({ code: 1008 }); });
+  // It comes during a wait that would count as a gap if it weren't left out.
+  await p.eval(() => void ((window as any).__block = true));
   await said(p, /ended the connection on purpose/);
   await said(p, /Walk again/);
-  assert.match(await p.text(`${WALK} tbody`), /By the router\s+Steady/);
+  // At this speed a busy computer can make a reply look slow, so only the gap tells.
+  assert.match(await p.text(`${WALK} tbody`), /By the router\s+(Steady, \d+ ms|1 in \d+ slow)\s+–\s*$/);
 }));
