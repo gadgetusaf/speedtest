@@ -72,6 +72,9 @@ func readWhole(path string, v any) error {
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
+	if errors.Is(err, fs.ErrPermission) {
+		return fmt.Errorf("%w. All files there must belong to the user that runs the server, in Docker 65532. The README says how to put a copy back", err)
+	}
 	if err != nil {
 		return err
 	}

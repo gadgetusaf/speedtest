@@ -382,12 +382,21 @@ func TestTheMonthlyLimit(t *testing.T) {
 		for range 20 {                                                                    // also over restarts
 			h.live(24 * time.Hour)
 		}
-		if n := len(h.tests); n != 6 || !h.saidAny("used up their data for this month (900 MB of 1.0 GB)") {
+		if n := len(h.tests); n < 2 || n > 5 || !h.saidAny("They are spread over the month") || h.saidAny("used up") {
 			t.Errorf("%d tests, said %q", n, h.said)
 		}
-		h.live(20 * 24 * time.Hour)
-		if n := len(h.tests); n != 12 || time.Duration(h.tests[6]) < 27*24*time.Hour {
-			t.Errorf("%d tests after the month's end: %v", n, h.tests)
+		h.live(60 * 24 * time.Hour)
+		months := map[string]int{}
+		for _, at := range h.tests {
+			months[month(h.begun.Add(at))]++
+		}
+		for m, n := range months {
+			if n > 6 {
+				t.Errorf("%d tests in %s", n, m)
+			}
+		}
+		if months["2000-02"] < 2 || months["2000-03"] < 1 {
+			t.Errorf("by month: %v", months)
 		}
 	})
 	// Tests that fail use data too, and so does one that a power cut ended. Losing the plan

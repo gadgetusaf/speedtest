@@ -1,4 +1,5 @@
 import type { Result } from "../engine/index.ts";
+import type { Link } from "./answer.ts";
 import { ms, speed } from "./format.ts";
 import { CLOSE_SHARE, DIRECTIONS, LOW_SHARE, NO_PLAN, type Plan, share } from "./plan.ts";
 import { atLimit } from "./limit.ts";
@@ -132,10 +133,11 @@ export function unsteady(r: Result): { spikes: number; count: number; max: numbe
   return { spikes, count, max: Math.max(...pings.filter((p) => p.spikes > 0).map((p) => p.max)) };
 }
 
-function advise(r: Result, busy: Diagnosis["busy"], plan: Plan): Advice[] {
+function advise(r: Result, busy: Diagnosis["busy"], plan: Plan, link: Link | null): Advice[] {
+  const mobile = link === "mobile";
   const advice: Advice[] = [];
   if (busy && heldUp(r, busy)) {
-    advice.push({
+    if (!mobile) advice.push({
       title: "Look for “Smart Queue” or “QoS” in your router's settings",
       detail: `It stops big transfers from holding up everything else. If it asks for speeds, start at about ${speed(r.download * 0.9)} Mbps down and ${speed(r.upload * 0.9)} up, then test again.`,
     });
@@ -149,7 +151,13 @@ function advise(r: Result, busy: Diagnosis["busy"], plan: Plan): Advice[] {
   }
   const jumps = unsteady(r);
   if (jumps) {
-    advice.push({
+    advice.push(mobile ? {
+      title: "Try another spot, such as near a window",
+      detail: `${jumps.spikes} of ${jumps.count} pings spiked, which is common on mobile data. If you use a VPN, test with it off too.`,
+    } : link === "cable" ? {
+      title: "Try another network cable or port",
+      detail: `${jumps.spikes} of ${jumps.count} pings spiked. You're on a cable, so it isn't this device's Wi-Fi. If you use a VPN, test with it off too.`,
+    } : {
       title: "Try a network cable, or move closer to the router",
       detail: `${jumps.spikes} of ${jumps.count} pings spiked, which often means weak or crowded Wi-Fi. If you use a VPN, test with it off too.`,
     });
@@ -166,18 +174,20 @@ function advise(r: Result, busy: Diagnosis["busy"], plan: Plan): Advice[] {
   const slow = own.filter((key) => r[key] < (key === "download" ? UHD : CALL.good));
   const unknown = slow.filter((key) => !plan[key]);
   const short = slow.filter((key) => (share(r, plan, key) ?? 1) < CLOSE_SHARE);
+  const wired = link === "cable";
   const about: Advice | null =
-    low.length > 0 ? {
+    mobile ? (slow.length > 0 ? { title: "Test again in another spot", detail: "Mobile data changes from spot to spot, and with how many people use the same mast." } : null)
+    : low.length > 0 ? {
       title: `You got ${low.map((key) => `${Math.round(share(r, plan, key)! * 100)}% of the ${key}`).join(" and ")} you pay for`,
-      detail: "Test once with a cable into the router. If it's still this low, call your provider with these results.",
+      detail: wired ? "Try another cable or port. If it's still this low, call your provider with these results." : "Test once with a cable into the router. If it's still this low, call your provider with these results.",
     }
     : unknown.length > 0 ? {
       title: `Compare your ${unknown.join(" and ")} with the plan you pay for`,
-      detail: "Test once with a cable into the router. If it's still well below your plan, call your provider. If it matches, only a faster plan will help.",
+      detail: `${wired ? "Try another cable or port." : "Test once with a cable into the router."} If it's still well below your plan, call your provider. If it matches, only a faster plan will help.`,
     }
     : short.length > 0 ? {
       title: `You got ${short.map((key) => `${Math.round(share(r, plan, key)! * 100)}% of the ${key}`).join(" and ")} you pay for`,
-      detail: "Wi-Fi often takes that much. Test once with a cable into the router: if that gets close to your plan, better Wi-Fi will help.",
+      detail: wired ? "A little less than the plan is common." : "Wi-Fi often takes that much. Test once with a cable into the router: if that gets close to your plan, better Wi-Fi will help.",
     }
     : slow.length > 0 ? {
       title: `Only a faster plan will raise your ${slow.join(" and ")}`,
@@ -211,7 +221,7 @@ function headline(r: Result, busy: Diagnosis["busy"]): string {
 /** Drops ping under load where this site can't measure it fairly. */
 export const fair = (r: Result): Result => (site.busyPing ? r : { ...r, downloadPing: null, uploadPing: null });
 
-export function diagnose(measured: Result, plan = NO_PLAN): Diagnosis {
+export function diagnose(measured: Result, plan = NO_PLAN, link: Link | null = null): Diagnosis {
   const r = fair(measured);
   const busy = busyPing(r);
   const ping = Math.max(r.ping.median, busy?.ping ?? 0);
@@ -219,6 +229,6 @@ export function diagnose(measured: Result, plan = NO_PLAN): Diagnosis {
     headline: headline(r, busy),
     busy,
     ratings: [streaming(r), calls(r, ping), gaming(r, ping)],
-    advice: advise(r, busy, plan),
+    advice: advise(r, busy, plan, link),
   };
 }

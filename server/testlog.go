@@ -83,7 +83,7 @@ type record struct {
 // visitor is who asks: the key their limits go by, and what the log keeps.
 type visitor struct{ key, address, agent string }
 
-type refusedKey struct{ address, reason string }
+type refusedKey struct{ from, reason string }
 
 type testLog struct {
 	dir      string
@@ -241,14 +241,20 @@ func (l *testLog) addRefused(v visitor, reason string, now time.Time) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	key := refusedKey{v.address, reason}
+	// By the whole address, a visitor is who the limits go by. In one IPv6 home there are more
+	// addresses than the log has room for, so they share a record with the first of them.
+	from, who := v.address, ""
+	if l.form == "full" && v.key != "" {
+		from, who = scramble(v.key), scramble(cmp.Or(wideOf(v.key), v.key))
+	}
+	key := refusedKey{from, reason}
 	r := l.refused[key]
 	if r == nil && len(l.refused) >= maxRefusedKeys {
-		key, v = refusedKey{"", reason}, visitor{}
+		key, v, who = refusedKey{"", reason}, visitor{}, ""
 		r = l.refused[key]
 	}
 	if r == nil {
-		r = &record{Kind: kindRefused, Start: now, Address: v.address, Agent: v.agent, Reason: reason}
+		r = &record{Kind: kindRefused, Start: now, Address: v.address, Agent: v.agent, Reason: reason, who: who}
 		l.refused[key] = r
 	}
 	r.Count++

@@ -12,7 +12,7 @@ import { watchedWithin, within, withoutOwn } from "./report.ts";
 import { site } from "./site.ts";
 import type { Tool } from "./tools.ts";
 import { trend } from "./trends.ts";
-import type { KeptCheck } from "./wifi.ts";
+import { type KeptCheck, shortAtRouter, TRY_CABLE } from "./wifi.ts";
 
 // Says what is most likely wrong, from what is already saved here. Fixed rules:
 // no culprit without evidence, and always one next step.
@@ -52,6 +52,7 @@ const DAYS = 30;
 const LATEST = 10;
 /** The finder needs a day before "no outages" means much. */
 const DAY = 86_400_000;
+const HOUR = 3_600_000;
 /** Hours with slow or lost pings, as in the finder: fewer may be one bad evening. */
 const HOURS = 3;
 /** Mbps under which speed isn't comfortable. As in diagnose.ts. */
@@ -122,6 +123,10 @@ export function guide(choice: Choice, k: Known): Answer {
     const evidence = [measured()];
     if (low.length) {
       evidence.push(`That's ${low.map((key) => `${Math.round((usual(key) / k.plan[key]) * 100)}% of the ${key}`).join(" and ")} you pay for.`, ...checked);
+      const short = wifi?.kind === "lost" && low.map((key) => shortAtRouter(wifi, key, k.plan)).find((s) => s !== null);
+      if (short) return wifi!.cable
+        ? { says: "Too little reaches your home, and your Wi-Fi loses more of it.", evidence: [...evidence, short], next: REPORT }
+        : { says: "It's slow beside your router too, so Wi-Fi in one room isn't all of it.", evidence: [...evidence, short], next: TRY_CABLE };
       if (wifi?.kind === "lost") return { says: "Your Wi-Fi is likely part of it.", evidence, next: { text: "Move the router or add an access point, then check again.", button: "Open the Wi-Fi check", go: "wifi" } };
       // Another test here would be the same, so this mustn't ask for one.
       if (recent.every((e) => k.unsure?.shared.has(e.at))) return { says: "This site may read your line too low, so it isn't clear yet.", evidence: [...evidence, "This site's setup put each test on one connection, which slows down fast lines."], next: { ...FINDER, text: "Another speed test site can tell. If it's slow there too, the problem finder shows which part." } };
@@ -158,6 +163,8 @@ export function guide(choice: Choice, k: Known): Answer {
   }
 
   if (choice === "drops") {
+    const { watches, own } = withoutOwn(watchedWithin(k.watches, DAYS, k.now).filter((w) => w.pings > 0));
+    const out = dropouts(watches);
     // The finder sees more than a page can, so it comes first.
     if (found && watched) {
       // A site that was down is no drop of this connection.
@@ -169,10 +176,16 @@ export function guide(choice: Choice, k: Known): Answer {
       if (where === "home") return { says: "Likely at home: this computer's connection, or the router.", evidence, next: { text: "See each outage and what failed.", button: "Open the problem finder", go: "finder" } };
       if (where) return { says: "Likely the line or your provider, as your router still answered.", evidence, next: REPORT };
       if (outages.length) return { says: sides.includes("home") && sides.includes("provider") ? "The drops are real, but they don't all come from one place." : "The drops are real, but it isn't clear where they come from.", evidence, next: { text: "See each outage and what failed.", button: "Open the problem finder", go: "finder" } };
-      if (watched >= DAY) return { says: "The problem finder saw no outage, so it may be one device's Wi-Fi.", evidence, next: { ...MONITOR, text: "Let the drop monitor watch on the device that drops out." } };
+      // Drops that only this device had, or that the finder wasn't there to see.
+      const seen = [...own, ...out];
+      const missed = seen.filter((d) => found.hours.some((h) => d.start >= h.at && d.start < h.at + HOUR && h.watched >= HOUR / 2));
+      if (watched >= DAY && missed.length && missed.length * 2 >= seen.length) return {
+        says: "Likely this device's own connection: the problem finder saw no outage while it dropped out.",
+        evidence: [`Drop monitor, ${span(seen.map((d) => d.start))}: ${seen.length} ${seen.length === 1 ? "dropout" : "dropouts"}, ${missed.length} of them while the problem finder was watching.`, ...evidence],
+        next: { text: "See where the Wi-Fi is bad.", button: "Open the Wi-Fi walk", go: "walk" },
+      };
+      if (watched >= DAY && !seen.length) return { says: "The problem finder saw no outage, so it may be one device's Wi-Fi.", evidence, next: { ...MONITOR, text: "Let the drop monitor watch on the device that drops out." } };
     }
-    const { watches, own } = withoutOwn(watchedWithin(k.watches, DAYS, k.now).filter((w) => w.pings > 0));
-    const out = dropouts(watches);
     const total = watches.reduce((t, w) => t + Math.max(0, w.end - w.start - w.paused), 0);
     if (own.length > out.length) return { says: "Likely this device's own connection: it said it had no network.", evidence: [`${own.length} of ${own.length + out.length} dropouts from ${span([...own, ...out].map((d) => d.start))} were like that.`], next: { text: "See where the Wi-Fi is bad.", button: "Open the Wi-Fi walk", go: "walk" } };
     if (out.length) return { says: "The drops are real, but a page can't tell where they come from.", evidence: [`Drop monitor, ${span(out.map((d) => d.start))}: ${out.length} ${out.length === 1 ? "dropout" : "dropouts"} in ${lasted(total)} of watching.`], next: FINDER };

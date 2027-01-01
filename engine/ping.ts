@@ -17,6 +17,10 @@ const PATIENCE_MS = 10_000;
 /** With no answer at all, one that was awaited this long still says how slow they are. */
 const TELLING_MS = 1_000;
 
+/** A connection that breaks is tried again this often, a little later each time. */
+export const RETRIES = 3;
+export const RETRY_MS = 250;
+
 /** Times one small request. */
 export async function probe(url: string, stop?: AbortSignal, patience = PATIENCE_MS): Promise<{ rtt: number; body: string; protocol: string }> {
   const timeout = AbortSignal.timeout(patience);
@@ -36,14 +40,28 @@ export async function probe(url: string, stop?: AbortSignal, patience = PATIENCE
   return { rtt: network > 0 ? network : wall, body, protocol: e?.nextHopProtocol ?? "" };
 }
 
+/** `probe`, asking again if the connection breaks. fetch says so with a TypeError. */
+export async function report(test: string, stop?: AbortSignal, patience?: number): Promise<Awaited<ReturnType<typeof probe>> & { broken: number }> {
+  for (let broken = 0; ; ) {
+    try {
+      return { ...(await probe(test, stop, patience)), broken };
+    } catch (e) {
+      if (stop?.aborted || !(e instanceof TypeError) || ++broken > RETRIES) throw e;
+      await sleep(RETRY_MS * broken);
+    }
+  }
+}
+
 export async function measurePing(o: Session, onValue: (ms: number) => void): Promise<Latency> {
   const rtts: number[] = [];
-  await probe(o.test); // opens the connection, so it isn't counted
+  await report(o.test); // opens the connection, so it isn't counted
   const begun = performance.now();
   while (rtts.length < o.pings) {
     const asked = performance.now();
     if (rtts.length >= FEWEST && asked - begun >= o.pings * EVERY_MS) break;
-    const { rtt } = await probe(o.test);
+    // One that had to be sent again took all of that time, so a break shows as a spike.
+    const answer = await report(o.test);
+    const rtt = answer.broken ? performance.now() - asked - RECORD_MS : answer.rtt;
     rtts.push(rtt);
     onValue(rtt);
     const left = asked + EVERY_MS - performance.now();

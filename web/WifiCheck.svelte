@@ -127,7 +127,12 @@
     rest();
     spot = null;
     // Not whenever it is worked out again, or two tabs would answer each other forever.
-    if (verdict && !failed) keep({ at: Math.max(...check.near, ...check.far), cable: check.cable, kind: kindOf(verdict), headline: verdict.headline });
+    if (verdict && !failed) {
+      const usual = (key: "download" | "upload") => median(near.map((r) => r[key]));
+      // Over a single connection it may have read too low.
+      const sure = !doubtOf(check.near, unsure).shared;
+      keep({ at: Math.max(...check.near, ...check.far), cable: check.cable, kind: kindOf(verdict), headline: verdict.headline, ...(sure && { near: { download: usual("download"), upload: usual("upload") } }) });
+    }
     // The results above appear and push this down, which Safari doesn't make up for.
     await tick();
     (where === "near" ? room : outcome)?.scrollIntoView({ block: "center" });

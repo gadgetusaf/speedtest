@@ -58,6 +58,9 @@ export interface Result {
   crowded?: boolean;
 }
 
+/** What was measured before the upload failed. */
+export type Half = Omit<Result, "upload" | "uploadPing" | "crowded">;
+
 /** Live update: ms for the ping phase, Mbps for the others. */
 export interface Progress {
   phase: Phase;
@@ -96,7 +99,7 @@ export type WorkerMessage =
   | { type: "step"; step: SingleStep }
   /** Null if all transfers have to share one connection. */
   | { type: "compared"; found: Single | null }
-  | { type: "error"; message: string; refusal?: Refusal };
+  | { type: "error"; message: string; refusal?: Refusal; /** Set if only the upload failed. */ partial?: Half };
 
 /** Why the server wouldn't start a test, and when it might. */
 export interface Refusal {

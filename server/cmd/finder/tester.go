@@ -30,6 +30,8 @@ const (
 	defaultGB   = 20
 	longOutage  = 2 * time.Minute // after one of these, it tests if the line is as fast as before
 	afterGap    = 3 * time.Hour   // between two such tests, as some lines break all day
+	// With a limit, the next test can be a day into the next month, or later if only few fit in one.
+	farthestTest = 50 * 24 * time.Hour
 )
 
 // testPlan is what tests.json holds. It is saved before each test, so neither a restart nor
@@ -43,6 +45,10 @@ type testPlan struct {
 	Followed ms   `json:"followed,omitempty"`
 	// PerDay is what the plan was made for, so that a change shows soon.
 	PerDay int `json:"perDay"`
+	// Most is the monthly limit it was made for, likewise, and Made is when. A plan from later than
+	// now means that the clock was set back.
+	Most int64 `json:"most,omitempty"`
+	Made ms    `json:"made,omitempty"`
 	// Data is the bytes our tests moved in each month, such as "2026-12". There are several
 	// because a clock may be wrong for a while.
 	Data map[string]int64 `json:"data"`
@@ -105,11 +111,28 @@ func (t *tester) store() error {
 
 func (t *tester) between() time.Duration { return 24 * time.Hour / time.Duration(t.perDay) }
 
+// pace is the time between tests, longer if the month's data wouldn't last otherwise. Some of it is
+// kept for the tests after an outage and after a low result. Without enough for another planned test
+// before the month ends, `next` is when the new one begins.
+func (t *tester) pace(now time.Time) (gap time.Duration, next time.Time) {
+	gap = t.between()
+	each := t.expected(now)
+	if t.most == 0 || each <= 0 {
+		return gap, time.Time{}
+	}
+	end := time.Date(now.Year(), now.Month()+1, 1, 0, 0, 0, 0, now.Location())
+	tests := (t.most - min(2*each, t.most/5) - t.used(now)) / each
+	if tests < 1 {
+		return gap, end
+	}
+	return max(gap, end.Sub(now)/time.Duration(tests)), time.Time{}
+}
+
 // draw picks a moment at random, so that tests get to every hour of the day, and many
 // homes don't test together.
 func (t *tester) draw(now time.Time, from, to time.Duration) {
 	t.waiting = time.Time{}
-	t.plan.Again, t.plan.PerDay = false, t.perDay
+	t.plan.Again, t.plan.PerDay, t.plan.Most, t.plan.Made = false, t.perDay, t.most, at(now)
 	t.plan.Next = at(now.Add(from + time.Duration(t.luck()*float64(to-from))))
 	if err := t.store(); err != nil {
 		t.tell("Couldn't save the plan for speed tests, so there are none for now: %v", err)
@@ -117,7 +140,12 @@ func (t *tester) draw(now time.Time, from, to time.Duration) {
 }
 func (t *tester) usual(now time.Time) {
 	t.plan.After = false
-	t.draw(now, t.between()/2, t.between()*3/2)
+	gap, next := t.pace(now)
+	if !next.IsZero() { // homes shouldn't all test as the month begins
+		t.draw(now, next.Sub(now), next.Sub(now)+gap)
+		return
+	}
+	t.draw(now, gap/2, gap*3/2)
 }
 func (t *tester) soon(now time.Time) { t.draw(now, soonFrom, soonTo) }
 
@@ -188,7 +216,8 @@ func (t *tester) tick(ctx context.Context, now time.Time) {
 	first := !t.begun
 	t.begun = true
 	switch {
-	case t.plan.Next == 0, t.plan.PerDay != t.perDay, next.Sub(now) > 36*time.Hour+soonTo, // the clock was set back; with one test a day it can be 36 hours
+	case t.plan.Next == 0, t.plan.PerDay != t.perDay, t.plan.Most != t.most,
+		t.plan.Made.time().Sub(now) > time.Minute, next.Sub(now) > farthestTest, // the clock was set back
 		// Passed while the finder or the computer was off. Not at once: after a power cut,
 		// many homes would test together.
 		!next.After(now) && (first || t.waiting.IsZero() && now.Sub(next) > lateAfter):
@@ -290,7 +319,7 @@ func (t *tester) once(ctx context.Context, now time.Time, left int64, quiet bool
 	t.b.past.add(r)
 	if lasts := t.most / max(1, r.Data); t.most > 0 && lasts < int64(t.perDay)*30 && !t.warned {
 		t.warned = true
-		t.say("A test moves about %s here, so %s a month are enough for %d tests. -monthly-gb changes that.", dataText(float64(r.Data)/1e6), dataText(float64(t.most)/1e6), lasts)
+		t.say("A test moves about %s here, so %s a month are enough for %d tests. They are spread over the month. -monthly-gb changes that.", dataText(float64(r.Data)/1e6), dataText(float64(t.most)/1e6), lasts)
 	}
 }
 

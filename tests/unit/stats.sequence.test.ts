@@ -303,7 +303,7 @@ test("two ping phases at once do not mix their pings", async (t) => {
 });
 
 test("a ping phase run again after a failure keeps nothing from the first", async (t) => {
-  const b = browser(t, (i) => (i < 2 ? { after: 900 } : i === 2 ? { fail: "network down" } : { after: 10 }));
+  const b = browser(t, (i) => (i < 2 ? { after: 900 } : i < 6 ? { fail: "network down" } : { after: 10 })); // four tries
   await assert.rejects(b.until(measurePing(session(3), () => {})), { message: "network down" });
   const again = await b.until(measurePing(session(3), () => {}));
   assert.deepEqual(again, { median: 10, min: 10, max: 10, jitter: 0, spikes: 0, count: 3, low: 10, high: 10 });

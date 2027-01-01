@@ -586,6 +586,8 @@ interface Net {
   /** Answers the nth ping instead of the usual server. */
   ping?: (n: number) => Response | undefined;
   close?: () => Response;
+  /** Answers each upload, which otherwise takes all that it gets. */
+  upload?: () => Response;
 }
 
 put("self", {});
@@ -620,6 +622,7 @@ async function runWorker(net: Net = {}, options: object = OPTIONS) {
     }
     if (init.method === "POST") {
       uploading = true;
+      if (net.upload) return net.upload();
       return new Promise((_, no) => init.signal!.addEventListener("abort", () => no(init.signal!.reason)));
     }
     const sockets = FakeSocket.all.some((ws) => ws.bytes > 0);
@@ -693,6 +696,14 @@ test("a ping failing halfway ends the test there, with the reason", async () => 
   assert.deepEqual(end, { type: "error", message: "Ping failed: HTTP 404", refusal: undefined });
   assert.deepEqual(progress, [{ type: "progress", progress: { phase: "ping", value: 4, t: 0 } }]);
   assert.deepEqual(calls.filter((c) => /load$/.test(c)), []);
+});
+
+test("when only the upload fails, the page still gets the ping and the download", async () => {
+  const { end } = await runWorker({ upload: () => new Response("too large", { status: 413 }) });
+  assert.equal(end.type, "error");
+  assert.match(end.message, /HTTP 413/);
+  assert.deepEqual(Object.keys(end.partial).sort(), ["download", "downloadPing", "ping", "shared"]);
+  assert.ok(end.partial.download > 0 && end.partial.ping.count > 0, JSON.stringify(end.partial));
 });
 
 test("a socket cut off in the middle of a download is opened again, and the test goes on", async () => {

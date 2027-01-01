@@ -23,7 +23,12 @@ export interface Check {
   far: number[];
 }
 export const NEW_CHECK: Check = { cable: false, room: "", near: [], far: [] };
-export const nearName = (c: Check) => (c.cable ? "On a cable" : "By the router");
+const ON_CABLE = "On a cable";
+const BY_ROUTER = "By the router";
+export const nearName = (c: Check) => (c.cable ? ON_CABLE : BY_ROUTER);
+/** A test with the check's own name for its first spot. No room's Wi-Fi explains that one. */
+export const onCable = (name?: string) => name === ON_CABLE;
+export const atRouter = (name?: string) => name === ON_CABLE || name === BY_ROUTER;
 export const roomName = (c: Check) => c.room || "Other room";
 
 const KEY = "speedtest.wifi-check";
@@ -56,17 +61,34 @@ export const ASK_PLAN = "Enter your plan's speeds under “All the numbers” to
 export const handover: { take: (room: string) => void } = { take: () => {} };
 
 /** The last answer, kept for the guide after the check itself is gone. */
-export interface KeptCheck { at: number; cable: boolean; kind: Kind; headline: string }
+export interface KeptCheck {
+  at: number;
+  cable: boolean;
+  kind: Kind;
+  headline: string;
+  /** What the first spot got, in Mbps. Missing in older ones, and if it can't be trusted. */
+  near?: Record<(typeof DIRECTIONS)[number], number>;
+}
 const KEPT = "speedtest.wifi-result";
 export function loadKept(store: Pick<Storage, "getItem">): KeptCheck | null {
   try {
     const k = JSON.parse(store.getItem(KEPT) ?? "null") as Partial<KeptCheck> | null;
     if (typeof k?.at !== "number" || !["lost", "same", "unclear"].includes(k.kind!) || typeof k.headline !== "string") return null;
-    return { at: k.at, cable: k.cable === true, kind: k.kind!, headline: k.headline.slice(0, 200) };
+    const near = k.near;
+    const good = near && DIRECTIONS.every((key) => Number.isFinite(near[key]) && near[key] > 0);
+    return { at: k.at, cable: k.cable === true, kind: k.kind!, headline: k.headline.slice(0, 200), ...(good && { near: { download: near.download, upload: near.upload } }) };
   } catch {
     return null;
   }
 }
+/** If even the first spot got far less than the plan, so that Wi-Fi isn't all that is wrong. */
+export function shortAtRouter(k: KeptCheck, key: (typeof DIRECTIONS)[number], plan: Plan): string | null {
+  const got = k.near?.[key];
+  if (!got || !plan[key] || got / plan[key] >= LOW_SHARE || atLimit(got, key)) return null;
+  return `Even ${k.cable ? "on the cable" : "by the router"}, that check got only ${Math.round((got / plan[key]) * 100)}% of the ${key} you pay for.`;
+}
+/** What to do then, if no cable was used. */
+export const TRY_CABLE = { text: "Repeat the check with a cable at the router. That tells the router's Wi-Fi from your provider.", button: "Open the Wi-Fi check", go: "wifi" } as const;
 export const saveKept = (store: Pick<Storage, "setItem">, k: KeptCheck) => store.setItem(KEPT, JSON.stringify(k));
 
 /** What else may have slowed the tests of a check. */

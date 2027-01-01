@@ -1,10 +1,18 @@
 import { leaveTest, RefusedError } from "./session.ts";
-import type { Options, Progress, Result, Single, SingleStep, WorkerMessage } from "./types.ts";
+import type { Half, Options, Progress, Result, Single, SingleStep, WorkerMessage } from "./types.ts";
 
 export { RefusedError };
 /** The test's own code didn't load, as after an update of the site. */
 export class LoadError extends Error {}
-export type { Latency, Options, Phase, Progress, Refusal, Result, Single, SingleStep } from "./types.ts";
+/** Only the upload failed, and this is what was measured before. */
+export class UploadError extends Error {
+  half: Half;
+  constructor(message: string, half: Half) {
+    super(message);
+    this.half = half;
+  }
+}
+export type { Half, Latency, Options, Phase, Progress, Refusal, Result, Single, SingleStep } from "./types.ts";
 
 /** Idle pings in a test, over about 5 seconds. */
 export const PINGS = 50;
@@ -60,7 +68,7 @@ function runWorker<T>(config: Options, signal: AbortSignal | undefined, hear: (m
       if (data.type === "opened") test = data.test;
       else if (data.type === "error") finish(() => {
         leave("failed");
-        reject(data.refusal ? new RefusedError(data.refusal) : new Error(data.message));
+        reject(data.refusal ? new RefusedError(data.refusal) : data.partial ? new UploadError(data.message, data.partial) : new Error(data.message));
       });
       else hear(data, (found) => finish(() => resolve(found)));
     };

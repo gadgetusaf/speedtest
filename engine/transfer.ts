@@ -1,5 +1,5 @@
 import { elapsed, latency, measured, recent, steadyPing, steadySpeed, throughput } from "./stats.ts";
-import { probe, sleep, watchPing } from "./ping.ts";
+import { report, RETRIES, RETRY_MS, sleep, watchPing } from "./ping.ts";
 import { gather, SilentError, socketDownload, socketUpload } from "./sockets.ts";
 import type { Latency, Sample, Session } from "./types.ts";
 
@@ -9,7 +9,7 @@ const STALL_MS = 10_000;
  * the gap would pass for a slow connection. */
 const CUT_MS = 5_000;
 /** How long an upload's count may take: it waits in the same queue as the upload. */
-const REPORT_MS = 25_000;
+export const REPORT_MS = 25_000;
 /** A longer gap means the device slept or the browser froze the page. */
 const FROZEN_MS = 2_000;
 const DOWNLOAD_BYTES = 1 << 30;
@@ -34,9 +34,6 @@ const GATHER_MS = 4_000;
 // How long one may take to open before its stream uses plain requests. Longer than
 // that wait, as the last ones may only be slow, but well within STALL_MS.
 const OPEN_MS = 7_000;
-/** How often one stream may break in a transfer, and the first pause before it goes on. */
-const RETRIES = 3;
-const RETRY_MS = 250;
 
 /** Whether a direction has been measured for long enough. */
 const enough = (o: Session, samples: Sample[], rtts: number[]) =>
@@ -71,18 +68,6 @@ function runStreams(count: number, signal: AbortSignal, stream: () => () => Prom
       }
     }
   });
-}
-
-/** `probe`, asking again if the connection breaks. fetch says so with a TypeError. */
-export async function report(test: string, signal: AbortSignal): Promise<{ rtt: number; body: string }> {
-  for (let broken = 0; ; ) {
-    try {
-      return await probe(test, signal, REPORT_MS);
-    } catch (e) {
-      if (signal.aborted || !(e instanceof TypeError) || ++broken > RETRIES) throw e;
-      await sleep(RETRY_MS * broken);
-    }
-  }
 }
 
 /** Plain requests take over from a stream's WebSocket that fails. One trial got through, but
@@ -185,7 +170,7 @@ export async function measureUpload(o: Session, onValue: OnValue): Promise<Trans
   const pieces = new Map([[UPLOAD_MOST, all]]);
   for (let n = UPLOAD_BYTES; n < UPLOAD_MOST; n *= 2) pieces.set(n, all.slice(0, n));
   let most = UPLOAD_MOST;
-  const first = await report(o.test, stop.signal);
+  const first = await report(o.test, stop.signal, REPORT_MS);
   const samples: Sample[] = [JSON.parse(first.body)];
   // One ping may be off, so what the pings before the test said counts as well.
   const far = o.distant === true || first.rtt >= DISTANT_MS;
@@ -232,7 +217,7 @@ export async function measureUpload(o: Session, onValue: OnValue): Promise<Trans
     let waited = first.rtt;
     while (!enough(o, samples, rtts)) {
       const warm = elapsed(samples) >= o.warmup * 1000;
-      const { rtt, body } = await report(o.test, stop.signal);
+      const { rtt, body } = await report(o.test, stop.signal, REPORT_MS);
       pulse.beat(); // the timer may be later than this
       const sample = JSON.parse(body) as Count;
       if (!Number.isFinite(sample.t) || !Number.isFinite(sample.bytes) || sample.bytes < samples.at(-1)!.bytes)

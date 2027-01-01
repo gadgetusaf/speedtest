@@ -1,4 +1,4 @@
-import type { Result } from "../engine/index.ts";
+import type { Half, Result } from "../engine/index.ts";
 import { median } from "../engine/stats.ts";
 import { alone, surest } from "./crowded.ts";
 import { diagnose, distant, fair, heldUp, unsteady } from "./diagnose.ts";
@@ -6,11 +6,11 @@ import { type Go, guide, type Known } from "./guide.ts";
 import { type FromHome, fromHash } from "./home/back.ts";
 import { numbers, verdict } from "./home/verdict.ts";
 import { ms, speed } from "./format.ts";
-import { atLimit } from "./limit.ts";
+import { atLimit, least } from "./limit.ts";
 import { CLOSE_SHARE, DIRECTIONS, LOW_SHARE, type Plan, share } from "./plan.ts";
 import type { Entry } from "./record.ts";
 import { within } from "./report.ts";
-import type { KeptCheck } from "./wifi.ts";
+import { atRouter, type KeptCheck, onCable, shortAtRouter, TRY_CABLE } from "./wifi.ts";
 
 // One clear answer after a test: what is wrong, why we think so, and one next step.
 // All its wording is here. A culprit is only named with evidence, the best first: a
@@ -31,6 +31,14 @@ export interface Evidence extends Omit<Known, "now"> {
   hidden?: boolean;
   /** All of this test had to share one connection. */
   shared?: boolean;
+  /** How this device was connected, if that is known. */
+  link?: Link | null;
+}
+export type Link = "mobile" | "cable" | "wifi";
+/** Few browsers tell: Chrome on Android does, others don't. */
+export function linkOf(connection: unknown): Link | null {
+  const type = (connection as { type?: unknown } | undefined)?.type;
+  return type === "cellular" ? "mobile" : type === "ethernet" ? "cable" : type === "wifi" ? "wifi" : null;
 }
 
 const DAYS = 30;
@@ -66,18 +74,35 @@ const WALK = { text: "Walk around to find where the Wi-Fi gets better, before yo
 const QUEUE = { text: "Look for “Smart Queue” or “QoS” in your router's settings, turn it on, then test again.", ...AGAIN } as const;
 const FINDER = { text: "The problem finder, a free program for a computer at home, can tell which part it is.", button: "Open the problem finder", go: "finder" } as const;
 
+const SPOT = { text: "Try another spot, such as near a window, or test again on Wi-Fi to compare.", ...AGAIN } as const;
+const ON_CABLE = "You're on a cable, so it isn't this device's Wi-Fi.";
+
+interface Culprit {
+  /** "both": too little comes in, and the Wi-Fi loses more. "router": it's slow beside the router too, but nobody tried a cable. */
+  who: "wifi" | "line" | "provider or router" | "both" | "router";
+  why: string;
+}
 /** Whether Wi-Fi or the line holds this back, if anything saved here shows it. A test
  * inside the home only counts if this result fits it: a line that was fine then isn't to
  * blame now, and one that is as slow as this result leaves nothing for Wi-Fi to take. */
-function culprit(r: Result, home: FromHome | null, wifi: KeptCheck | null, key: Key): { who: "wifi" | "line" | "provider or router"; why: string } | null {
+function culprit(e: Entry, k: Evidence, home: FromHome | null, wifi: KeptCheck | null, key: Key): Culprit | null {
+  const r = e.result;
   const h = home && verdict(home);
   const atLine = home?.line && r[key] >= FITS * home.line[key];
   const why = home ? `Test inside your home on ${date(home.at)}: ${numbers(home).join(" ")}` : "";
-  if (h?.[key] === "wifi" && !atLine) return { who: "wifi", why };
+  if (h?.[key] === "wifi" && !atLine) return k.link === "cable" ? null : { who: "wifi", why };
   // About the same speed on both, with a cable: then better Wi-Fi wouldn't help either.
   if (atLine && (h?.[key] === "line" || (h?.[key] === "same" && home!.how === "cable"))) return home!.how === "cable" && !home!.vpn ? { who: "line", why } : null;
   const check = wifi ? `Wi-Fi check on ${date(wifi.at)}: ${wifi.headline}` : "";
-  if (wifi?.kind === "lost") return { who: "wifi", why: check };
+  if (wifi?.kind === "lost") {
+    if (k.link === "cable" || atRouter(e.name)) return null; // what a room loses says nothing about this one
+    const got = wifi.near?.[key];
+    const fits = got !== undefined && r[key] >= FITS * got; // no slower than beside the router
+    const short = shortAtRouter(wifi, key, k.plan);
+    if (short) return { who: !wifi.cable ? "router" : fits ? "provider or router" : "both", why: `${check} ${short}` };
+    if (!fits || k.plan[key]) return { who: "wifi", why: check };
+    return wifi.cable && !atLimit(got, key) ? { who: "provider or router", why: `${check} But this test was about as fast as the cable was then.` } : null;
+  }
   if (wifi?.kind === "same" && wifi.cable) return { who: "provider or router", why: check };
   return null;
 }
@@ -87,17 +112,40 @@ const parts = (r: Result, plan: Plan, keys: Key[]) => keys.map((key) => `${Math.
 
 /** Between "far too little" and "about all of it", Wi-Fi may well take the rest, so a faster
  * plan isn't the only way. Null if that isn't so, or a cable showed the same. */
-function almost(r: Result, keys: Key[], plan: Plan, home: FromHome | null, wifi: KeptCheck | null): OneAnswer | null {
+function almost(e: Entry, keys: Key[], k: Evidence, home: FromHome | null, wifi: KeptCheck | null): OneAnswer | null {
+  const [r, plan] = [e.result, k.plan];
   const short = keys.filter((key) => (share(r, plan, key) ?? 1) < CLOSE_SHARE);
-  const by = short.length ? culprit(r, home, wifi, short[0]!) : null;
-  if (!short.length || (by && by.who !== "wifi")) return null;
+  const by = short.length ? culprit(e, k, home, wifi, short[0]!) : null;
+  if (!short.length || by?.who === "line" || by?.who === "provider or router") return null;
   const got = `You got ${parts(r, plan, short)} you pay for.`;
-  return by
+  if (k.link === "cable") return { kind: "unclear", says: "You get most of what you pay for, but not all.", reasons: [`${got} A little less than the plan is common.`], next: null };
+  return by?.who === "wifi"
     ? { kind: "unclear", says: "You get most of what you pay for. Wi-Fi likely takes the rest.", reasons: [got, by.why], next: WALK }
     : { kind: "unclear", says: "You get most of what you pay for, but not all.", reasons: [`${got} Wi-Fi often takes that much.`], next: WIFI };
 }
 
-function slow(e: Entry, keys: Key[], k: Evidence, home: FromHome | null, wifi: KeptCheck | null, now: number): OneAnswer {
+const jumpText = (j: NonNullable<ReturnType<typeof unsteady>>) => `${j.spikes} of ${j.count} pings took much longer than the rest, up to ${ms(j.max)} ms.`;
+/** What else is wrong with a slow line. It can often be fixed, even where the speed can't. */
+function also(r: Result): { text: string; next: OneAnswer["next"] } | null {
+  const { busy } = diagnose(r);
+  if (busy && heldUp(r, busy)) return { text: `Big transfers also hold up everything else: ping goes from ${ms(r.ping.median)} to ${ms(busy.ping)} ms. That makes calls and games stutter.`, next: QUEUE };
+  if (distant(r, busy)) return { text: `Ping is also high, at ${ms(r.ping.median)} ms even when nothing else is going on. A VPN, a satellite link or a distant server does that.`, next: null };
+  const jumps = unsteady(r);
+  return jumps && { text: `It is unsteady too: ${jumpText(jumps)}`, next: null };
+}
+function slow(...of: Parameters<typeof slowOnly>): OneAnswer {
+  const a = slowOnly(...of);
+  const more = also(fair(of[0].result));
+  if (!more || a.next?.go === "run") return a;
+  // The plan may explain the speed, but nothing explains the rest yet.
+  if (a.next === PLAN) return {
+    ...a,
+    reasons: [...a.reasons, more.text, "To compare the speed, enter your plan under “All the numbers”."],
+    next: more.next ?? (unsteady(fair(of[0].result)) && !a.reasons.length ? of[2].link === "cable" ? FINDER : WIFI : PLAN),
+  };
+  return { ...a, reasons: [...a.reasons, more.text], next: a.next ?? more.next };
+}
+function slowOnly(e: Entry, keys: Key[], k: Evidence, home: FromHome | null, wifi: KeptCheck | null, now: number): OneAnswer {
   const r = e.result;
   const kind = "problem";
   const others = surest(alone(within(k.entries, DAYS, now), k.crowded).filter((x) => x.at !== e.at), k.unsure);
@@ -119,27 +167,27 @@ function slow(e: Entry, keys: Key[], k: Evidence, home: FromHome | null, wifi: K
   const own = less(keys);
   const low = own.length ? own : less([...DIRECTIONS]);
   const paid = low.length ? [`You got ${parts(r, k.plan, low)} you pay for.`] : [];
-  const by = culprit(r, home, wifi, low[0] ?? keys[0]!);
+  const by = culprit(e, k, home, wifi, low[0] ?? keys[0]!);
   const paidFor = keys.every((key) => (share(r, k.plan, key) ?? 0) >= CLOSE_SHARE); // better Wi-Fi wouldn't give more
   if (by?.who === "wifi" && !paidFor) return { kind, says: "Your Wi-Fi is likely what slows you down.", reasons: [...paid, by.why], next: WALK };
   const known = keys.every((key) => k.plan[key] > 0);
+  if (low.length && by?.who === "both") return { kind, says: "Too little reaches your home, and your Wi-Fi loses more of it.", reasons: [...paid, by.why, "So your provider or the router comes first. Better Wi-Fi alone won't give you your plan's speed."], next: REPORT };
+  if (low.length && by?.who === "router") return { kind: "unclear", says: "It's slow beside your router too, so better Wi-Fi in this room won't be enough.", reasons: [...paid, by.why], next: TRY_CABLE };
+  if (low.length && !by && k.link === "cable") return { kind: "unclear", says: "You get much less than you pay for, and it isn't this device's Wi-Fi.", reasons: [...paid, "You're on a cable, so it's the cable or its port, the router or your provider."], next: FINDER };
   if (low.length) return by
     ? { kind, says: by.who === "line" ? "It's likely your internet line, not your Wi-Fi." : "It's likely your provider or the router, not your Wi-Fi.", reasons: [...paid, by.why], next: REPORT }
     : { kind: "unclear", says: "You get much less than you pay for. It isn't clear yet why.", reasons: paid, next: WIFI };
   // It can't be the plan if the same plan is usually faster.
-  if (!known && below(r, others)) return { kind: "unclear", says: `Your ${both(keys)} ${are(keys)} slow now, but not in most of your other tests.`, reasons: [usually(others), ...(by ? [by.why] : [])], next: by ? FINDER : WIFI };
+  if (!known && below(r, others)) return { kind: "unclear", says: `Your ${both(keys)} ${are(keys)} slow now, but not in most of your other tests.`, reasons: [usually(others), ...(by ? [by.why] : [])], next: by || k.link === "cable" ? FINDER : WIFI };
   if (!known) return { kind: "unclear", says: `Your ${both(keys)} ${are(keys)} slow, but that may be what you pay for.`, reasons: by ? [by.why] : [], next: PLAN };
-  const part = almost(r, keys, k.plan, home, wifi);
+  const part = almost(e, keys, k, home, wifi);
   if (part) return part;
-  const { busy } = diagnose(r, k.plan);
-  const reasons = ["You get about what you pay for. Only a faster plan raises that."];
-  // Small plans fill up at once, and this part can be fixed.
-  if (busy && heldUp(r, busy)) return { kind, says: "Your plan itself is what limits you.", reasons: [...reasons, `Big transfers also hold up everything else: ping goes from ${ms(r.ping.median)} to ${ms(busy.ping)} ms.`], next: QUEUE };
-  return { kind, says: "Your plan itself is what limits you.", reasons, next: null };
+  return { kind, says: "Your plan itself is what limits you.", reasons: ["You get about what you pay for. Only a faster plan raises that."], next: null };
 }
 
 export function answer(e: Entry, k: Evidence, now: number): OneAnswer {
-  const a = judge(e, k, now);
+  if (!k.link && onCable(e.name)) k = { ...k, link: "cable" };
+  const a = k.link === "mobile" ? mobile(fair(e.result)) : judge(e, k, now);
   // What can only make a test look worse is no reason to doubt a good one.
   if (a.kind === "fine") return a;
   if (k.crowded.has(e.at)) return { kind: "unclear", says: "This test may be off, as this site's server was busy.", reasons: ["Other people's tests ran at the same time, which can slow yours and raise its ping."], next: { text: "Test again in a few minutes.", ...AGAIN } };
@@ -147,6 +195,47 @@ export function answer(e: Entry, k: Evidence, now: number): OneAnswer {
   // Testing again wouldn't help, and neither would a complaint.
   if (k.shared) return { kind: "unclear", says: "This test may be off, as all of it ran over one connection.", reasons: ["That comes from how this site is set up. It can slow down fast lines, and raise ping while they're busy."], next: a.next?.go === "times" ? null : a.next };
   return a;
+}
+
+/** If it may be wrong for someone who isn't on Wi-Fi at home. */
+export const assumesHome = (a: OneAnswer) => a.kind !== "fine" && /Wi-Fi|router|pay for|provider/.test([a.says, ...a.reasons, a.next?.text].join(" "));
+
+/** On mobile data, neither the plan, the Wi-Fi nor anything saved about the home says why. */
+function mobile(r: Result): OneAnswer {
+  const weak = (least: Plan) => DIRECTIONS.filter((key) => !atLimit(r[key], key) && r[key] < least[key]);
+  const { busy, headline } = diagnose(r);
+  const needs = weak(NEEDS);
+  const SPOTS = "Mobile data changes from spot to spot, and with how many people use the same mast.";
+  if (needs.length) return { kind: "problem", says: `Your mobile ${both(needs)} ${are(needs)} slow here.`, reasons: [SPOTS, ...(also(r) ? [also(r)!.text] : [])], next: SPOT };
+  if (busy && heldUp(r, busy)) return {
+    kind: "problem",
+    says: "Big transfers hold up everything else on your connection.",
+    reasons: [`Ping goes from ${ms(r.ping.median)} to ${ms(busy.ping)} ms while it's busy. That makes calls and games stutter, and is common on mobile data.`],
+    next: { text: "Pause big downloads and uploads during calls and games, or test again in another spot.", ...AGAIN },
+  };
+  if (distant(r, busy)) return { kind: "unclear", says: "Everything takes a long way to get here.", reasons: [`Ping is ${ms(r.ping.median)} ms even when nothing else is going on. A weak signal or a VPN does that.`], next: SPOT };
+  const jumps = unsteady(r);
+  if (jumps) return { kind: "unclear", says: "Your connection is unsteady, which is common on mobile data.", reasons: [jumpText(jumps), SPOTS], next: SPOT };
+  const modest = weak(COMFORT);
+  if (modest.length) return { kind: "unclear", says: `This works for most things, but your ${both(modest)} ${are(modest)}n't fast.`, reasons: [SPOTS], next: SPOT };
+  return busy
+    ? { kind: "fine", says: "Your mobile internet is fine. There's nothing to fix.", reasons: [headline], next: null }
+    : { kind: "fine", says: "This test found no problem.", reasons: [headline, "It couldn't check how ping holds up while the connection is busy."], next: null };
+}
+
+/** The upload failed, but the rest was measured. `again`: so did the one before. */
+export function halfAnswer(h: Half, why: string, again: boolean): OneAnswer {
+  const got = `Download reached ${least(h.download, "download")} Mbps, and ping was ${ms(h.ping.median)} ms.`;
+  // The server or a proxy said no, so nothing here is to blame.
+  if (/HTTP \d/.test(why)) return { kind: "unclear", says: "Your download works, but this site didn't take the upload.", reasons: [got, `It answered: ${why}. That comes from how the site is set up, not from your connection.`], next: null };
+  return {
+    kind: "problem",
+    says: again ? "Your download works, but the upload failed again." : "Your download works, but the upload didn't finish.",
+    reasons: [got, `What went wrong: ${why}. This test isn't saved.`],
+    next: again
+      ? { text: "Turn off any VPN and pause backups. If it goes on, let the drop monitor watch for a while.", button: "Open the drop monitor", go: "monitor" }
+      : { text: "Pause backups and other uploads, then test again.", ...AGAIN },
+  };
 }
 
 function judge(e: Entry, k: Evidence, now: number): OneAnswer {
@@ -174,13 +263,15 @@ function judge(e: Entry, k: Evidence, now: number): OneAnswer {
   };
   const jumps = unsteady(r);
   if (jumps) {
-    const reasons = [`${jumps.spikes} of ${jumps.count} pings took much longer than the rest, up to ${ms(jumps.max)} ms.`];
+    const reasons = [jumpText(jumps)];
     // The finder watches for days, and knows on which side pings get slow or lost.
     const seen = k.found && guide("calls", { ...k, now });
     if (seen?.evidence[0]?.startsWith("Problem finder")) return { kind: "problem", says: `Your connection is unsteady. ${seen.says}`, reasons: [...reasons, seen.evidence[0]], next: seen.next };
-    const by = culprit(r, home, wifi, "download");
+    // Spikes aren't about speed, so what the first spot got doesn't matter.
+    const by = culprit(e, k, home, wifi && { ...wifi, near: undefined }, "download");
     if (by?.who === "wifi") return { kind: "problem", says: "Your connection is unsteady, and it's likely the Wi-Fi.", reasons: [...reasons, by.why], next: WALK };
     if (by?.who === "provider or router") return { kind: "unclear", says: "Your connection is unsteady, but probably not because of Wi-Fi.", reasons: [...reasons, by.why], next: FINDER };
+    if (k.link === "cable") return { kind: "unclear", says: "Your connection is unsteady.", reasons: [...reasons, ON_CABLE], next: FINDER };
     return { kind: "unclear", says: "Your connection is unsteady. That often means weak or crowded Wi-Fi.", reasons, next: WIFI };
   }
   const low = own.filter((key) => (share(r, k.plan, key) ?? 1) < LOW_SHARE);
@@ -188,7 +279,7 @@ function judge(e: Entry, k: Evidence, now: number): OneAnswer {
 
   const modest = under(COMFORT);
   if (modest.some((key) => !k.plan[key])) return { kind: "unclear", says: `This works for most things, but your ${both(modest)} ${are(modest)}n't fast.`, reasons: ["That may simply be the plan you pay for."], next: PLAN };
-  if (modest.length) return almost(r, modest, k.plan, home, wifi)
+  if (modest.length) return almost(e, modest, k, home, wifi)
     ?? { kind: "fine", says: "You get about what you pay for.", reasons: [`Only a faster plan will raise your ${both(modest)}.`], next: null };
   // What wasn't measured isn't called fine.
   const unmeasured = busy ? [] : ["It couldn't check how ping holds up while the connection is busy."];

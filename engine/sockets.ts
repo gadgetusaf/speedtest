@@ -1,4 +1,4 @@
-import { probe, sleep } from "./ping.ts";
+import { report, sleep } from "./ping.ts";
 
 // Behind an HTTP/2 proxy every request shares one connection, which understates
 // fast links. Each WebSocket still gets a connection of its own.
@@ -74,7 +74,7 @@ export const socketUpload = (test: string, signal: AbortSignal, ready?: () => Pr
 
 /** HTTP/1.1 gives each transfer its own connection; newer versions share one. */
 export async function sharesConnection(test: string): Promise<boolean> {
-  return /^h[23]/.test((await probe(test)).protocol);
+  return /^h[23]/.test((await report(test)).protocol);
 }
 
 /** Opens a socket and closes it again. `goodbye` also waits for the server to answer that. */

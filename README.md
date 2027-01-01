@@ -387,7 +387,17 @@ container. To copy the files out:
 
     docker compose cp speedtest:/data ./speedtest-backup
 
-The time limits don't reach copies, so delete those yourself. A file that can't be read is renamed to
+To put a copy back, also on a new server with your `compose.yaml` and `.env`:
+
+    docker compose create && docker compose stop
+    docker run --rm --volumes-from "$(docker compose ps -aq speedtest)" -v "$PWD/speedtest-backup:/from:ro" alpine sh -c 'cp -a /from/. /data/ && chown -R 65532:65532 /data'
+    docker compose start
+
+With `docker run`, use `docker stop speedtest`, `--volumes-from speedtest` and `docker start speedtest` instead. The
+second command replaces files of the same name and leaves the others. Don't use `docker compose cp` for this: the
+files would belong to another user than the server's, 65532, and then it can't read them and doesn't start.
+
+The time limits don't reach copies, so delete those yourself. A file with damaged contents is renamed to
 `.damaged`, and the server starts without it.
 
 ## Problem finder
@@ -459,8 +469,11 @@ It can also test your speed at random moments, and tell whether slow hours were 
     ./finder test -site=https://speedtest.example.com            # once, now; -json for scripts
     sudo ./finder install -site=https://speedtest.example.com -tests=4 -monthly-gb=20
 
-- `-tests` is how many a day, up to 24. The default is none. They stop at `-monthly-gb` (20 if you don't
-  say, 0 for no limit), and wait for a quiet line if the finder can see how busy it is.
+- `-tests` is how many a day at most, up to 24. The default is none. They wait for a quiet line if the finder can
+  see how busy it is.
+- `-monthly-gb` is the most data they use in a month: 20 if you don't say, 0 for no limit. A fast line uses more for
+  each test, so there are then fewer a day, spread over the whole month. About 20 GB allow one a day at 500 Mbps
+  each way. A little is kept for tests after an outage or a low result.
 - After an outage of 2 minutes or more, the next test comes within about half an hour of the internet's return, to see
   if the line is as fast as before. That happens at most every 3 hours.
 - A result under 80% of what is usual is tested once more after 10 minutes before it counts as low.

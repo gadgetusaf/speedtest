@@ -1,13 +1,13 @@
 <script lang="ts">
   import { type Snippet, tick, untrack } from "svelte";
-  import { answer, loadHome, saveHome } from "./answer.ts";
+  import { answer, assumesHome, halfAnswer, type Link, linkOf, loadHome, saveHome } from "./answer.ts";
   import Answer from "./Answer.svelte";
   import { keepAwake } from "./awake.ts";
   import { fromHash as fromHomeTest, type FromHome, toHash as homeTestHash } from "./home/back.ts";
   import { numbers as homeNumbers, verdict as homeVerdict } from "./home/verdict.ts";
   import Layer from "./Layer.svelte";
   import Mark from "./Mark.svelte";
-  import { type Latency, LoadError, type Phase, RefusedError, runSingle, runSpeedTest, type Single, type SingleStep } from "../engine/index.ts";
+  import { type Half, type Latency, LoadError, type Phase, RefusedError, runSingle, runSpeedTest, type Single, type SingleStep, UploadError } from "../engine/index.ts";
   import { combine, restore, restoredText, type Saved, takeBack, toBackup } from "./backup.ts";
   import { askText, type DataUse, loadData, movedGB, saveData, tooMuch } from "./data.ts";
   import { type Device, fromHash as deviceFrom } from "./device.ts";
@@ -117,6 +117,11 @@
   let pings = $state.raw<number[]>([]);
   let wasHidden = $state(false);
   let shared = $state(false);
+  /** What the browser says about the connection, and what the person says. Only for this test, as phones switch. */
+  let seenLink = $state<Link | null>(null);
+  let saidLink = $state<Link | null>(null);
+  const link = $derived(seenLink ?? saidLink);
+  let half = $state.raw<{ got: Half; why: string; message: string; again: boolean } | null>(null);
   /** One download against several, after the last test here. It isn't kept. */
   let single = $state.raw<Single | null | undefined>(undefined);
   let singleStep = $state<SingleStep["step"] | 0 | null>(null);
@@ -145,6 +150,7 @@
   /** News of closed rows, for screen readers. */
   let said = $state("");
   let online = $state(true);
+  const LINKS = [["mobile", "Mobile data"], ["cable", "Cable"]] as const;
   let abort: AbortController | null = null;
   let main = $state<HTMLButtonElement>();
   let meter = $state<HTMLElement>();
@@ -169,9 +175,17 @@
   const comparison = $derived(saved ? compare(saved, history, crowded, unsure) : null);
   // Someone else's result says nothing about this person's plan.
   const planFor = $derived(opened && !mine ? NO_PLAN : plan);
-  const diagnosis = $derived(result && diagnose(result, planFor));
+  const diagnosis = $derived(result && diagnose(result, planFor, opened ? null : link));
   /** Only for one's own new result: others say nothing about this connection now. */
-  const verdict = $derived(shown && !opened ? answer(shown, { entries: history, crowded, unsure, plan, watches, found, wifi: kept, home: inside ?? homeTest, hidden: wasHidden, shared }, Date.now()) : null);
+  const judged = (link: Link | null) => (shown && !opened ? answer(shown, { entries: history, crowded, unsure, plan, watches, found, wifi: kept, home: inside ?? homeTest, hidden: wasHidden, shared, link }, Date.now()) : null);
+  const verdict = $derived(judged(link));
+  /** Most browsers don't say how the device is connected, and then the answer takes Wi-Fi at home for granted. */
+  const askLink = $derived.by(() => {
+    const plain = seenLink ? null : judged(null);
+    return plain !== null && assumesHome(plain);
+  });
+  /** Only the upload failed: what was measured is shown, but not saved. */
+  const halfway = $derived(half && half.message === message && !filling && !shown ? halfAnswer(half.got, half.why, half.again) : null);
   const insideSays = $derived(inside ? homeVerdict(inside) : null);
   const active = $derived((Object.keys(TOOLS) as Tool[]).filter((t) => states[t]?.on));
   const reached = $derived(result && planText(result, planFor));
@@ -185,7 +199,7 @@
   /** For whoever comes back, or whose new test didn't finish: the dial is empty. */
   const last = $derived(!running && !shown && linked === undefined ? history[0] : undefined);
   /** The status line says why there is no result, which shouldn't look like the usual small talk. */
-  const trouble = $derived(idle && (linked === null || !online || (message !== "" && message !== STOPPED)));
+  const trouble = $derived(idle && !halfway && (linked === null || !online || (message !== "" && message !== STOPPED)));
   const broken = $derived(
     linked !== null ? ""
     : location.hash === "#r=gone" ? "That short link has expired or was deleted."
@@ -524,6 +538,7 @@
     pings = [];
     wasHidden = document.hidden;
     shared = false;
+    seenLink = saidLink = null;
     try {
       const r = await runSpeedTest({
         warmup: WARMUP,
@@ -542,6 +557,8 @@
       });
       clearLink(); // a history link may have been clicked meanwhile
       shared = r.shared ?? false;
+      half = null;
+      seenLink = linkOf((navigator as { connection?: unknown }).connection);
       latest = settle({ at: Date.now(), result: fair(r), ...(name && { name }) });
       const { at } = latest;
       const mark = (name: MarkName, on = false) => (on ? new Set([...marks[name], at]) : marks[name]);
@@ -551,6 +568,7 @@
     } catch (e) {
       live = { ping: 0, download: 0, upload: 0 };
       message = controller.signal.aborted ? STOPPED : failText(e);
+      if (!controller.signal.aborted) half = e instanceof UploadError ? { got: e.half, why: e.message, message, again: half !== null } : null;
       return false;
     } finally {
       // One that was stopped moved data too.
@@ -677,7 +695,7 @@
     <Gauge download={speeds.download} upload={speeds.upload} {top} {idle} {...gauge} />
     <button bind:this={main} class={{ running: filling }} onclick={press} onkeydown={held}>{filling ? "Stop" : opened ? "Test my connection" : result || message ? "Run again" : "Start test"}</button>
     <!-- The answer below says it in fewer words. Screen readers get both. -->
-    <p class={{ status: true, trouble, sr: verdict !== null }} role="status">{status}</p>
+    <p class={{ status: true, trouble, sr: verdict !== null || halfway !== null }} role="status">{status}</p>
     {#if phase}<Score {phase} values={live} {download} {upload} {pings} length={WARMUP + DURATION} />
     {:else if result && shown}
       <Score phase={null} values={{ download: result.download, upload: result.upload, ping: result.ping.median }}
@@ -692,7 +710,15 @@
         Fast connections can use several GB of data per test.
       {/if}
     </p>
-    {#if verdict}<Answer {...verdict} busy={filling || repeating} ongo={follow} />{/if}
+    {#if verdict}
+      <Answer {...verdict} busy={filling || repeating} ongo={follow} />
+      {#if askLink}
+        <div class="link" role="group" aria-label="How this device is connected">
+          <span>Not on Wi-Fi?</span>
+          {#each LINKS as [id, name] (id)}<button class="quiet" aria-pressed={saidLink === id} onclick={() => (saidLink = saidLink === id ? null : id)}>{name}</button>{/each}
+        </div>
+      {/if}
+    {:else if halfway}<Answer {...halfway} busy={repeating} ongo={follow} />{/if}
     {#if result && diagnosis}
       <ul class="uses" aria-label="Good enough for">
         {#each diagnosis.ratings as r (r.name)}<li><Mark level={r.level} />{r.name}: {r.level.toLowerCase()}</li>{/each}
@@ -868,6 +894,8 @@
   .first { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; width: 100%; max-width: 40rem; margin: 0 auto 1rem; }
   .first:empty { display: none; }
   .meter > :global(.answer) { margin: 1.25rem 0 0; text-align: left; }
+  .link { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0.5rem; margin-top: 0.75rem; font-size: 0.875rem; color: var(--ink-2); }
+  .link [aria-pressed="true"] { border-color: var(--ink); font-weight: 600; }
   .meter .uses { margin-top: 1rem; }
   .uses, .active { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5rem 1.25rem; margin: 0; padding: 0; list-style: none; }
   .uses li { display: flex; align-items: center; gap: 0.4rem; }
