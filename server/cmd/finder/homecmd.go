@@ -293,15 +293,8 @@ func (c homeCommand) run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	b := &beside{}
-	var lines []time.Time
-	if r, err := load(c.dir, time.Now()); err == nil {
-		b.past.add(r.Tests...)
-		lines = lately(r.Tests, time.Now())
-	}
-	t := &tester{most: c.monthly, lines: lines, dir: c.dir, b: b, say: func(string, ...any) {}, save: func(r speedTest) { addTest(c.dir, r) }, how: ownConnection, test: func(ctx context.Context, most int64) (speedTest, int64, int64, error) {
-		return measure(ctx, c.site, most, nil)
-	}}
+	t := newTester(c.dir, c.site, c.monthly, &beside{}, nil)
+	t.say, t.save = func(string, ...any) {}, func(r speedTest) { addTest(c.dir, r) }
 	until := time.Now().Add(c.open)
 	h := newHomeServer(rand.Text(), uint16(ln.Addr().(*net.TCPAddr).Port), homeSite(c.site), t, files)
 	c.show(own, homeNote{Key: h.key, Port: int(h.port), Until: at(until)}, "Stop with Ctrl+C.")

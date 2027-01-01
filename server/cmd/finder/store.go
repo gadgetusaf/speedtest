@@ -17,7 +17,11 @@ import (
 	"time"
 )
 
-const keepFor = 90 * 24 * time.Hour
+const (
+	keepFor    = 90 * 24 * time.Hour
+	pruneEvery = 24 * time.Hour
+	pruneFirst = time.Hour // after the start, as a clock may be years ahead until the network has set it
+)
 
 // store keeps the results in one folder: a log that is only added to, which is
 // easy on SD cards, and a small file with the hour and outage under way.
@@ -258,8 +262,13 @@ func openStore(dir string, shown func(string)) (*store, func(), error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("is another finder already running? Couldn't lock %s: %w", dir, err)
 	}
-	s := &store{dir: dir, shown: shown}
-	err = s.prune(time.Now())
+	s := &store{dir: dir, shown: shown, pruned: time.Now().Add(pruneFirst - pruneEvery)}
+	// Nothing is dropped for its age yet: once a wrong clock has dated a new result, all the others
+	// look old. Reports leave old ones out anyway.
+	all, err := load(dir, time.UnixMilli(0))
+	if err == nil {
+		err = s.rewrite(all)
+	}
 	if noRoom(err) { // it must still watch, as there may be room again later
 		err = s.postpone(time.Now(), err)
 	}
@@ -284,7 +293,7 @@ func (r *results) newest() (t ms) {
 	return
 }
 
-// prune rewrites the log without old, joined or damaged lines.
+// prune rewrites the log without old results.
 func (s *store) prune(now time.Time) error {
 	r, err := load(s.dir, now)
 	if err == nil && r.newest() == 0 {
@@ -297,6 +306,15 @@ func (s *store) prune(now time.Time) error {
 	if err != nil {
 		return err
 	}
+	if err := s.rewrite(r); err != nil {
+		return err
+	}
+	s.pruned = now
+	return nil
+}
+
+// rewrite makes these the whole log, without joined or damaged lines.
+func (s *store) rewrite(r results) error {
 	if r.ID == "" {
 		r.ID = rand.Text()
 	}
@@ -315,7 +333,6 @@ func (s *store) prune(now time.Time) error {
 	if err := replace(filepath.Join(s.dir, logName), b.Bytes(), 0o600); err != nil {
 		return err
 	}
-	s.pruned = now
 	if err := os.Remove(filepath.Join(s.dir, nowName)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
@@ -450,7 +467,7 @@ func (s *store) hour(h hour) {
 			s.check(err)
 		}
 	}
-	if now := time.Now(); now.Sub(s.pruned) > 24*time.Hour {
+	if now := time.Now(); now.Sub(s.pruned) > pruneEvery {
 		s.check(s.prune(now))
 	}
 }

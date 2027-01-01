@@ -332,8 +332,9 @@ func TestSequenceDailyPrunefndstore(t *testing.T) {
 		wait time.Duration
 		want int
 	}{
-		{"not after exactly a day", 24 * time.Hour, 3},
-		{"a moment later", 24*time.Hour + time.Millisecond, 2},
+		// The first time comes an hour after the start, and after that it is once a day.
+		{"not after exactly an hour", time.Hour, 3},
+		{"a moment later", time.Hour + time.Millisecond, 2},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			fndstoreSequenceIn(t, func(b *fndstoreSequenceBox) {

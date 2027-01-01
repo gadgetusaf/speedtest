@@ -65,8 +65,8 @@
   const tested = $derived(made && found ? since(found, days, made, made) : null);
   const fair = $derived(tested ? fairTests(tested) : null);
   const finderTests = $derived(fair ? plannedTests(fair.found) : []);
-  /** Over Wi-Fi, a low result is no sign that the line is slow. */
-  const lowOnes = $derived(fair && !fair.wifi ? lowTests(fair.found) : []);
+  /** Over Wi-Fi or through a VPN, a low result is no sign that the line is slow. */
+  const lowOnes = $derived(fair && !fair.unfair ? lowTests(fair.found) : []);
   const judged = $derived(telling(inReport, crowded, unsure));
   const lines = $derived(judged.length ? summarize(judged, plan) : []);
   const claim = $derived(planSummary(lines, judged.length));
@@ -102,7 +102,7 @@
   {#if tested && finderTests.length}
     <h4>Automatic speed tests</h4>
     <p>{providerTests(tested)}</p>
-    {@render speeds(summarizeFinder(finderTests, fair?.wifi ? { download: 0, upload: 0 } : plan), finderTests.length)}
+    {@render speeds(summarizeFinder(finderTests, fair?.unfair ? { download: 0, upload: 0 } : plan), finderTests.length)}
     {#if lowOnes.length}
       <div class="scroll"><table>
         <thead><tr><th scope="col">Low twice in 10 minutes</th><th scope="col">Down Mbps</th><th scope="col">Up Mbps</th><th scope="col">Notes</th></tr></thead>

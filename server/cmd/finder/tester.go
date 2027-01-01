@@ -22,6 +22,7 @@ const (
 	soonTo      = 35 * time.Minute
 	lateAfter   = 10 * time.Minute // a test this late was slept through
 	quietWait   = time.Hour        // for the home to stop using the line
+	missWait    = 90 * time.Second // for the router's counter to answer again
 	againAfter  = 10 * time.Minute
 	lowShare    = 0.8
 	lowNeeds    = 5 // tests, to know what is usual
@@ -43,6 +44,8 @@ type testPlan struct {
 	// After means that the next one follows an outage, and Followed is when one was last planned.
 	After    bool `json:"after,omitempty"`
 	Followed ms   `json:"followed,omitempty"`
+	// Stopped means that the last test was, as the internet didn't answer.
+	Stopped bool `json:"stopped,omitempty"`
 	// PerDay is what the plan was made for, so that a change shows soon.
 	PerDay int `json:"perDay"`
 	// Most is the monthly limit it was made for, likewise, and Made is when. A plan from later than
@@ -71,6 +74,7 @@ type tester struct {
 	plan    testPlan
 	begun   bool
 	waiting time.Time // for quiet, since then
+	missing time.Time // the router's count, since then
 	said    string
 	warned  bool // that the limit won't last
 	loaded  bool
@@ -78,6 +82,19 @@ type tester struct {
 	// When phones tested, and when the line was tested for them, in the last hour. They are here
 	// because the page's server is a new one each time "finder home" opens it.
 	phones, lines []time.Time
+}
+
+// newTester is what "run" and "home" have in common. `by` is as for measure.
+func newTester(dir, site string, most int64, b *beside, by dial) *tester {
+	t := &tester{most: most, dir: dir, b: b, how: ownConnection}
+	t.test = func(ctx context.Context, most int64) (speedTest, int64, int64, error) {
+		return measure(ctx, site, most, by)
+	}
+	if r, err := load(dir, time.Now()); err == nil {
+		b.past.add(r.Tests...)
+		t.lines = lately(r.Tests, time.Now())
+	}
+	return t
 }
 
 func (t *tester) run(ctx context.Context) {
@@ -135,7 +152,7 @@ func (t *tester) pace(now time.Time) (gap time.Duration, next time.Time) {
 // draw picks a moment at random, so that tests get to every hour of the day, and many
 // homes don't test together.
 func (t *tester) draw(now time.Time, from, to time.Duration) {
-	t.waiting = time.Time{}
+	t.waiting, t.missing = time.Time{}, time.Time{}
 	t.plan.Again, t.plan.PerDay, t.plan.Most, t.plan.Made = false, t.perDay, t.most, at(now)
 	t.plan.Next = at(now.Add(from + time.Duration(t.luck()*float64(to-from))))
 	if err := t.store(); err != nil {
@@ -244,6 +261,9 @@ func (t *tester) tick(ctx context.Context, now time.Time) {
 		return
 	}
 	share, known := t.b.meter.inUse(now)
+	if known {
+		t.missing = time.Time{}
+	}
 	if known && share > quietShare {
 		if t.waiting.IsZero() {
 			t.waiting = now
@@ -253,6 +273,16 @@ func (t *tester) tick(ctx context.Context, now time.Time) {
 			t.usual(now)
 		}
 		return
+	}
+	// A reading that was missed says nothing about the home. But a router that misses them all the time
+	// shouldn't end all tests.
+	if !known && t.b.meter.knew(now) {
+		if t.missing.IsZero() {
+			t.missing = now
+		}
+		if waited := now.Sub(t.missing); waited >= 0 && waited < missWait {
+			return
+		}
 	}
 	t.once(ctx, now, left, known)
 }
@@ -273,6 +303,7 @@ func (t *tester) once(ctx context.Context, now time.Time, left int64, quiet bool
 	t.plan.Data[thisMonth] = before + guess
 	t.usual(now)
 	if t.unsaved() {
+		t.plan.Data[thisMonth] = before
 		return // or a restart would test again at once, and the limit wouldn't hold
 	}
 
@@ -300,19 +331,26 @@ func (t *tester) once(ctx context.Context, now time.Time, left int64, quiet bool
 		return
 	case testing.Err() != nil:
 		t.tell("A speed test was stopped, as the internet didn't answer any more.")
-		t.plan.After = after
+		if t.plan.Stopped { // perhaps each test does that here, and trying again soon would never end
+			t.usual(end)
+			return
+		}
+		t.plan.Stopped, t.plan.After = true, after
 		t.soon(end)
 		return
 	default:
+		t.plan.Stopped = false
 		t.tell("A speed test didn't work: %v.", err)
 		t.usual(end)
 		return
 	}
 
+	t.plan.Stopped = false
 	r.At, r.Again, r.After = at(now), again, after
 	r.made(t.how())
+	r.VPN = t.b.online.tunneled(now)
 	t.compare(ctx, &r, now, end, down, up, quiet)
-	usualDown, usualUp, n := t.typical(now)
+	usualDown, usualUp, n := t.typical(now, r.VPN)
 	// If the home or other people were using the line or the site, that explains it.
 	r.Low = n >= lowNeeds && r.Home != "busy" && !r.Crowded && (r.Down < lowShare*usualDown || r.Up < lowShare*usualUp)
 	t.said = ""
@@ -339,11 +377,14 @@ func (t *tester) once(ctx context.Context, now time.Time, left int64, quiet bool
 func (t *tester) unsaved() bool { return t.store() != nil }
 
 // typical is the middle of the last 30 days' tests. Those that someone asked for don't count:
-// people tend to test when something feels slow.
-func (t *tester) typical(now time.Time) (down, up float64, n int) {
+// people tend to test when something feels slow. A VPN has a speed of its own, so tests through one
+// are only compared with each other.
+func (t *tester) typical(now time.Time, vpn bool) (down, up float64, n int) {
 	var downs, ups []float64
 	for _, r := range planned(t.b.past.recent(now)) {
-		downs, ups = append(downs, r.Down), append(ups, r.Up)
+		if r.VPN == vpn {
+			downs, ups = append(downs, r.Down), append(ups, r.Up)
+		}
 	}
 	return middling(downs), middling(ups), len(downs)
 }
@@ -372,15 +413,21 @@ func (t *tester) compare(ctx context.Context, r *speedTest, from, to time.Time, 
 		whole := mbps * 125 * (warmup + counted) // 1 Mbps is 125 bytes per ms
 		return got-float64(sent) > 0.25*max(float64(sent), whole)
 	}
+	// What arrives is acknowledged the other way. That takes up to a fiftieth, which is a lot beside a
+	// far slower upload.
+	busy := func(answers float64) bool {
+		return much(gotDown-answers*float64(up), down, r.Down) || much(gotUp-answers*float64(down), up, r.Up)
+	}
 	if own(gotDown, down) < 0.5 || own(gotUp, up) < 0.5 {
 		r.Counter = "missed"
 		return
 	}
 	r.Counter = "ok"
-	// Addresses, checks and answers on the way add up to a tenth.
-	if much(gotDown, down, r.Down) || much(gotUp, up, r.Up) {
+	// Addresses and checks on the way add up to a tenth. If only the answers explain the rest, it may
+	// still be the home, so that stays unknown.
+	if busy(0.02) {
 		r.Home = "busy"
-	} else if quiet {
+	} else if quiet && !busy(0) {
 		r.Home = "quiet"
 	}
 }
@@ -403,10 +450,12 @@ func (r *speedTest) made(c connection) { r.How, r.Port = c.How, c.Port }
 func (r speedTest) fills(mbps float64) bool { return r.Port > 0 && mbps >= 0.8*float64(r.Port) }
 
 // homeText says what at home may be the reason for a low result, if anything is known to fit:
-// Wi-Fi, or a port that was full in each direction that was low.
+// a VPN, Wi-Fi, or a port that was full in each direction that was low.
 func (r speedTest) homeText(usualDown, usualUp float64) string {
 	slowDown, slowUp := r.Down < lowShare*usualDown, r.Up < lowShare*usualUp
 	switch {
+	case r.VPN:
+		return " This computer used a VPN, which may be the reason."
 	case r.How == byWifi:
 		return " This computer was on Wi-Fi, which may be the reason."
 	case (slowDown || slowUp) && (!slowDown || r.fills(r.Down)) && (!slowUp || r.fills(r.Up)):
@@ -450,14 +499,24 @@ func testsText(all []speedTest) (out []string) {
 	}
 	var downs, ups, pings []float64
 	var low []speedTest
+	// What is typical is about the line, unless all of them went through a VPN.
+	direct := slices.DeleteFunc(slices.Clone(tests), func(r speedTest) bool { return r.VPN })
+	vpn := len(tests) - len(direct)
 	for _, r := range tests {
-		downs, ups, pings = append(downs, r.Down), append(ups, r.Up), append(pings, r.Ping)
+		if !r.VPN || len(direct) == 0 {
+			downs, ups, pings = append(downs, r.Down), append(ups, r.Up), append(pings, r.Ping)
+		}
 		if r.Low && r.Again {
 			low = append(low, r)
 		}
 	}
 	middle := speedTest{Down: middling(downs), Up: middling(ups), Ping: middling(pings)}
 	out = append(out, fmt.Sprintf("Speed tests: %d. Typically %s", len(tests), middle))
+	if len(direct) == 0 {
+		out = append(out, "All of them went through a VPN, which can be slower than the line.")
+	} else if vpn > 0 {
+		out = append(out, fmt.Sprintf("Of these, %d went through a VPN, which can be slower than the line and isn't part of what is typical.", vpn))
+	}
 	if len(low) > 0 {
 		times := "once"
 		if len(low) > 1 {

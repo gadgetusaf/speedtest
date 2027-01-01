@@ -343,11 +343,7 @@ func run(dir, site string, tests int, monthly int64, router, homeOn bool, port i
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	b := &beside{}
-	var lines []time.Time
-	if r, err := load(dir, time.Now()); err == nil {
-		b.past.add(r.Tests...)
-		lines = lately(r.Tests, time.Now())
-	}
+	t := newTester(dir, site, monthly, b, nil)
 	var jobs []func(context.Context)
 	if router {
 		b.meter = &meter{b: b, find: findCounter, say: s.say}
@@ -356,12 +352,8 @@ func run(dir, site string, tests int, monthly int64, router, homeOn bool, port i
 	sender := newPairSender(dir, site, b, s.say, rand.Float64)
 	jobs = append(jobs, sender.run)
 	told := openAlerts(dir, s.say)
-	t := &tester{
-		perDay: tests, most: monthly, lines: lines, dir: dir, b: b, say: s.say, alerts: told, save: func(r speedTest) { s.speed(r); sender.more(false) }, luck: rand.Float64, how: ownConnection,
-		test: func(ctx context.Context, most int64) (speedTest, int64, int64, error) {
-			return measure(ctx, site, most, nil)
-		},
-	}
+	t.perDay, t.say, t.alerts, t.luck = tests, s.say, told, rand.Float64
+	t.save = func(r speedTest) { s.speed(r); sender.more(false) }
 	keeper := &homeKeeper{dir: dir, always: homeOn, port: port, site: site, t: t, say: s.say, files: homeFiles, listen: listenHome}
 	jobs = append(jobs, keeper.run)
 	if tests > 0 {
