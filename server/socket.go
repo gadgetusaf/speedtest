@@ -146,6 +146,11 @@ func frameHeader(op byte, size int) []byte {
 	}
 }
 
+// closeFrame says goodbye, and why.
+func closeFrame(why int) []byte {
+	return binary.BigEndian.AppendUint16(frameHeader(opClose, 2), uint16(why))
+}
+
 // frameHead is the start of a frame from a browser.
 type frameHead struct {
 	op   byte

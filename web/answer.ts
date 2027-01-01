@@ -1,11 +1,11 @@
-import type { Half, Result } from "../engine/index.ts";
+import { FailedError, type Half, LoadError, RefusedError, type Result } from "../engine/index.ts";
 import { median } from "../engine/stats.ts";
 import { alone, surest } from "./crowded.ts";
 import { diagnose, distant, fair, heldUp, unsteady } from "./diagnose.ts";
 import { type Go, guide, type Known } from "./guide.ts";
 import { type FromHome, fromHash } from "./home/back.ts";
 import { numbers, verdict } from "./home/verdict.ts";
-import { ms, speed } from "./format.ts";
+import { ms, refusalText, speed } from "./format.ts";
 import { atLimit, least } from "./limit.ts";
 import { CLOSE_SHARE, DIRECTIONS, LOW_SHARE, type Plan, share } from "./plan.ts";
 import type { Entry } from "./record.ts";
@@ -85,7 +85,7 @@ interface Culprit {
 /** Whether Wi-Fi or the line holds this back, if anything saved here shows it. A test
  * inside the home only counts if this result fits it: a line that was fine then isn't to
  * blame now, and one that is as slow as this result leaves nothing for Wi-Fi to take. */
-function culprit(e: Entry, k: Evidence, home: FromHome | null, wifi: KeptCheck | null, key: Key): Culprit | null {
+export function culprit(e: Entry, k: Pick<Evidence, "plan" | "link">, home: FromHome | null, wifi: KeptCheck | null, key: Key): Culprit | null {
   const r = e.result;
   const h = home && verdict(home);
   const atLine = home?.line && r[key] >= FITS * home.line[key];
@@ -223,6 +223,20 @@ function mobile(r: Result): OneAnswer {
     : { kind: "fine", says: "This test found no problem.", reasons: [headline, "It couldn't check how ping holds up while the connection is busy."], next: null };
 }
 
+/** Why there is no result. The technical words come last, for whoever runs the site. */
+export function failText(e: unknown, online: boolean): string {
+  if (e instanceof RefusedError) return refusalText(e.refusal);
+  if (e instanceof LoadError) return "The test couldn't start. The site may have been updated since you opened it, so reload the page and try again.";
+  const failure = e instanceof FailedError ? e.failure : undefined;
+  const raw = `(${(e as Error).message})`;
+  if (failure === "site") return `This site answered with an error, so the problem is most likely there and not your connection. Try again in a few minutes. ${raw}`;
+  if (!online) return "You're offline, so the test couldn't finish. Try again once you're connected.";
+  if (failure === "reach") return `The connection to this site failed. If other sites open, the problem is probably here and not with you. If they don't, check your connection. ${raw}`;
+  if (failure === "stall") return `Data stopped moving, so the test couldn't finish. Try again. If it goes on, let the drop monitor watch for a while. ${raw}`;
+  if (e instanceof TypeError) return "The test couldn't finish. Check your connection and try again."; // the browser's own words help nobody
+  return `The test couldn't finish ${raw}. Check your connection and try again.`;
+}
+
 /** The upload failed, but the rest was measured. `again`: so did the one before. */
 export function halfAnswer(h: Half, why: string, again: boolean): OneAnswer {
   const got = `Download reached ${least(h.download, "download")} Mbps, and ping was ${ms(h.ping.median)} ms.`;
@@ -278,7 +292,16 @@ function judge(e: Entry, k: Evidence, now: number): OneAnswer {
   if (low.length) return slow(e, low, k, home, wifi, now);
 
   const modest = under(COMFORT);
-  if (modest.some((key) => !k.plan[key])) return { kind: "unclear", says: `This works for most things, but your ${both(modest)} ${are(modest)}n't fast.`, reasons: ["That may simply be the plan you pay for."], next: PLAN };
+  // What already gets its plan's speed can't get more from better Wi-Fi.
+  const wifiKeys = modest.filter((key) => (share(r, k.plan, key) ?? 0) < CLOSE_SHARE && culprit(e, k, home, wifi, key)?.who === "wifi");
+  const unplanned = modest.some((key) => !k.plan[key]);
+  if (unplanned && wifiKeys.length) return {
+    kind: "unclear",
+    says: `This works for most things, but your ${both(modest)} ${are(modest)}n't fast. Your Wi-Fi is likely ${wifiKeys.length === modest.length ? "why" : "part of it"}.`,
+    reasons: [culprit(e, k, home, wifi, wifiKeys[0]!)!.why],
+    next: WALK,
+  };
+  if (unplanned) return { kind: "unclear", says: `This works for most things, but your ${both(modest)} ${are(modest)}n't fast.`, reasons: ["That may simply be the plan you pay for."], next: PLAN };
   if (modest.length) return almost(e, modest, k, home, wifi)
     ?? { kind: "fine", says: "You get about what you pay for.", reasons: [`Only a faster plan will raise your ${both(modest)}.`], next: null };
   // What wasn't measured isn't called fine.

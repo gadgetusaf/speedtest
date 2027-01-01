@@ -8,9 +8,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"log"
 	"maps"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -39,6 +41,7 @@ type link struct {
 	Result string    `json:"result"`
 	Key    string    `json:"key"` // SHA-256 of what may delete it
 	Until  time.Time `json:"until"`
+	Made   string    `json:"made,omitempty"` // the UTC day; links from before this was noted have none
 }
 
 type links struct {
@@ -47,6 +50,8 @@ type links struct {
 	mu      sync.Mutex
 	buckets map[string]bucket // by visitor; in memory only
 	held    map[string]string // whose link a code is, scrambled; in memory only
+	full    bool              // it was said that there is no room
+	clock   clockCheck
 }
 
 func openLinks(dir string, days int) (*links, error) {
@@ -57,7 +62,7 @@ func openLinks(dir string, days int) (*links, error) {
 	if err != nil {
 		return nil, err
 	}
-	l := &links{saved: s, days: days, buckets: map[string]bucket{}, held: map[string]string{}}
+	l := &links{saved: s, days: days, buckets: map[string]bucket{}, held: map[string]string{}, clock: checkClock(dir, time.Now())}
 	l.sweep(time.Now())
 	return l, nil
 }
@@ -66,6 +71,35 @@ func (l *links) sweep(now time.Time) {
 	if l == nil {
 		return
 	}
+	if !l.clock.odd(now) {
+		l.expire(now)
+	}
+	n := len(l.now())
+	l.mu.Lock()
+	if n < maxLinks*9/10 {
+		l.full = false // not at the first free place, or this would be said again for each link
+	}
+	l.mu.Unlock()
+	l.sayFull(n)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	kept := l.now()
+	maps.DeleteFunc(l.held, func(code, _ string) bool { _, ok := kept[code]; return !ok })
+	maps.DeleteFunc(l.buckets, func(c string, _ bucket) bool { return refill(l.buckets, c, linksPerHour, now).tokens >= linksPerHour })
+}
+
+// sayFull tells the owner once that there is no more room.
+func (l *links) sayFull(n int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if n >= maxLinks && !l.full {
+		l.full = true
+		log.Printf("there are %d short links, the most there can be, so visitors can't make new ones. Links go when their time is over; /links on the owner's pages deletes those of a day", n)
+	}
+}
+
+// expire deletes the links whose time is over.
+func (l *links) expire(now time.Time) {
 	// A shorter time set since then holds for older links too.
 	// In UTC, as add does: where the clocks change, local days have 23 or 25 hours.
 	last := now.UTC().AddDate(0, 0, l.days)
@@ -86,11 +120,33 @@ func (l *links) sweep(now time.Time) {
 		})
 	}
 	l.dropDamaged(now, l.days)
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	kept := l.now()
-	maps.DeleteFunc(l.held, func(code, _ string) bool { _, ok := kept[code]; return !ok })
-	maps.DeleteFunc(l.buckets, func(c string, _ bucket) bool { return refill(l.buckets, c, linksPerHour, now).tokens >= linksPerHour })
+}
+
+// linkDay is how many links were made on a day.
+type linkDay struct {
+	Day   string // empty for links from before this was noted
+	Count int
+}
+
+// perDay returns the days with links, newest first.
+func (l *links) perDay() (days []linkDay) {
+	counts := map[string]int{}
+	for _, x := range l.now() {
+		counts[x.Made]++
+	}
+	for day, n := range counts {
+		days = append(days, linkDay{day, n})
+	}
+	slices.SortFunc(days, func(a, b linkDay) int { return strings.Compare(b.Day, a.Day) })
+	return days
+}
+
+// removeDay deletes all links that were made on a day.
+func (l *links) removeDay(day string) error {
+	return l.change(func(m map[string]link) error {
+		maps.DeleteFunc(m, func(_ string, x link) bool { return x.Made == day })
+		return nil
+	})
 }
 
 // allowed counts one more link for a visitor, if they may have it.
@@ -139,16 +195,19 @@ var errLinksFull = errors.New("no room for more links")
 func (l *links) add(result string, now time.Time) (code, key string, until time.Time, err error) {
 	code, key = strings.ToLower(rand.Text()[:8]), rand.Text()
 	until = now.UTC().AddDate(0, 0, l.days).Truncate(time.Second)
+	n := 0
 	err = l.change(func(m map[string]link) error {
-		if len(m) >= maxLinks {
+		if n = len(m); n >= maxLinks {
 			return errLinksFull
 		}
 		if _, taken := m[code]; taken {
 			return errors.New("that code is taken") // about one in a hundred million
 		}
-		m[code] = link{result, fingerprint(key), until}
+		m[code] = link{result, fingerprint(key), until, now.UTC().Format(time.DateOnly)}
+		n++
 		return nil
 	})
+	l.sayFull(n)
 	return
 }
 

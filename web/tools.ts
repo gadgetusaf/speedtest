@@ -1,5 +1,5 @@
 import type { Crowded, Unsure } from "./crowded.ts";
-import { dropouts, type Watch } from "./drops.ts";
+import { tally, type Watch } from "./drops.ts";
 import { type Found, realOutages, since } from "./finder.ts";
 import { dateTime } from "./format.ts";
 import { slowTimesHere } from "./hours.ts";
@@ -13,6 +13,7 @@ export const TOOLS = {
   wifi: "Wi-Fi check",
   walk: "Wi-Fi walk",
   device: "Is it this device?",
+  lasts: "Does the speed last?",
   monitor: "Drop monitor",
   finder: "Problem finder",
   homes: "My homes",
@@ -85,8 +86,8 @@ export function timesNews(entries: Entry[], crowded: Crowded, unsure?: Unsure): 
 export function monitorNews(watches: Watch[], watching: boolean): string {
   const w = watches[0];
   if (!w) return watching ? "Just started" : "Catches short dropouts that a speed test misses";
-  const out = dropouts([w]).length;
-  const text = `${count(out, "dropout")} and ${count(w.drops.length - out, "lag spike")}`;
+  const { dropouts, spikes } = tally([w]);
+  const text = `${count(dropouts, "dropout")} and ${count(spikes, "lag spike")}`;
   return watching ? `${cap(text)} so far` : `Last time: ${text}`;
 }
 export function finderNews(found: Found | null): string {

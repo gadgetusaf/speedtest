@@ -242,14 +242,14 @@ test("reading the chart by key or pointer can't leave its ten seconds", async ()
   const tip = () => p.text(`${CHART} [role=status]`).then((t) => t.split(/\s+/).filter(Boolean).join(" "));
   await p.eval((s) => document.querySelector<SVGElement>(`${s} svg`)!.focus(), CHART);
   await p.key("ArrowRight");
-  assert.equal(await p.count(`${CHART} [role=status]`), 0, "nothing measured yet, so nothing to read");
+  assert.equal(await tip(), "", "nothing measured yet, so nothing to read");
   await readings(p, "download", [{ t: 100, value: 11 }, { t: 5000, value: 22 }, { t: 9900, value: 33 }]);
   for (let i = 0; i < 24; i++) await p.key("ArrowRight");
   assert.equal(await tip(), "10.0 s 33.0 Download");
   for (let i = 0; i < 24; i++) await p.key("ArrowLeft");
   assert.equal(await tip(), "0.0 s 11.0 Download");
   await p.key("Escape");
-  assert.equal(await p.count(`${CHART} [role=status]`), 0);
+  assert.equal(await tip(), "");
   const box = await p.eval((s) => { const e = document.querySelector(`${s} svg`)!; e.scrollIntoView({ block: "center" }); const { left, right, top } = e.getBoundingClientRect(); return { left, right, top }; }, CHART);
   // The first and last pixels are outside the axes.
   for (const [x, want] of [[box.right - 2, "10.0 s 33.0 Download"], [box.left + 2, "0.0 s 11.0 Download"]] as const) {

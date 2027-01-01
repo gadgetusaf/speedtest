@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -28,7 +29,9 @@ type home struct {
 	seed   uint64
 	speed  func(t time.Duration) (down, up float64) // of the line
 	fails  func(t time.Duration) error
-	long   time.Duration // of a test
+	long   time.Duration                                         // of a test
+	how    connection                                            // of the finder's computer
+	visit  func(ctx context.Context, address, text string) error // of alerts, if they are on
 
 	begun  time.Time
 	mu     sync.Mutex    // for said and last
@@ -55,6 +58,7 @@ func (h *home) luck() float64 {
 	h.seed = h.seed*6364136223846793005 + 1442695040888963407
 	return float64(h.seed>>12) / (1 << 52)
 }
+func (h *home) wired() connection    { return cmp.Or(h.how, connection{How: unsure}) }
 func (h *home) since() time.Duration { return time.Since(h.begun) }
 func (h *home) saidAny(part string) bool {
 	h.mu.Lock()
@@ -125,9 +129,13 @@ func (h *home) live(length time.Duration) {
 	}
 	defer unlock()
 	b := &beside{}
+	told := openAlerts(h.dir, s.say)
+	if h.visit != nil {
+		told.visit = h.visit
+	}
 	r, _ := load(h.dir, time.Now())
 	b.past.add(r.Tests...)
-	tt := &tester{perDay: h.perDay, most: h.most, dir: h.dir, b: b, say: s.say, save: s.speed, luck: h.luck, port: func() int { return 0 }, test: h.test}
+	tt := &tester{perDay: h.perDay, most: h.most, dir: h.dir, b: b, say: s.say, save: s.speed, alerts: told, luck: h.luck, how: h.wired, test: h.test}
 	jobs := []func(context.Context){tt.run}
 	if h.c != nil {
 		b.meter = &meter{b: b, say: s.say, find: func(context.Context, netip.Addr) (trafficCounter, error) { return h.c, nil }}
@@ -137,6 +145,9 @@ func (h *home) live(length time.Duration) {
 	defer cancel()
 	if h.calm {
 		var wg sync.WaitGroup
+		if h.visit != nil {
+			jobs = append(jobs, told.run)
+		}
 		for _, job := range jobs {
 			wg.Go(func() { job(ctx) })
 		}
@@ -150,7 +161,7 @@ func (h *home) live(length time.Duration) {
 		wg.Wait()
 		return
 	}
-	watchBeside(ctx, h.net, homeJournal{h, s}, openAlerts(h.dir, s.say), true, b, jobs...)
+	watchBeside(ctx, h.net, homeJournal{h, s}, told, true, b, jobs...)
 	time.Sleep(2 * slowWait)
 }
 
@@ -420,7 +431,7 @@ func TestTheMonthlyLimit(t *testing.T) {
 				t.Errorf("%q: the next in %s", plan, next)
 			}
 		}
-		x := &tester{dir: h.dir, b: b, perDay: 24, luck: h.luck, say: func(string, ...any) {}, save: func(speedTest) {}, port: portSpeed}
+		x := &tester{dir: h.dir, b: b, perDay: 24, luck: h.luck, say: func(string, ...any) {}, save: func(speedTest) {}, how: ownConnection}
 		x.test = func(_ context.Context, most int64) (speedTest, int64, int64, error) {
 			var again tester
 			again.dir = h.dir
@@ -637,5 +648,44 @@ func TestTestsInTheLog(t *testing.T) {
 	report(&out, results{Tests: []speedTest{{At: h, Down: 94, Up: 20, Ping: 9.6, Port: 100}}}, 30, now)
 	if want := "\nSpeed tests: 1. Typically 94 Mbps down, 20 Mbps up, ping 10 ms.\nThis computer's network port runs at 100 Mbps, so the line may be faster than that.\n"; out.String() != want {
 		t.Errorf("got %q", &out)
+	}
+}
+
+// tests.json got lost on the 31st. The results then still know the 1st's data.
+func TestALongMonthCountsWhole(t *testing.T) {
+	now := time.Date(2026, 1, 31, 12, 0, 0, 0, time.Local)
+	x := &tester{dir: t.TempDir(), b: &beside{}, most: 20e9}
+	x.b.past.add(
+		speedTest{At: at(time.Date(2025, 12, 31, 23, 0, 0, 0, time.Local)), Down: 1, Up: 1, Data: 7e9},
+		speedTest{At: at(time.Date(2026, 1, 1, 0, 5, 0, 0, time.Local)), Down: 1, Up: 1, Data: 3e9},
+		speedTest{At: at(now.Add(-time.Hour)), Down: 1, Up: 1, Data: 1e9},
+	)
+	x.load()
+	if got := x.used(now); got != 4e9 {
+		t.Errorf("counted %d", got)
+	}
+}
+
+func TestAskedTestsArentUsual(t *testing.T) {
+	now := time.Now()
+	x := &tester{b: &beside{}}
+	var tests []speedTest
+	for i := range 6 {
+		tests = append(tests, speedTest{At: at(now.Add(time.Duration(i-20) * time.Hour)), Down: 100, Up: 20, Ping: 10, Data: 1e6})
+	}
+	usual := testsText(tests)
+	for i := range 9 {
+		tests = append(tests, speedTest{At: at(now.Add(time.Duration(i-10) * time.Hour)), Down: 5, Up: 1, Ping: 90, Data: 1e6, Asked: true})
+	}
+	x.b.past.add(tests...)
+	if down, up, n := x.typical(now); down != 100 || up != 20 || n != 6 {
+		t.Errorf("usual: %v %v of %d", down, up, n)
+	}
+	text := testsText(tests)
+	if len(text) != len(usual)+1 || !strings.Contains(text[0], "asked for: 9,") || !strings.Contains(text[0], "5.0 Mbps down") || !slices.Equal(text[1:], usual) {
+		t.Errorf("%q, without them %q", text, usual)
+	}
+	if text := testsText(tests[6:]); len(text) != 1 {
+		t.Errorf("only those: %q", text)
 	}
 }

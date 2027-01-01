@@ -61,7 +61,25 @@ func (n *names) setName(address, text string) error {
 	if readNetwork(text).IsValid() {
 		return errors.New("a name can't be an address itself, or searches would mix them up")
 	}
-	return n.set(namePrefix+p.String(), label{Text: text})
+	key := namePrefix + p.String()
+	if text != "" {
+		return n.set(key, label{Text: text})
+	}
+	return n.change(func(m map[string]label) error {
+		if _, ok := m[key]; !ok { // its name may be that of a range around it, which stays
+			return errors.New(plainRange(p) + " has no name of its own to delete")
+		}
+		delete(m, key)
+		return nil
+	})
+}
+
+// plainRange writes a single address without the length of its range.
+func plainRange(p netip.Prefix) string {
+	if p.IsSingleIP() {
+		return p.Addr().String()
+	}
+	return p.String()
 }
 
 func (n *names) setNote(r record, text string) error {
@@ -110,8 +128,20 @@ func (n *names) ranges() (rs []namedRange) {
 	return rs
 }
 
+// rangeOf finds the range that gives an address its name: the narrowest one wins.
+func rangeOf(rs []namedRange, address string) (found namedRange) {
+	best := -1
+	if p := readNetwork(address); p.IsValid() {
+		for _, r := range rs {
+			if r.Range.Bits() > best && r.Range.Bits() <= p.Bits() && r.Range.Contains(p.Addr()) {
+				best, found = r.Range.Bits(), r
+			}
+		}
+	}
+	return found
+}
+
 // namer returns a lookup by address that remembers its answers, for long lists.
-// The narrowest range with a name wins.
 func (n *names) namer() func(string) string {
 	rs := n.ranges()
 	known := map[string]string{}
@@ -120,14 +150,7 @@ func (n *names) namer() func(string) string {
 		if ok || address == "" {
 			return name
 		}
-		best := -1
-		if p := readNetwork(address); p.IsValid() {
-			for _, r := range rs {
-				if r.Range.Bits() > best && r.Range.Bits() <= p.Bits() && r.Range.Contains(p.Addr()) {
-					best, name = r.Range.Bits(), r.Name
-				}
-			}
-		}
+		name = rangeOf(rs, address).Name
 		known[address] = name
 		return name
 	}

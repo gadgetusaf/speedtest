@@ -189,6 +189,24 @@ test("CSV times are UTC wherever the visitor is", () => {
     inZone(zone, () => assert.equal(toCsv([entry(at)]).split("\r\n")[1]!.split(",")[0], "2026-03-29T01:30:05.007Z", zone));
 });
 
+test("CSV has local times too, with the offset that tells the repeated hour apart", () => {
+  const local = (at: number) => toCsv([entry(at)]).trimEnd().split("\r\n")[1]!.split(",").slice(-2).join(" ");
+  inZone("America/New_York", () => {
+    assert.equal(local(Date.UTC(2026, 10, 1, 5, 30)), "2026-11-01 01:30:00 UTC-04:00");
+    assert.equal(local(Date.UTC(2026, 10, 1, 6, 30)), "2026-11-01 01:30:00 UTC-05:00");
+  });
+  inZone("Asia/Kolkata", () => assert.equal(local(Date.UTC(2026, 0, 1, 20, 0, 9)), "2026-01-02 01:30:09 UTC+05:30"));
+  inZone("America/St_Johns", () => assert.equal(local(Date.UTC(2026, 0, 1, 12)), "2026-01-01 08:30:00 UTC-03:30"));
+  inZone("UTC", () => assert.equal(local(0), "1970-01-01 00:00:00 UTC+00:00"));
+});
+
+test("CSV has the usual ping range where a test measured it", () => {
+  const e = entry(NOW);
+  const range = (e: Entry) => toCsv([e]).split("\r\n")[1]!.split(",").slice(16, 18);
+  assert.deepEqual(range(e), ["", ""]);
+  assert.deepEqual(range({ ...e, result: { ...e.result, ping: { ...e.result.ping, low: 14, high: 18.126 } } }), ["14", "18.13"]);
+});
+
 // --- Doing it again
 
 for (const name of ["%5F", "a%20b_c", "100%", "Wi-Fi + cable & “more”", "Küche 🏠"]) {
@@ -335,12 +353,12 @@ test("once a room's name is removed, the other has nothing to be compared with",
 
 test("an emptied history exports only the column names", () => {
   assert.equal(toCsv([]), "time_utc,download_mbps,upload_mbps,ping_ms,jitter_ms,ping_max_ms,ping_spikes,ping_count,"
-    + "ping_while_downloading_ms,ping_while_uploading_ms,busy_ping_grade,streaming,video_calls,online_games,name,other_tests_running\r\n");
+    + "ping_while_downloading_ms,ping_while_uploading_ms,busy_ping_grade,streaming,video_calls,online_games,name,other_tests_running,ping_usual_low_ms,ping_usual_high_ms,time_local,utc_offset\r\n");
 });
 
 test("only the test that shared the server is marked in the CSV, and deleted ones add nothing", () => {
   const rows = toCsv([entry(NOW), entry(NOW - 1), entry(NOW - 2)], new Set([NOW - 1, NOW - 50])).trimEnd().split("\r\n").slice(1);
-  assert.deepEqual(rows.map((r) => r.split(",").at(-1)), ["", "yes", ""]);
+  assert.deepEqual(rows.map((r) => r.split(",")[15]), ["", "yes", ""]);
 });
 
 test("where busy ping can't be measured fairly, tests saved before that was known don't show it", () => {

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHash, webcrypto } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { test } from "node:test";
-import { changeHomes, fromLink, getResults, type Home, HomeError, HOMES_KEY, homesNews, loadHomes, look, moodOf, type Mood, nameOf, readKey, readName, readState, secrets, setPush, showKey, tidyHomeName, toLink, updateHome, unseal, type View, deleteHome, fromBase64 } from "../../web/homes.ts";
+import { changeHomes, finderText, fromLink, getResults, type Home, HomeError, HOMES_KEY, homesNews, loadHomes, look, moodOf, type Mood, nameOf, readKey, readName, readState, secrets, setPush, showKey, tidyHomeName, toLink, updateHome, unseal, type View, deleteHome, fromBase64 } from "../../web/homes.ts";
 
 const KEY = "00041061050R3GG28A1C60T3GF"; // from the comment in server/homes.go
 const SEAL = "7cd2ca6037246c6832c6cc00172e8c9ead556a523981e96e327b412464ac67ce";
@@ -54,6 +54,12 @@ test("a state that isn't one is never taken for good news", () => {
   for (const bad of [null, 5, [], {}, { at: 1 }, { at: "1", open: [] }, { at: 0, open: [] }, { at: 1e300, open: [] }, { at: 1, open: {} }, { at: 1, open: [null] }, { at: 1, open: [{ start: 5, fault: "toString" }] }, { at: 1, open: [{ start: 5, fault: "new" }] }, { at: 1, open: [{ fault: "line" }] }, { at: 1, open: Array(6).fill({ start: 5, fault: "line" }) }])
     assert.equal(readState(pad(bad)), null, JSON.stringify(bad));
   assert.equal(readState(bytes("{")), null);
+  // The finder's version is only a date, and never a reason to drop the state.
+  assert.deepEqual(readState(pad({ ...good, finder: "2027-03-04" })), { ...good, finder: "2027-03-04" });
+  for (const odd of ["", "March", "2027-13-04", "2027-03-04<b>", "0001-01-01", 20270304, null, ["2027-03-04"]]) assert.deepEqual(readState(pad({ ...good, finder: odd })), good, JSON.stringify(odd));
+  const month = new Date(2027, 2, 15).toLocaleDateString(undefined, { month: "long", year: "numeric" });
+  for (const finder of ["2027-03-01", "2027-03-31"]) assert.equal(finderText({ ...good, open: [], finder }), `The finder there is from ${month}.`); // in every time zone
+  assert.match(finderText({ ...good, open: [] }), /doesn't say which version it is/);
   assert.equal(readName(pad({ name: "  My\n\u202e cabin  " })), "My cabin");
   for (const bad of [null, 5, {}, { name: 5 }, { name: ["x"] }]) assert.equal(readName(pad(bad)), "");
   assert.equal([...tidyHomeName("😀".repeat(50))].length, 40);

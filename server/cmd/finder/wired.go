@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -40,10 +41,22 @@ func (c *connections) through(own netip.Addr) connection {
 		return c.last
 	}
 	c.own, c.at, c.last = own, time.Now(), connection{How: unsure}
-	if i := interfaceOf(own); i != nil && i.Flags&(net.FlagLoopback|net.FlagPointToPoint) == 0 {
+	if i := interfaceOf(own); i != nil && i.Flags&(net.FlagLoopback|net.FlagPointToPoint) == 0 && !tunnel(i) {
 		c.last = connected(i)
 	}
 	return c.last
+}
+
+// ownConnection is how this computer reaches the internet. Behind a VPN it stays unknown.
+func ownConnection() connection {
+	from, ok := wayOut(net.Dial)
+	if !ok {
+		from, ok = wayOut6(net.Dial)
+	}
+	if !ok {
+		return connection{How: unsure}
+	}
+	return (&connections{}).through(from)
 }
 
 func interfaceOf(own netip.Addr) *net.Interface {
@@ -151,6 +164,10 @@ func readMac(kind, ifconfig string) connection {
 	return connection{How: unsure}
 }
 
+// madeUp is what network adapters of virtual machines call themselves. What the computer
+// around one uses, nobody inside knows.
+var madeUp = []string{"virtual", "hyper-v", "virtio", "vmxnet", "xen", "parallels", "pro/1000 mt", "aws pv"}
+
 // readWindows reads the kind, speed in bits per second and name that Windows gives.
 func readWindows(kind, speed uint32, about string) connection {
 	const ethernet, wifi = 6, 71
@@ -158,7 +175,8 @@ func readWindows(kind, speed uint32, about string) connection {
 	switch {
 	case kind == wifi:
 		return connection{How: byWifi}
-	case kind != ethernet || strings.Contains(about, "virtual") || strings.Contains(about, "hyper-v") || strings.Contains(about, "vpn") || strings.Contains(about, "tap-"):
+	case kind != ethernet || strings.Contains(about, "vpn") || strings.Contains(about, "tap-"),
+		slices.ContainsFunc(madeUp, func(s string) bool { return strings.Contains(about, s) }):
 		return connection{How: unsure} // what is behind it could be anything
 	case speed == 1<<32-1: // it has no room for more than 4.29 Gbps
 		return connection{How: byCable}

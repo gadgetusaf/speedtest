@@ -1,8 +1,11 @@
 package main
 
 import (
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
+	"sync"
 	"time"
 )
 
@@ -52,6 +55,88 @@ func fromOwnPage(r *http.Request) bool {
 	return err == nil && u.Host == r.Host
 }
 
+// Why the server ends a connection that stays open for long, as the WebSocket's close code.
+const (
+	closeRestart = 1001 // the page takes this for a restart of the site, and not for a dropout
+	closeBlocked = 1008
+)
+
+// cutOff waits until such a connection has to end, and returns why: the server stops, or its
+// visitor was blocked since it began. It returns 0 once the connection is over by itself.
+func (a *api) cutOff(from netip.Addr, over <-chan struct{}) int {
+	tick := time.NewTicker(a.recheck)
+	defer tick.Stop()
+	for {
+		select {
+		case <-over:
+			return 0
+		case <-a.stopping:
+			return closeRestart
+		case now := <-tick.C:
+			if !a.blocks.until(from, now).IsZero() {
+				return closeBlocked
+			}
+		}
+	}
+}
+
+// monitorLine is a monitor's connection. Answers and the server's goodbye come from different
+// places, so they take turns, and nothing follows the goodbye.
+type monitorLine struct {
+	conn net.Conn
+	mu   sync.Mutex
+	over bool
+}
+
+func (l *monitorLine) Write(b []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.over {
+		return 0, net.ErrClosed
+	}
+	n, err := l.conn.Write(b)
+	if err != nil { // perhaps half a frame, so nothing can follow
+		l.over = true
+		l.conn.Close()
+	}
+	return n, err
+}
+
+func (l *monitorLine) stayOpen(until time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.over {
+		l.conn.SetDeadline(until)
+	}
+}
+
+func (l *monitorLine) end(why int) {
+	soon := time.Now().Add(time.Second)
+	l.conn.SetWriteDeadline(soon) // an answer that is stuck mustn't hold this up
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.over {
+		return
+	}
+	l.over = true
+	l.conn.SetDeadline(soon)
+	l.conn.Write(closeFrame(why))
+	// Closing at once could destroy that frame on its way. The browser answers it.
+}
+
+// monitorsGone waits until no monitor is open, but not for long. Otherwise the program could
+// end before they heard that it does.
+func (g *registry) monitorsGone(patience time.Duration) {
+	for end := time.Now().Add(patience); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		g.mu.Lock()
+		n := g.monitors
+		g.mu.Unlock()
+		if n == 0 {
+			return
+		}
+	}
+}
+
 func (a *api) monitor(w http.ResponseWriter, r *http.Request) {
 	if !wantsSocket(w, r) {
 		return
@@ -77,18 +162,26 @@ func (a *api) monitor(w http.ResponseWriter, r *http.Request) {
 	entry := a.log.monitorOpened(who, start)
 	defer func() { a.log.monitorClosed(entry, time.Now()) }()
 	conn.SetDeadline(start.Add(monitorIdle))
+	line, over := &monitorLine{conn: conn}, make(chan struct{})
+	defer close(over)
+	from, _ := clientAddress(r, a.trusts(r))
+	go func() {
+		if why := a.cutOff(from, over); why != 0 {
+			line.end(why)
+		}
+	}()
 	answered := 0.0
-	goodbye := readFrames(in, conn, func(n int) {
+	goodbye := readFrames(in, line, func(n int) {
 		now := time.Now()
 		answered++
 		if n > 8 || answered > monitorBurst+monitorPerSec*now.Sub(start).Seconds() || now.Sub(start) > monitorLife {
 			conn.Close() // not our page
 			return
 		}
-		conn.SetDeadline(now.Add(monitorIdle))
-		conn.Write(append(frameHeader(opBinary, 1), 0))
+		line.stayOpen(now.Add(monitorIdle))
+		line.Write(append(frameHeader(opBinary, 1), 0))
 	})
 	if goodbye {
-		conn.Write(frameHeader(opClose, 0)) // or the browser calls it a broken connection
+		line.Write(frameHeader(opClose, 0)) // or the browser calls it a broken connection
 	}
 }

@@ -61,7 +61,7 @@ const focused = (p: Page) => p.eval<string>(() => document.activeElement === doc
 const focus = (p: Page, row: string, name: string) => p.eval((r, n) => [...document.querySelectorAll<HTMLElement>(`${r} button`)].find((x) => x.textContent!.trim() === n)!.focus(), row, name);
 const names = async (p: Page) => (await p.saved<string[]>("speedtest.history")).map((e) => decodeURIComponent(e.split("_")[7] ?? ""));
 const enabled = (p: Page, row: string, name: string) =>
-  p.eval((r, n) => { const e = [...document.querySelectorAll<HTMLButtonElement>(`${r} button`)].find((x) => x.textContent!.trim() === n); return e ? !e.disabled : null; }, row, name);
+  p.eval((r, n) => { const e = [...document.querySelectorAll<HTMLButtonElement>(`${r} button`)].find((x) => x.textContent!.trim() === n); return e ? !e.disabled && e.ariaDisabled !== "true" : null; }, row, name);
 
 test("repeat: three hours asleep are made up for by one test, not six", async () => {
   const p = await open();
@@ -145,18 +145,39 @@ test("repeat: a turn that falls in someone's own test waits for it, and only its
   await p.close();
 });
 
-test("repeat: a refused and a broken test are counted apart, and the next still comes on time", async () => {
+test("repeat: a broken test is counted apart, a busy server is asked again soon, and the next still comes on time", async () => {
   const p = await open();
   await p.click("Start repeating", REPEAT);
   await beat(p);
   await answer(p, { type: "error", message: "busy", refusal: { reason: "busy", retryAfter: 60 } });
-  assert.equal(await says(p, REPEAT), "Next test at 12:30 PM. 0 tests done, 1 couldn't run.");
-  await beat(p, 30 * MINUTE);
+  assert.equal(await says(p, REPEAT), "Next test at 12:01 PM. 0 tests done, 1 couldn't run.");
+  assert.match(await text(p, REPEAT), /Couldn't run at 12:00 PM: the server was busy\./);
+  await beat(p, 50_000);
+  assert.equal(await started(p), 1, "asked before the server said");
+  await beat(p, 25_000);
+  assert.equal(await started(p), 2, "asked again");
+  await answer(p, { type: "error", message: "busy", refusal: { reason: "busy", retryAfter: 60 } });
+  assert.equal(await says(p, REPEAT), "Next test at 12:30 PM. 0 tests done, 1 couldn't run.", "one turn, and no third try");
+  await beat(p, 29 * MINUTE);
   await answer(p, { type: "error", message: "Connection lost" });
   assert.equal(await says(p, REPEAT), "Next test at 1:00 PM. 0 tests done, 2 couldn't run.");
   await beat(p, 30 * MINUTE);
   await finish(p);
   assert.equal(await says(p, REPEAT), "Next test at 1:30 PM. 1 test done, 2 couldn't run.");
+  assert.match(await text(p, REPEAT), /A cross marks a test that couldn't run\. Couldn't run at 12:01 PM: the server was busy\. Couldn't run at 12:30 PM: the test broke off\./);
+  assert.deepEqual([await p.count(`${REPEAT} svg.bars rect`), await p.count(`${REPEAT} svg.bars path`)], [1, 2]);
+  await p.close();
+});
+
+test("repeat: a test that works after a busy moment leaves no trace of the refusal", async () => {
+  const p = await open();
+  await p.click("Start repeating", REPEAT);
+  await beat(p);
+  await answer(p, { type: "error", message: "busy", refusal: { reason: "client_busy", retryAfter: 30 } });
+  await beat(p, 45_000);
+  await finish(p);
+  assert.equal(await says(p, REPEAT), "Next test at 12:30 PM. 1 test done.");
+  assert.doesNotMatch(await text(p, REPEAT), /Couldn't run/);
   await p.close();
 });
 
@@ -182,8 +203,14 @@ test("repeat: Stop repeating lets the running test finish, keeps it, and can't b
   const p = await open();
   await p.click("Start repeating", REPEAT);
   await beat(p);
-  await p.click("Stop repeating", REPEAT);
+  await focus(p, REPEAT, "Stop repeating");
+  await p.key("Enter");
   assert.equal(await testing(p), true, "the test goes on");
+  assert.equal(await focused(p), "Start repeating", "the keyboard keeps its place");
+  for (const [key, code] of [["Enter", "Enter"], [" ", "Space"]] as const) await p.key(key, code);
+  await p.eval(() => (document.activeElement as HTMLElement).click());
+  await p.settle();
+  assert.equal(await focused(p), "Start repeating", "a faded button does nothing");
   assert.equal(await enabled(p, REPEAT, "Start repeating"), false, "can start again meanwhile");
   await finish(p, 222);
   assert.match(await text(p, "section[aria-labelledby=history] tbody"), /\b222\b/);

@@ -2,6 +2,7 @@ import { decode, encode, type Entry, MAX_ENTRIES } from "./record.ts";
 import { cleanCrowded, type Crowded, SURE, type Unsure } from "./crowded.ts";
 import { addWatches, cleanWatches, packWatches, type Watch } from "./drops.ts";
 import { type Found, merge, packFound, unpackFound } from "./finder.ts";
+import { type Numbers, numbersOf, packNumbers, unpackNumbers } from "./number.ts";
 import { cleanPlan, type Plan } from "./plan.ts";
 
 /** Far more than a full history needs; anything bigger isn't one of ours. */
@@ -16,6 +17,8 @@ export interface Saved {
   unsure?: Unsure;
   watches: Watch[];
   found: Found | null;
+  /** Of the site's records of these tests. Left out if there are none. */
+  numbers?: Numbers;
 }
 
 const KINDS = ["hidden", "shared"] as const;
@@ -24,15 +27,18 @@ const marksOf = (entries: Entry[], u: Unsure) =>
   Object.fromEntries(KINDS.flatMap((k) => { const ats = entries.flatMap((e) => (u[k].has(e.at) ? e.at : [])); return ats.length ? [[k, ats]] : []; }));
 
 /** Without spaces between, as a full one with them would be over MAX_FILE, and couldn't be restored. */
-export const toBackup = ({ entries, plan, crowded, unsure = SURE, watches, found }: Saved): string =>
-  JSON.stringify({
+export const toBackup = ({ entries, plan, crowded, unsure = SURE, watches, found, numbers = new Map() }: Saved): string => {
+  const mine = numbersOf(numbers, entries);
+  return JSON.stringify({
     app: "speedtest", version: 1, plan,
     crowded: entries.flatMap((e) => (crowded.has(e.at) ? e.at : [])),
     ...marksOf(entries, unsure),
     watches: packWatches(watches),
     ...(found && { finder: packFound(found) }),
+    ...(mine.size > 0 && { records: packNumbers(mine) }), // older pages pass over it
     tests: entries.map((e) => encode(e, true)),
   });
+};
 
 export interface Restored {
   entries: Entry[];
@@ -46,6 +52,8 @@ export interface Restored {
   /** Drop monitor sessions and problem finder results in the file. */
   watches: Watch[];
   found: Found | null;
+  /** Left out if it has none of this site. */
+  numbers?: Numbers;
   /** Tests. */
   added: number;
   known: number;
@@ -54,9 +62,9 @@ export interface Restored {
   dropped: number;
 }
 
-/** Adds a backup's tests to `mine`, which always wins. Null if it isn't a backup. */
+/** Adds a backup's tests to `mine`, which always wins, and names to those without one. Null if it isn't a backup. */
 export function restore(text: string, mine: Entry[]): Restored | null {
-  let file: Partial<Record<"app" | "version" | "plan" | "crowded" | "hidden" | "shared" | "watches" | "finder" | "tests", unknown>> | null;
+  let file: Partial<Record<"app" | "version" | "plan" | "crowded" | "hidden" | "shared" | "watches" | "finder" | "records" | "tests", unknown>> | null;
   try {
     file = JSON.parse(text);
   } catch {
@@ -67,22 +75,29 @@ export function restore(text: string, mine: Entry[]): Restored | null {
   const fresh: Entry[] = [];
   let known = 0;
   let unreadable = 0;
+  /** For tests here without one. */
+  const names = new Map<number, string>();
+  const nameless = new Set(mine.flatMap((e) => (e.name ? [] : e.at)));
   for (const t of file.tests as unknown[]) {
     const e = typeof t === "string" ? decode(t) : null;
     if (!e) unreadable++;
-    else if (have.has(e.at)) known++;
-    else {
+    else if (have.has(e.at)) {
+      known++;
+      if (e.name && nameless.has(e.at) && !names.has(e.at)) names.set(e.at, e.name);
+    } else {
       have.add(e.at);
       fresh.push(e);
     }
   }
   const finder = unpackFound(file.finder);
+  const numbers = unpackNumbers(file.records);
   const newest = (es: Entry[]) => es.sort((a, b) => b.at - a.at);
   // Older tests in the file never push out ones that are already here.
   const fits = newest(fresh).slice(0, Math.max(0, MAX_ENTRIES - mine.length));
   return {
-    entries: newest([...mine, ...fits]), plan: cleanPlan(file.plan), crowded: cleanCrowded(file.crowded), hidden: cleanCrowded(file.hidden), shared: cleanCrowded(file.shared),
+    entries: newest([...mine.map((e) => (names.has(e.at) ? { ...e, name: names.get(e.at)! } : e)), ...fits]), plan: cleanPlan(file.plan), crowded: cleanCrowded(file.crowded), hidden: cleanCrowded(file.hidden), shared: cleanCrowded(file.shared),
     watches: cleanWatches(file.watches), found: finder?.hours.length || finder?.outages.length ? finder : null,
+    ...(numbers.size > 0 && { numbers }),
     added: fits.length, known, unreadable, dropped: fresh.length - fits.length,
   };
 }
@@ -103,6 +118,12 @@ export function restoredText(r: Restored | null, news: string[], added = true, l
   ].filter(Boolean).join(" ");
 }
 
+/** Tests that had no name in `before` and have one in `after`. */
+function namedSince(before: Entry[], after: Entry[]): Map<number, string> {
+  const nameless = new Set(before.flatMap((e) => (e.name ? [] : e.at)));
+  return new Map(after.flatMap((e) => (e.name && nameless.has(e.at) ? [[e.at, e.name] as const] : [])));
+}
+
 /** Adds a backup to what is here, which always wins. Names what is new, and says what was `left` out. */
 export function combine(have: Saved, r: Restored): { next: Saved; news: string[]; left: string[] } {
   const { unsure = SURE } = have;
@@ -117,12 +138,14 @@ export function combine(have: Saved, r: Restored): { next: Saved; news: string[]
   const planned = !have.plan.download && !have.plan.upload && (r.plan.download > 0 || r.plan.upload > 0);
   const marks = (old: Crowded, more: number[]) => new Set([...old, ...more.filter((t) => fresh.has(t))]);
   const n = watches.length - have.watches.length;
+  const numbers = new Map([...(have.numbers ?? []), ...[...(r.numbers ?? [])].filter(([at]) => fresh.has(at))]);
+  const named = namedSince(have.entries, r.entries).size;
   const here = new Set(have.watches.map((w) => w.start));
   const over = r.watches.filter((w) => !here.has(w.start)).length - n;
   return {
-    next: { entries: r.entries, plan: planned ? r.plan : have.plan, crowded: marks(have.crowded, r.crowded), ...((have.unsure || r.hidden.length + r.shared.length > 0) && { unsure: { hidden: marks(unsure.hidden, r.hidden), shared: marks(unsure.shared, r.shared) } }), watches, found },
+    next: { entries: r.entries, plan: planned ? r.plan : have.plan, crowded: marks(have.crowded, r.crowded), ...((have.unsure || r.hidden.length + r.shared.length > 0) && { unsure: { hidden: marks(unsure.hidden, r.hidden), shared: marks(unsure.shared, r.shared) } }), watches, found, ...(numbers.size > 0 && { numbers }) },
     news: [
-      r.added && count(r.added, "test"), n && count(n, "drop monitor session"), found !== have.found && "problem finder results", planned && "plan speeds",
+      r.added && count(r.added, "test"), named && `${named === 1 ? "a name" : "names"} for ${count(named, "test")}`, n && count(n, "drop monitor session"), found !== have.found && "problem finder results", planned && "plan speeds",
     ].filter((s) => typeof s === "string"),
     left: [
       over > 0 && `${count(over, "drop monitor session")} didn't fit.`,
@@ -131,7 +154,7 @@ export function combine(have: Saved, r: Restored): { next: Saved; news: string[]
   };
 }
 
-/** Takes back what `combine` added to `before`, and nothing that came since. */
+/** Takes back what `combine` added to `before`, and nothing that came or was changed since. */
 export function takeBack(now: Saved, before: Saved, next: Saved): Saved {
   const added = <T>(key: (x: T) => number, a: T[], b: T[]) => {
     const old = new Set(a.map(key));
@@ -140,13 +163,16 @@ export function takeBack(now: Saved, before: Saved, next: Saved): Saved {
   const marks = (now: Crowded, before: Crowded, next: Crowded) => new Set([...now].filter((t) => before.has(t) || !next.has(t)));
   const undo = (k: keyof Unsure) => marks((now.unsure ?? SURE)[k], (before.unsure ?? SURE)[k], (next.unsure ?? SURE)[k]);
   const tests = added((e) => e.at, before.entries, next.entries);
+  const names = namedSince(before.entries, next.entries);
+  const numbers = new Map([...(now.numbers ?? [])].filter(([at]) => !tests.has(at)));
   const watches = added((w) => w.start, before.watches, next.watches);
   return {
-    entries: now.entries.filter((e) => !tests.has(e.at)),
+    entries: now.entries.filter((e) => !tests.has(e.at)).map((e) => (e.name && names.get(e.at) === e.name ? { at: e.at, result: e.result } : e)),
     plan: now.plan.download === next.plan.download && now.plan.upload === next.plan.upload ? before.plan : now.plan,
     crowded: marks(now.crowded, before.crowded, next.crowded),
     ...(now.unsure && { unsure: { hidden: undo("hidden"), shared: undo("shared") } }),
     watches: now.watches.filter((w) => !watches.has(w.start)),
     found: now.found === next.found ? before.found : now.found,
+    ...(numbers.size > 0 && { numbers }),
   };
 }

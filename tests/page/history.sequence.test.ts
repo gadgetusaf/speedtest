@@ -197,9 +197,13 @@ test("a test deleted while a backup is still being read stays deleted", async ()
   await p.eval(() => (window as any).letGo());
   await p.until((at) => !!document.querySelector(`[data-at="${at}"]`), m!.at);
   assert.deepEqual(await listed(p), [m!.at, z!.at]);
-  assert.equal(await says(p), "Added 1 test. Deleted 1 test. Undo");
+  // The latest step first.
+  assert.equal(await says(p), "Added 1 test. Undo");
   await p.click("Undo", STATUS);
-  assert.deepEqual(await listed(p), [a!.at, m!.at, z!.at]);
+  assert.equal(await says(p), "Taken back. Deleted 1 test. Undo");
+  assert.deepEqual(await listed(p), [z!.at]);
+  await p.click("Undo", STATUS);
+  assert.deepEqual(await listed(p), [a!.at, z!.at]);
   await p.close();
 });
 
@@ -217,7 +221,7 @@ test("choosing no file changes nothing, and a file that failed can be picked aga
   assert.deepEqual(await listed(p), [m!.at]);
   // The browser reports no change if the same file is still in the field.
   assert.equal(await p.eval((s) => document.querySelector<HTMLInputElement>(s)!.files!.length, FILE), 0, "files left in the field");
-  await restore(p, file([z!]), "Added 1 test.");
+  await restore(p, file([z!]), "Added 1 test. Undo");
   assert.deepEqual(await listed(p), [m!.at, z!.at]);
   await p.close();
 });
@@ -225,11 +229,11 @@ test("choosing no file changes nothing, and a file that failed can be picked aga
 test("the same backup twice adds nothing, and works again after Delete all", async () => {
   const es = some(2);
   const p = await b.page();
-  await restore(p, file(es), "Added 2 tests.", "first time");
-  await restore(p, file(es), "Nothing new to add. 2 tests are already here.", "second time");
+  await restore(p, file(es), "Added 2 tests. Undo", "first time");
+  await restore(p, file(es), "Nothing new to add. 2 tests are already here. Added 2 tests. Undo", "second time");
   await p.click("Delete all", LIST);
   assert.equal(await says(p), "Deleted 2 tests. Undo");
-  await restore(p, file(es), "Added 2 tests.", "after Delete all");
+  await restore(p, file(es), "Added 2 tests. Undo", "after Delete all");
   assert.deepEqual(await listed(p), es.map((e) => e.at));
   await p.close();
 });
@@ -273,6 +277,34 @@ test("comparing goes on with other tests when a picked one is deleted", async ()
   assert.deepEqual(await compared(p), { before: m!.at, after: a!.at, download: ["200 Mbps", "100 Mbps", "▼ Worse:50% slower"] }, "both deleted");
   await p.click("Undo", STATUS);
   assert.deepEqual(await compared(p), { before: a!.at, after: y!.at, download: ["100 Mbps", "300 Mbps", "▲ Better:200% faster"] }, "After is back");
+  await p.close();
+});
+
+test("picking only After compares it with the test before it, not with a newer one", async () => {
+  const es = some(5);
+  const p = await b.page({ storage: stored(es) });
+  await p.click("Compare two tests", LIST);
+  await pick(p, "After", es[3]!.at);
+  assert.deepEqual(await compared(p), { before: es[4]!.at, after: es[3]!.at, download: ["500 Mbps", "400 Mbps", "▼ Worse:20% slower"] });
+  await pick(p, "After", es[4]!.at); // the oldest has none before it
+  assert.deepEqual(await compared(p), { before: es[0]!.at, after: es[4]!.at, download: ["100 Mbps", "500 Mbps", "▲ Better:400% faster"] });
+  await p.close();
+});
+
+test("a restored backup can be taken back, and keeps what came since", async () => {
+  const [a, m, y, z] = some(4);
+  const p = await b.page({ storage: stored([m!, z!]) });
+  await restore(p, file([a!, { ...m!, name: "Attic" }, y!]), "Added 2 tests and a name for 1 test. 1 test is already here. Undo");
+  assert.match(await row(p, m!.at), /Attic/);
+  await start(p);
+  const now = await finish(p, 150);
+  await p.click("Undo", STATUS);
+  assert.equal(await says(p), "Taken back.");
+  assert.deepEqual(await listed(p), [now, m!.at, z!.at]);
+  assert.doesNotMatch(await row(p, m!.at), /Attic/);
+  assert.equal(await focused(p), "Restore a backup");
+  await p.reload();
+  assert.deepEqual(await listed(p), [now, m!.at, z!.at], "also in storage");
   await p.close();
 });
 
@@ -330,7 +362,7 @@ test("files are named by the clock of the moment, across the start of summer tim
   assert.deepEqual(files.map((f) => f[0]), ["speed-tests-backup-2027-03-14-0159.json", "speed-tests-2027-03-14-0300.csv"]);
   assert.deepEqual(files[1]![1].trimEnd().split("\r\n").slice(1).map((l) => l.split(",")[0]), [new Date(m!.at).toISOString()], "tests in the CSV");
   // The backup is from before the deletion, so it brings the test back.
-  await restore(p, files[0]![1], "Added 1 test. 1 test is already here.");
+  await restore(p, files[0]![1], "Added 1 test. 1 test is already here. Undo");
   assert.deepEqual(await listed(p), [a!.at, m!.at]);
   await p.close();
 });

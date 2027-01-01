@@ -14,6 +14,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"speedtest/version"
 )
 
 // The running finder tells the paired site about once a minute that this home is there, and
@@ -53,6 +55,8 @@ type homeState struct {
 	Open    []openOutage `json:"open"`
 	Results int64        `json:"results,omitempty"`
 	Made    ms           `json:"made,omitempty"`
+	// The date of this finder's version, such as 2027-01-31, if it has one. Older pages ignore it.
+	Finder string `json:"finder,omitempty"`
 }
 
 // versions is what the site has now.
@@ -317,7 +321,7 @@ func (p *pairSender) state(ctx context.Context) bool {
 	p.mu.Lock()
 	open := append([]openOutage{}, p.open...)
 	p.mu.Unlock()
-	plain, err := padded(homeState{At: at(p.now()), Open: open[:min(5, len(open))], Results: p.s.Taken, Made: p.s.Made})
+	plain, err := padded(homeState{At: at(p.now()), Open: open[:min(5, len(open))], Results: p.s.Taken, Made: p.s.Made, Finder: version.Day()})
 	if err != nil {
 		return false
 	}
@@ -413,7 +417,7 @@ func (p *pairSender) failed(ctx context.Context, err error) {
 	}
 	p.said = true
 	if no.status == http.StatusNotFound {
-		p.say("%s doesn't know this home any more: someone deleted it there, or \"My homes\" is off. Asking again now and then. \"finder unpair -force\" ends that, and then you can pair again.", p.c.Site)
+		p.say("%s doesn't know this home any more: someone deleted it there, or \"My homes\" is off. Asking again now and then. \"finder unpair -force\" ends that, and \"finder pair\" with a new invitation pairs it again.", p.c.Site)
 		return
 	}
 	p.say("Couldn't tell %s about this home: %v. Trying again.", p.c.Site, err)

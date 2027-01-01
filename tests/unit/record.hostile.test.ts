@@ -244,9 +244,9 @@ test("a busy ping of zero is a measurement, not a gap", () => {
 
 test("no name can start a formula in a spreadsheet", () => {
   for (const c of "=+-@") {
-    assert.ok(toCsv([entry(AT, 100, 20, `${c}cmd|' /C calc'!A0`)]).endsWith(`,"'${c}cmd|' /C calc'!A0",\r\n`), c);
+    assert.ok(toCsv([entry(AT, 100, 20, `${c}cmd|' /C calc'!A0`)]).includes(`,"'${c}cmd|' /C calc'!A0",,,,`), c);
   }
-  assert.ok(toCsv([entry(AT, 100, 20, "a=b")]).endsWith(`,"a=b",\r\n`), "one in the middle is harmless");
+  assert.ok(toCsv([entry(AT, 100, 20, "a=b")]).includes(`,"a=b",,,,`), "one in the middle is harmless");
 });
 
 /** Reads CSV as RFC 4180 describes it. */
@@ -271,7 +271,7 @@ test("any names at all leave a spreadsheet with its rows and columns in place", 
   assert.equal(rows.length, es.length);
   rows.forEach((row, i) => {
     const name = es[i]!.name!;
-    const want = [16, /^[=+\-@]/.test(name) ? `'${name}` : name, "yes"];
+    const want = [20, /^[=+\-@]/.test(name) ? `'${name}` : name, "yes"];
     assert.deepEqual([row.length, row[14], row[15]], want, `name ${JSON.stringify(name)}`);
   });
 });

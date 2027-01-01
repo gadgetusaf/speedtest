@@ -20,8 +20,9 @@
     crowded: Crowded;
     onchange: (entries: Entry[]) => void;
     backup: () => string;
-    /** Adds a backup's tests and says what happened. */
-    onrestore: (text: string) => string;
+    /** Adds a backup and says what happened. `undo` takes back what was added, and returns a
+     * warning if that couldn't be saved. */
+    onrestore: (text: string) => { text: string; news: boolean; undo?: () => string };
     /** Someone picked this test from the list. */
     onpick: (hash: string) => void;
   }
@@ -50,7 +51,11 @@
   });
 
   let restored = $state("");
+  /** The last backup that added something. Only the latest step can be undone: once this one
+   * is taken back, tests deleted before it can be too. */
+  let added = $state.raw<{ text: string; undo: () => string } | null>(null);
   let file = $state<HTMLInputElement>();
+  let restoreButton = $state<HTMLButtonElement>();
   let undoButton = $state<HTMLButtonElement>();
   let moreButton = $state<HTMLButtonElement>();
   let table = $state<HTMLTableElement>();
@@ -59,6 +64,7 @@
   async function remove(gone: Entry[]) {
     removed = gone;
     restored = "";
+    added = null;
     onchange(entries.filter((e) => !gone.includes(e)));
     await tick();
     undoButton?.focus({ preventScroll: true });
@@ -83,16 +89,24 @@
   async function pick(input: HTMLInputElement) {
     const f = input.files?.[0];
     if (!f) return;
-    const before = removed;
     try {
       const text = f.size > MAX_FILE ? "" : await f.text(); // nothing of ours is that big
-      const had = entries.length;
-      restored = onrestore(text);
-      if (entries.length > had && removed === before) removed = []; // undoing after this could add tests twice
+      const done = onrestore(text);
+      if (done.news && done.undo) {
+        added = { text: done.text, undo: done.undo };
+        restored = "";
+      } else restored = done.text;
     } catch {
       restored = "That file couldn't be opened. Nothing was changed.";
     }
     input.value = ""; // so the same file can be picked again
+  }
+  async function takeBack() {
+    restored = `Taken back.${added!.undo()}`;
+    added = null;
+    await tick();
+    restoreButton?.focus({ preventScroll: true });
+    restoreButton?.scrollIntoView({ block: "nearest" }); // a shorter list pulls it up
   }
   const saveBackup = () => download(new Blob([backup()], { type: "application/json" }), `speed-tests-backup-${fileStamp(Date.now())}.json`);
   // It starts with a mark that tells Excel the names are in UTF-8.
@@ -168,14 +182,16 @@
     <button class="quiet" onclick={exportCsv}>Export CSV</button>
     <button class="quiet" onclick={saveBackup}>Back up</button>
   {/if}
-  <button class="quiet" onclick={() => file?.click()}>Restore a backup</button>
+  <button bind:this={restoreButton} class="quiet" onclick={() => file?.click()}>Restore a backup</button>
   <input bind:this={file} type="file" accept=".json,application/json" hidden onchange={(e) => pick(e.currentTarget)} />
   {#if entries.length > 0}<button class="quiet all" onclick={once(() => remove(entries))}>Delete all</button>{/if}
 </div>
 {#if entries.length > 1}<Compare {entries} />{/if}
-<p class={{ note: true, undoable: removed.length > 0 }} role="status">
+<p class={{ note: true, undoable: added !== null || removed.length > 0 }} role="status">
   {restored}
-  {#if removed.length > 0}
+  {#if added}
+    {added.text} <button class="undo" onclick={takeBack}>Undo</button>
+  {:else if removed.length > 0}
     Deleted {removed.length === 1 ? "1 test" : `${removed.length} tests`}. <button bind:this={undoButton} class="undo" onclick={undo}>Undo</button>
   {/if}
 </p>

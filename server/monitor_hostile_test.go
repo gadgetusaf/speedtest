@@ -406,7 +406,7 @@ func TestHostileTotals_srvmonitor(t *testing.T) {
 func TestHostilePrivatePages_srvmonitor(t *testing.T) {
 	t.Run("random totals stay valid Prometheus text", func(t *testing.T) {
 		rnd := rand.New(rand.NewPCG(9, 10))
-		sample := regexp.MustCompile(`^([a-z_]+)(\{[a-z]+="[a-z_]+"\})? (\d+)$`)
+		sample := regexp.MustCompile(`^([a-z_]+)(\{[a-z]+="[a-z_]+"\}|\{revision="unknown",date="",goversion="[^"]+"\})? (\d+)$`)
 		for round := range 200 {
 			g := newRegistry(Limits{DailyBytes: rnd.Int64()})
 			g.sent.Store(rnd.Int64() >> 1)

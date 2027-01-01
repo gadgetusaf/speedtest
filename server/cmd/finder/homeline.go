@@ -9,8 +9,8 @@ import (
 	"time"
 )
 
-// lineTest is a test of the finder's own line that someone at home asked for. Only the
-// latest is kept, and only in memory.
+// lineTest is a test of the finder's own line that someone at home asked for, as the phone
+// gets to see it. Only the latest is here; `keepAsked` puts its result with the others.
 type lineTest struct {
 	id   string
 	stop context.CancelFunc
@@ -32,8 +32,15 @@ func (l *lineTest) running() bool { return l.State == "running" }
 
 var errNoCount = errors.New("it can't save how much data the tests use, so it doesn't test")
 
+// asked is what else is known about such a test.
+type asked struct {
+	from, to    time.Time
+	down, up    int64
+	busy, quiet bool // what the home was doing before; neither if that isn't known
+}
+
 // askedTest tests the line now, within the month's data. The caller holds the turn.
-func (t *tester) askedTest(ctx context.Context) (r speedTest, busy bool, err error) {
+func (t *tester) askedTest(ctx context.Context) (r speedTest, a asked, err error) {
 	now := clock()
 	left, _ := t.left(now)
 	thisMonth, before := month(now), t.used(now)
@@ -48,21 +55,32 @@ func (t *tester) askedTest(ctx context.Context) (r speedTest, busy bool, err err
 	t.plan.Data[thisMonth] = before + guess
 	if t.unsaved() {
 		t.plan.Data[thisMonth] = before
-		return r, false, errNoCount
+		return r, a, errNoCount
 	}
 	share, known := t.b.meter.inUse(now)
 	testing, stop := context.WithCancel(ctx)
 	defer stop()
 	t.b.ours.begin(now, stop)
 	r, down, up, err := t.test(testing, left)
-	t.b.ours.end(clock())
+	end := clock()
+	t.b.ours.end(end)
 	t.asked = down + up
 	t.plan.Data[thisMonth] = before + down + up
 	t.store()
 	if err != nil && testing.Err() != nil && ctx.Err() == nil {
 		err = errors.New("the internet didn't answer any more")
 	}
-	return r, known && share > quietShare, err
+	return r, asked{now, end, down, up, known && share > quietShare, known && share <= quietShare}, err
+}
+
+// keepAsked keeps the result of askedTest, which tells how fast the line can be and if the
+// router's counter notices tests. That takes up to 25 seconds, and needs no turn.
+func (t *tester) keepAsked(ctx context.Context, r speedTest, a asked) {
+	r.At, r.Asked = at(a.from), true
+	r.made(t.how())
+	t.compare(ctx, &r, a.from, a.to, a.down, a.up, a.quiet)
+	t.save(r)
+	t.b.past.add(r)
 }
 
 func (h *homeServer) askLine(w http.ResponseWriter, _ *http.Request) {
@@ -101,21 +119,24 @@ func (h *homeServer) beginLine(now time.Time) (id string, no *homeRefusal) {
 		return "", &homeRefusal{Reason: "monthly", RetryAfter: 3600, Text: fmt.Sprintf("%s of %s", used, dataText(float64(h.t.most)/1e6))}
 	}
 	h.lines = append(h.lines, now)
-	ctx, stop := context.WithCancel(h.base)
+	base := h.base
+	ctx, stop := context.WithCancel(base)
 	l := &lineTest{id: rand.Text(), stop: stop, lineState: lineState{State: "running"}}
 	h.line = l
 	h.jobs.Go(func() {
 		defer stop()
-		r, busy, err := h.t.askedTest(ctx)
+		r, a, err := h.t.askedTest(ctx)
 		h.t.b.turn.Unlock()
 		h.mu.Lock()
-		defer h.mu.Unlock()
 		h.last = time.Now()
 		if err != nil {
 			l.lineState = lineState{State: "failed", Text: err.Error()} // these hold no addresses, see `plain`
+			h.mu.Unlock()
 			return
 		}
-		l.lineState = lineState{State: "done", Down: r.Down, Up: r.Up, Crowded: r.Crowded, Busy: busy}
+		l.lineState = lineState{State: "done", Down: r.Down, Up: r.Up, Crowded: r.Crowded, Busy: a.busy}
+		h.mu.Unlock()
+		h.t.keepAsked(base, r, a) // the phone has its result by now
 	})
 	return l.id, nil
 }

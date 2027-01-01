@@ -1,6 +1,6 @@
 import type { Phase } from "../engine/index.ts";
+import { HELP, helpFrom as fromLink, readCode } from "./codes.ts";
 import type { End } from "./helpline.ts";
-import { readCode } from "./move.ts";
 import { NO_PLAN } from "./plan.ts";
 import { decode, encode, type Entry } from "./record.ts";
 import { ASK_PLAN, EACH, NEW_CHECK, type WifiVerdict, wifiVerdict } from "./wifi.ts";
@@ -10,15 +10,13 @@ import { ASK_PLAN, EACH, NEW_CHECK, type WifiVerdict, wifiVerdict } from "./wifi
 
 export type Role = "helper" | "helped";
 
-const HASH = "#help=";
+export { fromLink };
 /** The part after # is never sent to the server. */
-export const toLink = (page: string, code: string) => page + HASH + code;
-/** Undefined if the address has no code; null if it has a broken one. */
-export const fromLink = (hash: string) => (hash.startsWith(HASH) ? readCode(hash.slice(HASH.length)) : undefined);
+export const toLink = (page: string, code: string) => page + HELP + code;
 /** A code as people type it. They paste the whole link too. */
 export function readTyped(typed: string): string | null {
-  const from = typed.lastIndexOf(HASH);
-  return readCode(from < 0 ? typed : typed.slice(from + HASH.length));
+  const from = typed.lastIndexOf(HELP);
+  return readCode(from < 0 ? typed : typed.slice(from + HELP.length));
 }
 
 export interface Step {

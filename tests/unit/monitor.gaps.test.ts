@@ -6,7 +6,7 @@ import { cutOff, DropLog, type Watch } from "../../web/drops.ts";
 const T = 1_800_000_000_000;
 let copies = 0;
 
-interface Sock { made: number; opened: boolean; closed: boolean; onopen?: () => void; onmessage?: () => void; onclose?: () => void }
+interface Sock { made: number; opened: boolean; closed: boolean; onopen?: () => void; onmessage?: () => void; onclose?: (e: { code: number }) => void }
 
 /** A worker whose clock, timer and network do only what a test says. Times are in ms since it started. */
 async function start(t: TestContext) {
@@ -18,10 +18,10 @@ async function start(t: TestContext) {
     made = now;
     opened = false;
     closed = false;
-    onclose?: () => void;
+    onclose?: (e: { code: number }) => void;
     constructor() { socks.push(this); }
     send() { assert.ok(this.opened && !this.closed); }
-    close() { this.closed = true; queueMicrotask(() => this.onclose?.()); }
+    close() { this.closed = true; queueMicrotask(() => this.onclose?.({ code: 1006 })); }
   }
   const stubs: Record<string, unknown> = {
     WebSocket: Socket, location: { origin: "http://localhost" }, navigator: { onLine: true }, onmessage: null,

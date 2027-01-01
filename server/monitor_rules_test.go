@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -291,7 +292,10 @@ func TestRulesMetrics_srvmonitor(t *testing.T) {
 			g.sent.Add(30)
 			g.received.Add(4)
 			g.refused = map[string]int64{"busy": 5, "client_busy": 6, "hourly": 7, "daily": 8, "client_daily": 9}
-			const want = `# HELP speedtest_tests_active Tests running now.
+			want := `# HELP speedtest_build_info Always 1. The commit this version was built from, and the Go it was built with.
+# TYPE speedtest_build_info gauge
+speedtest_build_info{revision="unknown",date="",goversion="` + runtime.Version() + `"} 1
+# HELP speedtest_tests_active Tests running now.
 # TYPE speedtest_tests_active gauge
 speedtest_tests_active 2
 # HELP speedtest_monitors_active Drop monitors connected now.
@@ -334,7 +338,7 @@ speedtest_bytes_daily_limit 130000000000
 		body := srvmonitorRulesGet(privateHandler(newRegistry(Limits{}), "x"), "GET", "/metrics", "").Body.String()
 		samples := 0
 		for line := range strings.Lines(body) {
-			if strings.HasPrefix(line, "#") {
+			if strings.HasPrefix(line, "#") || strings.HasPrefix(line, "speedtest_build_info{") { // that one is always 1
 				continue
 			}
 			samples++
@@ -359,7 +363,7 @@ speedtest_bytes_daily_limit 130000000000
 		g.log = newLog(t, "full") // some are only there with a test log
 		body := srvmonitorRulesGet(privateHandler(g, "x"), "GET", "/metrics", "").Body.String()
 		for _, n := range names {
-			if !strings.Contains(body, "\n"+n[1]+" 0\n") {
+			if !strings.Contains(body, "\n"+n[1]+" 0\n") && !strings.Contains(body, "\n"+n[1]+"{revision=") {
 				t.Errorf("README names %s, which isn't there", n[1])
 			}
 		}

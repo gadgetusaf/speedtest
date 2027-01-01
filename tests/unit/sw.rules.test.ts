@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 
 const HOME = "https://speed.test";
-const FIXED = ["/", "/icon-192.png", "/icon.svg", "/index.js", "/privacy", "/site.webmanifest"];
+const FIXED = ["/", "/icon-192.png", "/icon.svg", "/privacy", "/site.webmanifest"];
 type Reply = Response | Promise<Response>;
 type Site = Record<string, string | number>; // a body, or an error status
 type Req = { url: string; method: string; mode: string };
@@ -18,8 +18,8 @@ const state = async (p: Promise<unknown>) => {
   return s;
 };
 const siteOf = (version: string, more: Site = {}): Site => ({
-  "/": `<title>${version}</title><link href="/assets/index-${version}.css">`,
-  "/index.js": `import "./assets/engine-${version}.js"`,
+  "/": `<title>${version}</title><script src="/assets/page-${version}.js"></script><link href="/assets/index-${version}.css">`,
+  [`/assets/page-${version}.js`]: `import "./assets/engine-${version}.js"`,
   "/privacy": `privacy ${version}`, "/icon.svg": "svg", "/icon-192.png": "png", "/site.webmanifest": "{}",
   [`/assets/index-${version}.css`]: `css ${version}`, [`/assets/engine-${version}.js`]: `engine ${version}`,
   ...more,
@@ -133,19 +133,19 @@ test("installing checks every file with the server instead of trusting the brows
 });
 
 test("a file named by both the page and its script is downloaded once", async (t) => {
-  const w = await start(t, siteOf("a", { "/index.js": 'import "./assets/engine-a.js"; new Worker("/assets/engine-a.js"); "assets/index-a.css"' }));
+  const w = await start(t, siteOf("a", { "/assets/page-a.js": 'import "./engine-a.js"; new Worker("/assets/engine-a.js"); "assets/index-a.css"' }));
   await w.install();
-  assert.deepEqual(w.paths().filter((p) => p.startsWith("/assets/")).sort(), ["/assets/engine-a.js", "/assets/index-a.css"]);
+  assert.deepEqual(w.paths().filter((p) => p.startsWith("/assets/")).sort(), ["/assets/engine-a.js", "/assets/index-a.css", "/assets/page-a.js"]);
 });
 
 test("asset names with dots, dashes and underscores are saved whole", async (t) => {
   const name = "/assets/monitor.worker-B_n-U9.js";
-  const w = await start(t, siteOf("a", { "/index.js": `new URL(\`${name}\`)`, [name]: "worker" }));
+  const w = await start(t, siteOf("a", { "/assets/page-a.js": `new URL(\`${name}\`)`, [name]: "worker" }));
   await w.install();
-  assert.deepEqual([...w.saved.values()].flatMap((c) => [...c.keys()]).sort(), [...FIXED, "/assets/index-a.css", name].sort());
+  assert.deepEqual([...w.saved.values()].flatMap((c) => [...c.keys()]).sort(), [...FIXED, "/assets/index-a.css", "/assets/page-a.js", name].sort());
 });
 
-for (const [path, status] of [["/", 503], ["/index.js", 404], ["/privacy", 500], ["/assets/engine-a.js", 404]] as const) {
+for (const [path, status] of [["/", 503], ["/assets/page-a.js", 404], ["/privacy", 500], ["/assets/engine-a.js", 404]] as const) {
   test(`installing fails and saves nothing when ${path} answers ${status}`, async (t) => {
     const w = await start(t, siteOf("a", { [path]: status }));
     await assert.rejects(w.install(), { message: `${path}: ${status}` });
@@ -310,14 +310,17 @@ test("with no saved copy to show, a slow server gets as long as it needs", async
 // Keeping the saved version current
 
 for (const [what, change] of [
-  ["only the page changes, such as its name", { "/": '<title>New name</title><link href="/assets/index-a.css">' }],
-  ["only the script changes", { "/index.js": 'import "./assets/engine-a.js"; 2' }],
+  ["only the page changes, such as its name", { "/": '<title>New name</title><script src="/assets/page-a.js"></script><link href="/assets/index-a.css">' }],
+  // As its name changes too. The file under the old name is left out below.
+  ["only the script changes", { "/": '<script src="/assets/page-a2.js"></script><link href="/assets/index-a.css">', "/assets/page-a2.js": 'import "./assets/engine-a.js"; 2' }],
 ] as const) {
   test(`opening the page saves the new version when ${what}`, async (t) => {
     const w = await installed(t);
     w.site = siteOf("a", change);
+    if ("/assets/page-a2.js" in change) delete w.site["/assets/page-a.js"];
+    const now = { ...w.site };
     await w.get("/", { mode: "navigate" }).finished;
-    assert.deepEqual(await w.contents(), siteOf("a", change));
+    assert.deepEqual(await w.contents(), now);
   });
 }
 
@@ -332,7 +335,7 @@ test("the old version is dropped only once all of the new one is saved", async (
 test("opening an unchanged page downloads and saves nothing more", async (t) => {
   const w = await installed(t);
   await w.get("/", { mode: "navigate" }).finished;
-  assert.deepEqual(w.paths().sort(), ["/", "/", "/index.js"]); // the visit, then the check
+  assert.deepEqual(w.paths().sort(), ["/", "/"]); // the visit, then the check
   assert.deepEqual(w.log, []);
 });
 
@@ -389,7 +392,7 @@ test("files that only another script names are saved too, such as the test's own
   const w = await start(t, siteOf("a", { "/assets/engine-a.js": "new Worker(new URL(`/assets/worker-a.js`))", "/assets/worker-a.js": 'import "./assets/deep-a.js"', "/assets/deep-a.js": 'import "./assets/engine-a.js"' }));
   await w.install();
   const all = [...w.saved.values()].flatMap((c) => [...c.keys()]);
-  assert.deepEqual(all.sort(), [...FIXED, "/assets/deep-a.js", "/assets/engine-a.js", "/assets/index-a.css", "/assets/worker-a.js"].sort());
+  assert.deepEqual(all.sort(), [...FIXED, "/assets/deep-a.js", "/assets/engine-a.js", "/assets/index-a.css", "/assets/page-a.js", "/assets/worker-a.js"].sort());
   w.network = () => Promise.reject(new TypeError("offline"));
   assert.equal(await (await w.get("/assets/worker-a.js").answer!).text(), 'import "./assets/deep-a.js"');
 });

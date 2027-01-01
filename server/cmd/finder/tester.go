@@ -62,9 +62,10 @@ type tester struct {
 	b      *beside
 	say    func(format string, args ...any)
 	save   func(speedTest)
+	alerts *alerts // hears of confirmed low results; nil for none
 	// Tests replace these.
 	luck func() float64
-	port func() int
+	how  func() connection
 	test func(ctx context.Context, most int64) (found speedTest, down, up int64, err error)
 
 	plan    testPlan
@@ -156,6 +157,10 @@ func (t *tester) follow(now time.Time) {
 	if gap := now.Sub(t.plan.Followed.time()); end == 0 || t.plan.Next == 0 || t.plan.Again || gap >= 0 && gap < afterGap {
 		return
 	}
+	if _, ok := t.left(now); !ok {
+		t.tell("The internet is back. Too little is left of this month's data for a speed test, so none shows if it is as fast as before.")
+		return
+	}
 	t.plan.After, t.plan.Followed = true, at(now)
 	if t.plan.Next.time().Sub(now) > soonTo {
 		t.soon(now)
@@ -179,7 +184,7 @@ func month(now time.Time) string { return now.Format("2006-01") }
 // plan got lost.
 func (t *tester) used(now time.Time) int64 {
 	var sum int64
-	for _, r := range t.b.past.recent(now.AddDate(0, 0, 1)) { // a month can be 31 days
+	for _, r := range t.b.past.recent(now.AddDate(0, 0, -1)) { // that goes back 30 days, and a month can have 31
 		if month(r.At.time()) == month(now) {
 			sum += r.Data
 		}
@@ -301,7 +306,8 @@ func (t *tester) once(ctx context.Context, now time.Time, left int64, quiet bool
 		return
 	}
 
-	r.At, r.Again, r.After, r.Port = at(now), again, after, t.port()
+	r.At, r.Again, r.After = at(now), again, after
+	r.made(t.how())
 	t.compare(ctx, &r, now, end, down, up, quiet)
 	usualDown, usualUp, n := t.typical(now)
 	// If the home or other people were using the line or the site, that explains it.
@@ -313,10 +319,13 @@ func (t *tester) once(ctx context.Context, now time.Time, left int64, quiet bool
 		t.plan.Next, t.plan.Again, t.plan.After = at(clock().Add(againAfter)), true, after
 	}
 	if t.store(); again && r.Low {
-		t.say("That is still less than usual (%s down, %s up).", mbpsText(usualDown), mbpsText(usualUp))
+		t.say("That is still less than usual (%s down, %s up).%s", mbpsText(usualDown), mbpsText(usualUp), r.homeText(usualDown, usualUp))
 	}
 	t.save(r)
 	t.b.past.add(r)
+	if t.alerts != nil && n >= lowNeeds {
+		t.alerts.speed(r, usualDown, usualUp)
+	}
 	if lasts := t.most / max(1, r.Data); t.most > 0 && lasts < int64(t.perDay)*30 && !t.warned {
 		t.warned = true
 		t.say("A test moves about %s here, so %s a month are enough for %d tests. They are spread over the month. -monthly-gb changes that.", dataText(float64(r.Data)/1e6), dataText(float64(t.most)/1e6), lasts)
@@ -326,10 +335,11 @@ func (t *tester) once(ctx context.Context, now time.Time, left int64, quiet bool
 // unsaved says if the plan can't be kept.
 func (t *tester) unsaved() bool { return t.store() != nil }
 
-// typical is the middle of the last 30 days' tests.
+// typical is the middle of the last 30 days' tests. Those that someone asked for don't count:
+// people tend to test when something feels slow.
 func (t *tester) typical(now time.Time) (down, up float64, n int) {
 	var downs, ups []float64
-	for _, r := range t.b.past.recent(now) {
+	for _, r := range planned(t.b.past.recent(now)) {
 		downs, ups = append(downs, r.Down), append(ups, r.Up)
 	}
 	return middling(downs), middling(ups), len(downs)
@@ -383,9 +393,28 @@ func (r speedTest) String() string {
 	return fmt.Sprintf("%s down, %s up, ping %.0f ms.", mbpsText(r.Down), mbpsText(r.Up), r.Ping)
 }
 
+// made notes how this computer was connected.
+func (r *speedTest) made(c connection) { r.How, r.Port = c.How, c.Port }
+
+// fills says if a speed is about what this computer's own port can do.
+func (r speedTest) fills(mbps float64) bool { return r.Port > 0 && mbps >= 0.8*float64(r.Port) }
+
+// homeText says what at home may be the reason for a low result, if anything is known to fit:
+// Wi-Fi, or a port that was full in each direction that was low.
+func (r speedTest) homeText(usualDown, usualUp float64) string {
+	slowDown, slowUp := r.Down < lowShare*usualDown, r.Up < lowShare*usualUp
+	switch {
+	case r.How == byWifi:
+		return " This computer was on Wi-Fi, which may be the reason."
+	case (slowDown || slowUp) && (!slowDown || r.fills(r.Down)) && (!slowUp || r.fills(r.Up)):
+		return fmt.Sprintf(" This computer's network port ran at %d Mbps, which may be the reason.", r.Port)
+	}
+	return ""
+}
+
 // portText warns if the result is about what this computer's own port can do.
 func (r speedTest) portText() string {
-	if r.Port == 0 || max(r.Down, r.Up) < 0.8*float64(r.Port) {
+	if !r.fills(max(r.Down, r.Up)) {
 		return ""
 	}
 	return fmt.Sprintf("This computer's network port runs at %d Mbps, so the line may be faster than that.", r.Port)
@@ -396,10 +425,25 @@ func (r speedTest) good() bool {
 	return r.At > 0 && r.Down > 0 && r.Up > 0 && r.Down < 1e7 && r.Up < 1e7 && r.Ping >= 0 && r.Data >= 0
 }
 
+// planned is the tests that the finder did by itself.
+func planned(tests []speedTest) []speedTest {
+	return slices.DeleteFunc(slices.Clone(tests), func(r speedTest) bool { return r.Asked })
+}
+
 // testsText is for the report.
-func testsText(tests []speedTest) (out []string) {
+func testsText(all []speedTest) (out []string) {
+	tests := planned(all)
+	if n := len(all) - len(tests); n > 0 {
+		var last speedTest
+		for _, r := range all {
+			if r.Asked {
+				last = r
+			}
+		}
+		out = append(out, fmt.Sprintf("Speed tests that someone at home asked for: %d, which don't count as usual. The latest, %s: %s", n, last.At.time().Format("Mon Jan 2 15:04"), last))
+	}
 	if len(tests) == 0 {
-		return nil
+		return out
 	}
 	var downs, ups, pings []float64
 	var low []speedTest
@@ -421,6 +465,9 @@ func testsText(tests []speedTest) (out []string) {
 			note := ""
 			if r.Home == "unknown" {
 				note = " (it isn't known what else your home was doing)"
+			}
+			if home := r.homeText(middle.Down, middle.Up); home != "" {
+				note += "." + home
 			}
 			out = append(out, fmt.Sprintf("  %s  %s down, %s up%s", r.At.time().Format("Mon Jan 2 15:04"), mbpsText(r.Down), mbpsText(r.Up), note))
 		}
@@ -460,7 +507,7 @@ func afterText(tests []speedTest) string {
 // testNow is "finder test".
 func testNow(ctx context.Context, site string, asJSON bool, out io.Writer, by dial) error {
 	if !asJSON {
-		fmt.Fprintln(out, "Testing. This takes up to 25 seconds.")
+		fmt.Fprintln(out, "Testing. This takes up to 30 seconds.")
 	}
 	now := clock()
 	r, _, _, err := measure(ctx, site, 0, by)
@@ -471,7 +518,8 @@ func testNow(ctx context.Context, site string, asJSON bool, out io.Writer, by di
 	if err != nil {
 		return err
 	}
-	r.At, r.Home, r.Port = at(now), "unknown", portSpeed()
+	r.At, r.Home = at(now), "unknown"
+	r.made(ownConnection())
 	if asJSON {
 		return json.NewEncoder(out).Encode(r)
 	}
@@ -485,6 +533,9 @@ func testNow(ctx context.Context, site string, asJSON bool, out io.Writer, by di
 	fmt.Fprintf(out, "Ping      %.0f ms, %s while downloading, %s while uploading\n", r.Ping, busy(r.DownPing), busy(r.UpPing))
 	if r.Crowded {
 		fmt.Fprintln(out, "Other people's tests may have slowed this one.")
+	}
+	if r.How == byWifi {
+		fmt.Fprintln(out, "This computer is on Wi-Fi, so this is the speed over Wi-Fi.")
 	}
 	if port := r.portText(); port != "" {
 		fmt.Fprintln(out, port)

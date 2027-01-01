@@ -172,6 +172,9 @@ type homeFile struct {
 	Push  []string  `json:"push,omitempty"` // devices with messages; whoever has these can send some
 	Told  bool      `json:"told,omitempty"` // it was called silent, so its return is news
 	Away  *[2]int64 `json:"away,omitempty"` // the last silence that was told, in ms
+	// Devices that haven't got the message about that silence yet. Without it, a restart would
+	// lose the message for good, as Told says that it was sent.
+	Waiting []string `json:"waiting,omitempty"`
 }
 
 type home struct {
@@ -251,9 +254,18 @@ func openHomes(dir string, most int, contact string, now time.Time) (*homes, err
 	if fresh { // devices only take messages signed with the key they were given
 		for _, x := range h.all {
 			x.unsaved = x.unsaved || len(x.Push) > 0
-			x.Push = nil
+			x.Push, x.Waiting = nil, nil
 		}
 		h.flush() // or a crash now would bring them back
+	}
+	if h.push != nil {
+		for id, x := range h.all {
+			if x.Told && len(x.Waiting) > 0 {
+				// By then we can tell again if it is still silent. This counts as a second try:
+				// after a first one that reaches nobody, all devices would be told anew.
+				h.later = append(h.later, message{home: id, gone: true, to: slices.Clone(x.Waiting), tries: 1, due: now.Add(settling)})
+			}
+		}
 	}
 	h.sweep(now)
 	return h, nil
@@ -279,6 +291,7 @@ func (h *homes) load(id string) {
 	}
 	// Another version may know more push services. One of them is no reason to lose the home.
 	x.Push = slices.DeleteFunc(x.Push, func(e string) bool { return !knownPushService(e) })
+	x.Waiting = slices.DeleteFunc(x.Waiting, func(e string) bool { return !slices.Contains(x.Push, e) })
 	if now := h.looked; x.Heard.After(now) && !x.Heard.IsZero() { // saved by a clock that was wrong
 		x.Heard = now
 	}
@@ -413,7 +426,7 @@ func (h *homes) hear(id string, x *home, now time.Time) {
 	}
 	h.anyone = now
 	if x.Told {
-		x.Told, x.Away = false, &[2]int64{x.Heard.UnixMilli(), now.UnixMilli()}
+		x.Told, x.Waiting, x.Away = false, nil, &[2]int64{x.Heard.UnixMilli(), now.UnixMilli()}
 		h.tell(id, x, false, now)
 	}
 	x.Heard, x.unsaved = now, true
@@ -459,6 +472,9 @@ func (h *homes) tick(now time.Time) {
 		}
 		if !x.Told && h.quiet(x, now) == silent && h.tell(id, x, true, now) {
 			x.Told, x.unsaved = true, true
+			if h.push != nil {
+				x.Waiting = x.Push
+			}
 			told = append(told, id)
 		}
 	}
@@ -874,6 +890,9 @@ func (h *homes) device(id, endpoint string, on bool) error {
 		return errDevices
 	}
 	x.Push = next
+	if !on { // its address goes from everywhere
+		x.Waiting = slices.DeleteFunc(slices.Clone(x.Waiting), func(e string) bool { return e == endpoint })
+	}
 	h.mu.Unlock()
 	if len(next) == len(before) { // it was as asked already
 		return nil

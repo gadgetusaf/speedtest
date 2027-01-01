@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { changes } from "./compare.ts";
-import { DropLog, dropouts, lasted, loadWatches, saveWatches, type Watch, watchText } from "./drops.ts";
+import { cleanWatches, cutText, type Drop, DropLog, dropouts, frozeCount, lasted, loadWatches, packWatches, saveWatches, type Watch, watchText, worthSaving } from "./drops.ts";
+import { watchedWithin, withoutOwn } from "./report.ts";
+import { monitorNews } from "./tools.ts";
 
 const T = 1_800_000_000_000;
 /** Pings every 2 s, checking every 250 ms, on a line that is dead during `cuts`. */
@@ -131,4 +133,104 @@ test("compares two tests", () => {
   assert.deepEqual(say([100, 20, 40, 1], [250, 10, 20, 2]), [["150% faster", true], ["50% slower", false], ["20 ms lower", true], ["About the same", null]]);
   assert.deepEqual(say([100, 0, 10, 1], [105, 5, 12, 9]), [["About the same", null], ["5.0 Mbps faster", true], ["About the same", null], ["8.0 ms higher", false]]);
   assert.deepEqual(say([0, 0, 0, 0], [0, 0, 0, 0]).map((c) => c[1]), [null, null, null, null]);
+});
+
+/** A session of 12 hours with 500 events: every fifth is a spike, every tenth dropout is this device's own. */
+const busy = (): Watch => ({
+  start: T, end: T + 12 * 3_600_000, pings: 9, usual: 15, paused: 0,
+  drops: Array.from({ length: 500 }, (_, i): Drop => {
+    const at = { start: T + i * 60_000, end: T + i * 60_000 + 2000 };
+    return i % 5 === 0 ? { kind: "spike", ...at, worst: 1000 - i } : { kind: "dropout", ...at, ...(i % 10 === 1 && { offline: true }) };
+  }),
+});
+const again = (ws: Watch[]) => cleanWatches(JSON.parse(JSON.stringify(packWatches(ws))));
+
+test("events that don't fit when saved are still counted", () => {
+  const w = busy();
+  const says = watchText([w]);
+  assert.equal(says, "Watched for 12 h: 400 dropouts (13 min 20 s in total) and 100 lag spikes.");
+  const [back] = again([w]);
+  assert.equal(back!.drops.length, 300);
+  assert.equal(watchText([back!]), says);
+  assert.equal(monitorNews([back!], false), monitorNews([w], false));
+  assert.deepEqual(back!.cut, { dropouts: 160, spikes: 40, time: 320_000, own: 20, ownTime: 40_000, worst: 1000 });
+  assert.deepEqual(again([back!]), [back], "saved again, nothing is counted twice");
+  assert.equal(cutText(back!, (at) => `${(at - T) / 60_000} min`), "Only the latest 300 of 500 events are listed. The others were before 200 min, and are counted above.");
+  assert.equal(cutText(w, String), "", "nothing is missing before it is saved");
+});
+
+test("the report counts events that didn't fit, and keeps the device's own apart", () => {
+  const all = withoutOwn([busy()]);
+  const cut = withoutOwn(again([busy()]));
+  assert.deepEqual(cut.left, all.left);
+  assert.deepEqual(all.left, { dropouts: 50, time: 100_000 });
+  assert.equal(watchText(cut.watches), watchText(all.watches));
+  // When they were isn't known, so they can't be put in a period that starts in the middle.
+  const day = 86_400_000;
+  assert.ok(watchedWithin(again([busy()]), 1, T + day - 1)[0]!.cut);
+  assert.ok(!("cut" in watchedWithin(again([busy()]), 1, T + day + 1)[0]!));
+});
+
+test("older saved sessions with a full list say that there may have been more", () => {
+  const [old] = cleanWatches([{ ...busy(), drops: busy().drops.slice(-300) }]);
+  assert.ok(!("cut" in old!));
+  assert.match(cutText(old!, () => "3 AM"), /^Only the latest 300 events are kept\. There may have been more before 3 AM\.$/);
+  const few = { ...busy(), drops: busy().drops.slice(-299) };
+  assert.equal(cutText(few, String), "");
+  for (const cut of [5, null, {}, { dropouts: 1 }, { dropouts: 1, spikes: 0, time: "5", own: 0, ownTime: 0, worst: 0 }, { dropouts: 1, spikes: 0, time: 5, own: 2, ownTime: 0, worst: 0 }])
+    assert.deepEqual(cleanWatches([{ ...few, cut }]), [few], JSON.stringify(cut));
+});
+
+test("a freeze from before the events that were kept isn't called unmatched", () => {
+  const w = { ...busy(), froze: [T + 61_000, T + 400 * 60_000] };
+  assert.equal(frozeCount(w), "2 of 2 freezes matched trouble here.");
+  assert.equal(frozeCount(again([w])[0]!), "1 of 1 freeze matched trouble here.");
+});
+
+test("a quiet session is saved every 30 seconds, and at once when something happens", () => {
+  const w = (seconds: number, more: Partial<Watch> = {}): Watch => ({ start: T, end: T + seconds * 1000, pings: 1, usual: 1, paused: 0, drops: [], ...more });
+  const drop: Drop = { kind: "dropout", start: T, end: T + 5 };
+  assert.equal(worthSaving(undefined, w(2)), true);
+  assert.equal(worthSaving(w(2), w(31)), false);
+  assert.equal(worthSaving(w(2), w(32)), true);
+  assert.equal(worthSaving(w(2), w(4, { drops: [drop] })), true);
+  assert.equal(worthSaving(w(2), w(4, { froze: [T + 3000] })), true);
+  assert.equal(worthSaving(w(2), { ...w(4), start: T + 1 }), true);
+});
+
+test("a restart of the site isn't a dropout, but what stays silent after a minute is", () => {
+  const begin = () => {
+    const log = new DropLog(T);
+    log.ping(T);
+    log.reply(T + 15, 15);
+    log.tick(T + 1000, true);
+    return log;
+  };
+  const run = (log: DropLog, from: number, to: number) => { for (let t = from; t <= to; t += 250) { log.tick(T + t, true); log.ping(T + t); } };
+  const brief = begin();
+  brief.restarted(T + 1000);
+  assert.deepEqual([brief.restarting, brief.waking], [true, false]);
+  run(brief, 1250, 21_000);
+  brief.reply(T + 21_000, 15);
+  assert.deepEqual([brief.watch.drops, brief.watch.paused, brief.restarting], [[], 20_000, false]);
+
+  const long = begin();
+  long.restarted(T + 1000);
+  run(long, 1250, 40_000);
+  long.restarted(T + 40_000); // said again without an answer between, which buys no more time
+  run(long, 40_250, 91_000);
+  long.reply(T + 91_000, 15);
+  assert.deepEqual(long.watch.drops.map((d) => [d.start - T, d.end - T]), [[61_000, 91_000]]);
+  assert.equal(long.watch.paused, 60_000);
+
+  // Silence from before it was said counts.
+  const late = begin();
+  late.ping(T + 2000);
+  for (let t = 1250; t <= 8000; t += 250) late.tick(T + t, true);
+  late.restarted(T + 8000);
+  late.reply(T + 9000, 15); // nothing was asked yet
+  run(late, 9000, 10_000);
+  late.reply(T + 10_000, 15);
+  assert.deepEqual(late.watch.drops.map((d) => d.end - T), [8000]);
+  assert.equal(late.watch.paused, 2000);
 });

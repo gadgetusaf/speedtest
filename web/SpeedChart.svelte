@@ -15,8 +15,10 @@
     length: number;
     /** The test is over, so no more readings will come. */
     ended?: boolean;
+    /** Only this direction was tested. */
+    only?: "download" | "upload";
   }
-  let { download, upload, warmup, length, ended = false }: Props = $props();
+  let { download, upload, warmup, length, ended = false, only }: Props = $props();
 
   const HEIGHT = 220;
   const M = { top: 12, right: 10, bottom: 26, left: 46 };
@@ -27,7 +29,7 @@
   const series = $derived([
     { name: "Download", key: "download", points: download },
     { name: "Upload", key: "upload", points: upload },
-  ]);
+  ].filter((s) => !only || s.key === only));
   const ticks = $derived(axisTicks(Math.max(...download.map((p) => p.mbps), ...upload.map((p) => p.mbps), 0)));
   const top = $derived(ticks.at(-1)!);
   const empty = $derived(download.length === 0 && upload.length === 0);
@@ -58,6 +60,7 @@
   /** The chart gets shorter when a test ends early, and a reading past its end moves with it. */
   const at = $derived(hover === null ? null : Math.min(hover, end));
   const readout = $derived(at === null ? [] : series.map((s) => ({ ...s, point: near(s.points, at) })));
+  const readable = $derived(readout.some((r) => r.point));
   const seconds = $derived(Array.from({ length: end + 1 }, (_, i) => i));
 </script>
 
@@ -87,7 +90,7 @@
       <line class={t === 0 ? "axis" : "grid"} x1={M.left} x2={width - M.right} y1={y(t)} y2={y(t)} />
       {#if !empty || t === 0}<text class="ytick" x={M.left - 8} y={y(t)} dy="4">{t >= 10000 ? `${t / 1000}K` : t.toLocaleString("en-US")}</text>{/if}
     {/each}
-    {#each seconds.filter((s) => s % 2 === 0 || end <= 6) as s (s)}
+    {#each seconds.filter((s) => s % (end <= 6 ? 1 : end <= 20 ? 2 : 10) === 0) as s (s)}
       <text class="xtick" x={x(s)} y={HEIGHT - 6}>{s}{s === 0 ? " s" : ""}</text>
     {/each}
     {#each series as s (s.key)}
@@ -103,20 +106,21 @@
       {/each}
     {/if}
   </svg>
-  {#if at !== null && readout.some((r) => r.point)}
-    <div class="tip" role="status" bind:offsetWidth={tip} style:left="{Math.max(tip / 2 + 1, Math.min(width - tip / 2 - 1, x(at)))}px">
+  <!-- Always here, so that screen readers hear what appears in it. -->
+  <div class={{ tip: readable }} role="status" bind:offsetWidth={tip} style:left="{Math.max(tip / 2 + 1, Math.min(width - tip / 2 - 1, x(at ?? 0)))}px">
+    {#if at !== null && readable}
       <span>{at.toFixed(1)} s</span>
       {#each readout as r (r.key)}
         {#if r.point}<span><i class={r.key}></i><b>{speed(r.point.mbps)}</b> {r.name}</span>{/if}
       {/each}
-    </div>
-  {/if}
+    {/if}
+  </div>
 </div>
 
   <details>
     <summary>Show as a table</summary>
     <div class="scroll"><table>
-      <thead><tr><th scope="col">Second</th><th scope="col">Download (Mbps)</th><th scope="col">Upload (Mbps)</th></tr></thead>
+      <thead><tr><th scope="col">Second</th>{#each series as s (s.key)}<th scope="col">{s.name} (Mbps)</th>{/each}</tr></thead>
       <tbody>
         {#each seconds.slice(1) as s (s)}
           <tr>
@@ -138,7 +142,7 @@
   /* Dashed, so that color is never the only difference. */
   i.upload { background: repeating-linear-gradient(90deg, var(--upload) 0 6px, transparent 6px 9px); }
   .plot { position: relative; margin-top: 0.5rem; min-width: 0; }
-  svg { display: block; max-width: 100%; touch-action: pan-y; }
+  svg { display: block; max-width: 100%; touch-action: pan-y pinch-zoom; }
   text { fill: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
   .ytick { text-anchor: end; }
   .xtick, .note { text-anchor: middle; }

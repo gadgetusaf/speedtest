@@ -77,7 +77,7 @@
     : step === "download" ? "Phone to home: testing download…"
     : step === "upload" ? "Phone to home: testing upload…"
     : step === "wait" ? "Waiting for another test at home to finish…"
-    : step === "line" ? "Home to internet: the finder is testing its line. That takes up to 25 seconds."
+    : step === "line" ? "Home to internet: the finder is testing its line. That takes up to 30 seconds."
     : stopped ? stopped
     : answer ? answer.headline
     : last && info?.same ? "This is the finder's own computer, so nothing went over your Wi-Fi."
@@ -147,7 +147,7 @@
       const { pace, site } = info;
       const result = await runSpeedTest({
         server: at, signal,
-        log: true, // so that the finder hears at once when this stops; it keeps nothing
+        leave: true, // so that the finder hears at once when this stops
         onProgress: ({ phase, value }) => { step = phase; live[phase] = value; },
       });
       const phone = { download: result.download, upload: result.upload };
@@ -290,7 +290,7 @@
   .status.answer { min-height: 0; font-size: 1.5rem; font-weight: 600; line-height: 1.25; }
   /* About as long as the finder takes. It never looks finished before it is. */
   .passing { height: 0.5rem; margin-top: 0.5rem; border-radius: 0.25rem; background: var(--grid); overflow: hidden; }
-  .passing i { display: block; height: 100%; border-radius: inherit; background: var(--accent); transform-origin: left; animation: fill 27s linear both; }
+  .passing i { display: block; height: 100%; border-radius: inherit; background: var(--accent); transform-origin: left; animation: fill 31s linear both; }
   @keyframes fill { from { transform: scaleX(0.02); } to { transform: scaleX(0.95); } }
   .problem { margin-top: 0.75rem; padding: 0.75rem 1rem; border: 2px solid var(--poor); border-radius: 0.5rem; background: var(--surface); }
   .card { margin-top: 1.25rem; padding: 1rem; border: 1px solid var(--grid); border-radius: 0.875rem; background: var(--surface); }

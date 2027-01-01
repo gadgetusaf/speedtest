@@ -35,6 +35,7 @@ const (
 	linksTag    = `name="short-links" content=""`
 	signalTag   = `name="signal-shortcut" content=""`
 	homesTag    = `name="homes" content=""`
+	longTestTag = `name="long-test" content=""`
 )
 
 // Strict, as the page sends visitors there.
@@ -99,6 +100,10 @@ func brandPage(page []byte, c Config) []byte {
 	if c.Homes != nil {
 		homes = "on"
 	}
+	long := ""
+	if c.LongTest {
+		long = "on"
+	}
 	// One pass, so a name that looks like a tag isn't changed again.
 	return []byte(strings.NewReplacer(
 		titleTag, "<title>"+name+"</title>",
@@ -111,6 +116,7 @@ func brandPage(page []byte, c Config) []byte {
 		linksTag, `name="short-links" content="`+links+`"`,
 		signalTag, `name="signal-shortcut" content="`+html.EscapeString(c.SignalShortcut)+`"`,
 		homesTag, `name="homes" content="`+homes+`"`,
+		longTestTag, `name="long-test" content="`+long+`"`,
 	).Replace(string(page)))
 }
 

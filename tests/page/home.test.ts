@@ -1,6 +1,6 @@
 // The page that the problem finder shows at home, in Chrome, with the real finder on this
 // computer and a made-up speed test site. The phone's part is cut short, as loopback
-// moves gigabytes in seconds; the finder's test of its line takes its full 25 seconds once.
+// moves gigabytes in seconds; the finder's test of its line takes its full 30 seconds once.
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";

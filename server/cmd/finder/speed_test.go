@@ -204,7 +204,7 @@ func TestMeasuresTheLine(t *testing.T) {
 				if math.Abs(r.Ping-20) > 1 || r.Jitter > 1 || math.Abs(r.DownPing-20) > 1 || math.Abs(r.UpPing-20) > 1 {
 					t.Errorf("pings: %+v", r)
 				}
-				if took := time.Since(begun); took < 11*time.Second || took > 17*time.Second {
+				if took := time.Since(begun); took < 15*time.Second || took > 21*time.Second {
 					t.Errorf("took %s", took)
 				}
 				if r.Data != down+up || float64(down) < c[0]*0.6e6 || float64(up) < c[1]*0.6e6 {
@@ -367,7 +367,7 @@ func TestALateAnswerIsNoSleep(t *testing.T) {
 }
 
 func TestStoppingATest(t *testing.T) {
-	for _, after := range []time.Duration{100 * time.Millisecond, 5 * time.Second, 11 * time.Second, 17 * time.Second} {
+	for _, after := range []time.Duration{100 * time.Millisecond, 9 * time.Second, 15 * time.Second, 21 * time.Second} {
 		synctest.Test(t, func(t *testing.T) {
 			f := &fakeSite{down: 50, up: 50, ping: time.Millisecond, stops: true}
 			ctx, cancel := context.WithTimeout(t.Context(), after)

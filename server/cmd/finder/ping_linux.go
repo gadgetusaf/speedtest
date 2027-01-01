@@ -80,3 +80,9 @@ func receive(s int, buf []byte, raw, six bool, id uint32) (int, netip.Addr, erro
 	}
 	return 0, netip.Addr{}, errNoReply
 }
+
+// dontSplit makes a packet that is too long for the way get lost instead of being split. If the
+// system already knows that it is too long, it says so.
+func dontSplit(s int) error {
+	return syscall.SetsockoptInt(s, syscall.IPPROTO_IP, syscall.IP_MTU_DISCOVER, syscall.IP_PMTUDISC_DO)
+}

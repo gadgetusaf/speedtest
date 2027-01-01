@@ -56,19 +56,18 @@ async function save(opens: string): Promise<void> {
     return r;
   };
   const files = new Map<string, Response>();
-  const text = async (path: string) => {
-    const r = await get(path);
-    files.set(path, r.clone());
-    return r.text();
-  };
-  const named = (code: string) => [...code.matchAll(/\bassets\/[\w.-]+\.(?:js|css)/g)].map((m) => `/${m[0]}`);
-  const page = (await text("/")) + (await text("/index.js"));
+  // Files name others as /assets/x.js or assets/x.js, and a script its neighbors as ./x.js.
+  const named = (code: string) => [...code.matchAll(/(?:\bassets\/|["'`]\.\/)([\w.-]+\.(?:js|css))/g)].map((m) => `/assets/${m[1]}`);
+  // The names of scripts and styles change with their content, so the page alone tells a version.
+  const home = await get("/");
+  files.set("/", home.clone());
+  const page = await home.text();
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(page));
   const name = `page-${[...new Uint8Array(digest).slice(0, 8)].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
   const missing: string[] = [];
   const seen = new Set<string>();
-  // Scripts name more files: the test itself runs in one that only another names.
-  for (let wanted = ["/", "/index.js", "/privacy", "/icon.svg", "/icon-192.png", "/site.webmanifest", ...named(page)]; wanted.length; ) {
+  // Scripts name more files: the tools, and the test itself, which runs in one that only another names.
+  for (let wanted = ["/", "/privacy", "/icon.svg", "/icon-192.png", "/site.webmanifest", ...named(page)]; wanted.length; ) {
     const fresh = [...new Set(wanted)].filter((p) => !seen.has(p));
     for (const p of fresh) seen.add(p);
     wanted = (await Promise.all(fresh.map(async (p) => {

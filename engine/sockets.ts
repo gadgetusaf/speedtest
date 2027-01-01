@@ -72,10 +72,10 @@ export const socketUpload = (test: string, signal: AbortSignal, ready?: () => Pr
     };
   });
 
-/** HTTP/1.1 gives each transfer its own connection; newer versions share one. */
-export async function sharesConnection(test: string): Promise<boolean> {
-  return /^h[23]/.test((await report(test)).protocol);
-}
+/** HTTP/1.1 gives each transfer its own connection; newer versions share one. Null if the
+ * browser doesn't say: some hide it, and a slow one may not have it ready in time. */
+export const isShared = (protocol: string): boolean | null => (protocol === "" || protocol === "unknown" ? null : /^h[23]/.test(protocol));
+export const sharesConnection = async (test: string) => isShared((await report(test)).protocol);
 
 /** Opens a socket and closes it again. `goodbye` also waits for the server to answer that. */
 function trial(test: string, goodbye: boolean): Promise<boolean> {

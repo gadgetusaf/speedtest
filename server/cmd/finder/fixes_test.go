@@ -38,7 +38,7 @@ func TestRestartingRouterIsAtHome(t *testing.T) {
 	}
 }
 
-// siteNeedsLookups is a site that can't be reached while names can't be looked up.
+// siteNeedsLookups is a site that breaks at the same moment as the lookups, and for its own reasons.
 type siteNeedsLookups struct{ *fakeNet }
 
 func (s siteNeedsLookups) site() bool {

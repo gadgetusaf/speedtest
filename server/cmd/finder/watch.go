@@ -19,9 +19,10 @@ const (
 	sixAlone   = 15 * time.Second // time for IPv4 to come too, before it watches only IPv6
 	slowChecks = 20 * time.Second
 	rediscover = 10 * time.Minute
-	dozing     = 5 * time.Second // the network may go this long before the computer sleeps
-	restart    = 5 * time.Minute // for a router to get the line back up after it answers again
-	restarted  = 5 * time.Second // this long without a router makes it a restart
+	dozing     = 5 * time.Second  // the network may go this long before the computer sleeps
+	restart    = 5 * time.Minute  // for a router to get the line back up after it answers again
+	restarted  = 5 * time.Second  // this long without a router makes it a restart
+	slowStart  = 30 * time.Second // after the finder's start it takes longer, as a computer needs a while to get on the network too
 )
 
 // fault is where an outage happened.
@@ -130,6 +131,7 @@ type open struct {
 	// If the checks blamed the home first, and when one no longer did.
 	homeFirst bool
 	past      time.Time
+	came      time.Time // as in watcher
 	// If a public name service still answered, once that is known.
 	elsewhere chan bool
 	helped    string
@@ -151,6 +153,9 @@ func (o *open) vote(f fault, now time.Time) {
 // restarting means the router was gone, came back, and then needed a while to get
 // online. That isn't the provider's doing.
 func (o *open) restarting() bool {
+	if !o.came.IsZero() && o.last.Sub(o.came) < restart {
+		return true
+	}
 	return o.homeFirst && !o.past.IsZero() && o.past.Sub(o.start) >= restarted && o.last.Sub(o.past) < restart
 }
 
@@ -190,7 +195,12 @@ type watcher struct {
 	j       journal
 	hasSite bool
 
-	woke    time.Time // when it started or woke, until it is online
+	woke time.Time // when it started or woke, until it is online
+	// After a power cut the router may start later than this computer. So `began` is when the finder
+	// started, until the router or the internet answers, and `came` is when the router did if that took
+	// long, until the internet works.
+	began   time.Time
+	came    time.Time
 	lastRun time.Time
 	lastOK  time.Time
 	turn    int // whose turn of the public services it is
@@ -224,29 +234,51 @@ type watcher struct {
 // so they run beside the pings.
 type slowCheck struct {
 	fault  fault
-	run    func() bool
+	run    func() found
 	next   time.Time
 	asked  time.Time
-	answer chan bool
+	answer chan found
 	good   time.Time // the last time it worked
 	failed time.Time // about when it broke, if it has
 	down   *open
 }
 
+// found is what a slow check found.
+type found int
+
+const (
+	fails found = iota
+	works
+	cantTell // something else is broken that it needs
+)
+
+func worksIf(ok bool) found {
+	if ok {
+		return works
+	}
+	return fails
+}
+
 func newWatcher(p prober, j journal, hasSite bool) *watcher {
 	w := &watcher{p: p, j: j, hasSite: hasSite}
-	w.slow[0] = &slowCheck{fault: lookups, run: p.lookup}
+	w.slow[0] = &slowCheck{fault: lookups, run: func() found { return worksIf(p.lookup()) }}
 	if hasSite {
-		w.slow[1] = &slowCheck{fault: siteDown, run: p.site}
+		w.slow[1] = &slowCheck{fault: siteDown, run: func() found {
+			ok, known := visitSite(p)
+			if !known {
+				return cantTell
+			}
+			return worksIf(ok)
+		}}
 	}
 	if x, ok := p.(sixer); ok {
-		w.slow[2] = &slowCheck{fault: noSix, run: func() bool {
-			has, works := x.six(false)
-			if has && !works {
-				has, works = x.six(true)
+		w.slow[2] = &slowCheck{fault: noSix, run: func() found {
+			has, ok := x.six(false)
+			if has && !ok {
+				has, ok = x.six(true)
 			}
 			w.hasSix.Store(has)
-			return works || !has // without it, programs use IPv4 and nothing is broken
+			return worksIf(ok || !has) // without it, programs use IPv4 and nothing is broken
 		}}
 	}
 	return w
@@ -257,7 +289,7 @@ func clock() time.Time { return time.Now().Round(0) }
 
 func (w *watcher) run(ctx context.Context) {
 	w.woke = clock()
-	w.lastRun = w.woke
+	w.lastRun, w.began = w.woke, w.woke
 	for ctx.Err() == nil {
 		start := clock()
 		w.round(ctx, start)
@@ -379,6 +411,7 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 		}
 		w.stop(w.lastRun)
 		w.woke = start
+		w.began, w.came = time.Time{}, time.Time{} // now Wi-Fi may just need a while
 		w.saved = time.Time{}
 		w.moved()
 		w.endLong()
@@ -429,6 +462,15 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 		w.providerAt, w.discovered, w.discovering, w.doubt = 0, time.Time{}, nil, 0
 	}
 
+	switch {
+	case s.public:
+		w.began, w.came = time.Time{}, time.Time{}
+	case s.router && !w.began.IsZero():
+		if start.Sub(w.began) >= slowStart {
+			w.came = start
+		}
+		w.began = time.Time{}
+	}
 	if !w.woke.IsZero() {
 		if !s.public && start.Sub(w.woke) < waking {
 			return // still getting online
@@ -486,6 +528,7 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 			}
 		}
 		w.down.tried = start.Add(clock().Sub(begun) - pingWait) // a look takes seconds in an outage, and pings each second
+		w.down.came = w.came
 		f := w.blame(s)
 		if w.down.vote(f, start); len(w.down.votes) == 1 && w.down.votes[f] == 1 {
 			if f == noFour {
@@ -645,13 +688,22 @@ func (w *watcher) checkSlow(now time.Time) {
 		}
 		if c.answer != nil {
 			select {
-			case ok := <-c.answer:
+			case got := <-c.answer:
 				c.answer = nil
 				c.next = now.Add(slowChecks)
 				if c.fault == noSix && w.hasSix.Load() {
 					w.cur.Six++
 				}
-				if ok {
+				if got == cantTell {
+					last := now
+					if c.down != nil {
+						last, w.saved = c.down.last, time.Time{}
+					}
+					w.forget(c, last) // one failure before says nothing any more either
+					c.next = now.Add(slowChecks)
+					break
+				}
+				if got == works {
 					if c.down != nil {
 						w.write(func() { w.j.outage(c.down.close(middle(c.down.last, c.asked))) })
 						w.saved = time.Time{}
@@ -683,7 +735,7 @@ func (w *watcher) checkSlow(now time.Time) {
 		}
 		if c.answer == nil && !now.Before(c.next) {
 			c.asked = now
-			answer := make(chan bool, 1)
+			answer := make(chan found, 1)
 			c.answer = answer
 			run := c.run // c may be reset meanwhile
 			go func() { answer <- run() }()
@@ -693,18 +745,22 @@ func (w *watcher) checkSlow(now time.Time) {
 
 // endSlow forgets slow checks under way, whose failures now mean something else.
 func (w *watcher) endSlow(t time.Time) {
+	for _, c := range w.slow {
+		if c != nil {
+			w.forget(c, t)
+		}
+	}
+}
+
+// forget starts a slow check afresh. An outage that it saw ends here, and may go on.
+func (w *watcher) forget(c *slowCheck, t time.Time) {
 	was := w.cut
 	w.cut = true
 	defer func() { w.cut = was }()
-	for _, c := range w.slow {
-		if c == nil {
-			continue
-		}
-		if c.down != nil {
-			w.write(func() { w.j.outage(c.down.close(t)) })
-		}
-		*c = slowCheck{fault: c.fault, run: c.run}
+	if c.down != nil {
+		w.write(func() { w.j.outage(c.down.close(t)) })
 	}
+	*c = slowCheck{fault: c.fault, run: c.run}
 }
 
 // pauseSlow drops slow checks under way, if they had no trouble before.

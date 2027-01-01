@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
-	"slices"
 	"strings"
 )
 
@@ -107,65 +106,17 @@ func end() error {
 }
 
 // ownDir is where the person who used sudo has the results and settings of a finder that ran
-// without admin rights; "" if there are none, or if a finder is using them.
+// without admin rights; "" if there are none.
 func ownDir() string {
 	u, err := user.Lookup(os.Getenv("SUDO_USER"))
 	if err != nil || u.Uid == "0" {
 		return ""
 	}
 	dir := filepath.Join(u.HomeDir, ".config", service)
-	if _, err := os.Stat(dir); err != nil {
-		return ""
-	}
-	if running(dir) {
-		fmt.Printf("Another finder is running in %s, so its results and settings stay there. To take them along, stop it and install again.\n", dir)
+	if _, err := os.Lstat(dir); err != nil {
 		return ""
 	}
 	return dir
-}
-
-// adopt moves what the installed finder doesn't have yet. Results and each kind of setting go
-// together. The folder belongs to someone else than root, so links out of it aren't followed.
-func adopt(from, to string) error {
-	source, err := os.OpenRoot(from)
-	if err != nil {
-		return nil // nothing that can be read
-	}
-	defer source.Close()
-	if err := os.MkdirAll(to, 0o700); err != nil {
-		return err
-	}
-	var moved []string
-	for _, group := range [][]string{{logName, nowName, testsName}, {alertName, queueName}, {homeName}, {pairName, pairStateName}} {
-		if _, err := os.Stat(filepath.Join(to, group[0])); err == nil {
-			continue // this one has its own
-		}
-		if info, err := source.Lstat(group[0]); err != nil || !info.Mode().IsRegular() {
-			continue
-		}
-		// The first of them comes last, so an attempt that was cut short is made again.
-		for _, name := range slices.Backward(group) {
-			info, err := source.Lstat(name)
-			if err != nil || !info.Mode().IsRegular() {
-				continue
-			}
-			b, err := source.ReadFile(name)
-			if err == nil {
-				err = savePrivately(to, name, b)
-			}
-			if err != nil {
-				return fmt.Errorf("couldn't take over %s from %s: %w", name, from, err)
-			}
-			moved = append(moved, name)
-		}
-	}
-	for _, name := range moved {
-		source.Remove(name)
-	}
-	if len(moved) > 0 {
-		fmt.Printf("The results and settings from %s are in %s now.\n", from, to)
-	}
-	return nil
 }
 
 // elsewhere says where results are if this user can't see them.
@@ -174,6 +125,34 @@ func elsewhere() error {
 		return errors.New("the installed finder keeps its results private: use sudo to see them")
 	}
 	return nil
+}
+
+// leftBehind is the folder of an administrator's finder if this user can't read it. It stays
+// after uninstalling.
+func leftBehind() string {
+	dir, err := installedDir()
+	if err != nil || os.Geteuid() == 0 {
+		return ""
+	}
+	if _, err := os.Lstat(dir); err != nil { // a link into a folder that only root can open
+		return ""
+	}
+	return dir
+}
+
+// typed is a command for the installed finder's results, as this person would type it.
+func typed(command string) string { return "sudo " + os.Args[0] + " " + command }
+
+// savedOptions is what the finder that is installed now was given.
+func savedOptions() (old, loose []string, err error) {
+	b, err := os.ReadFile(unitPath)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, nil
+	}
+	if err == nil {
+		old, err = unitOptions(string(b))
+	}
+	return old, nil, err
 }
 
 func background(string, string, ...string) error { return errors.ErrUnsupported }

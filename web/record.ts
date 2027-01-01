@@ -3,7 +3,7 @@ import type { Latency, Result } from "../engine/index.ts";
 import { groupBy } from "../engine/compat.ts";
 import { median } from "../engine/stats.ts";
 import { diagnose, fair } from "./diagnose.ts";
-import { speed } from "./format.ts";
+import { localTime, speed, utcOffset } from "./format.ts";
 
 /** One finished test. */
 export interface Entry {
@@ -180,6 +180,8 @@ export function toCsv(entries: Entry[], crowded: ReadonlySet<number> = new Set()
   const header = [
     "time_utc", "download_mbps", "upload_mbps", "ping_ms", "jitter_ms", "ping_max_ms", "ping_spikes", "ping_count",
     "ping_while_downloading_ms", "ping_while_uploading_ms", "busy_ping_grade", "streaming", "video_calls", "online_games", "name", "other_tests_running",
+    // New ones go at the end, as people's spreadsheets may count columns.
+    "ping_usual_low_ms", "ping_usual_high_ms", "time_local", "utc_offset",
   ];
   const rows = entries.map(({ at, result, name }) => {
     const r = fair(result);
@@ -189,6 +191,7 @@ export function toCsv(entries: Entry[], crowded: ReadonlySet<number> = new Set()
       round(r.ping.max), r.ping.spikes, r.ping.count, r.downloadPing ? round(r.downloadPing.median) : "",
       r.uploadPing ? round(r.uploadPing.median) : "", d.busy?.grade ?? "", ...d.ratings.map((x) => x.level),
       name ? csvText(name) : "", crowded.has(at) ? "yes" : "",
+      r.ping.low === undefined ? "" : round(r.ping.low), r.ping.high === undefined ? "" : round(r.ping.high), localTime(at), utcOffset(at),
     ];
   });
   return [header, ...rows].map((row) => row.join(",")).join("\r\n") + "\r\n";

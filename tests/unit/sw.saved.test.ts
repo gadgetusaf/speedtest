@@ -32,7 +32,7 @@ async function start(t: TestContext) {
       asked.push(path);
       return w.network(path);
     },
-    caches: { match: async (path: string) => (["/", "/index.js", "/privacy"].includes(path) ? new Response(`saved ${path}`) : undefined) },
+    caches: { match: async (path: string) => (["/", "/icon.svg", "/privacy"].includes(path) ? new Response(`saved ${path}`) : undefined) },
   };
   for (const [name, value] of Object.entries(fakes)) {
     const before = Object.getOwnPropertyDescriptor(globalThis, name);
@@ -53,19 +53,19 @@ test("on a dead network, only the page itself is waited for", async (t) => {
   await settle();
   t.mock.timers.tick(4000);
   assert.equal(await text(page), "saved /");
-  assert.equal(await text(w.get("/index.js", { clientId: "one" })), "saved /index.js", "without another wait");
+  assert.equal(await text(w.get("/icon.svg", { clientId: "one" })), "saved /icon.svg", "without another wait");
   assert.deepEqual(w.asked, ["/"]);
 });
 
-test("a saved page never gets a newer script, though the server is back", async (t) => {
+test("a saved page never gets newer files, though the server is back", async (t) => {
   const w = await start(t);
   const back = w.network;
   w.network = () => Promise.resolve(new Response("", { status: 502 }));
   assert.equal(await text(w.get("/", { mode: "navigate", resultingClientId: "one" })), "saved /");
   w.network = back;
-  assert.equal(await text(w.get("/index.js", { clientId: "one" })), "saved /index.js");
+  assert.equal(await text(w.get("/icon.svg", { clientId: "one" })), "saved /icon.svg");
   // Everyone else asks the server first, and so does this page's next visit.
-  assert.equal(await text(w.get("/index.js", { clientId: "two" })), "new /index.js");
+  assert.equal(await text(w.get("/icon.svg", { clientId: "two" })), "new /icon.svg");
   assert.equal(await text(w.get("/", { mode: "navigate", clientId: "one", resultingClientId: "three" })), "new /");
-  assert.equal(await text(w.get("/index.js", { clientId: "three" })), "new /index.js");
+  assert.equal(await text(w.get("/icon.svg", { clientId: "three" })), "new /icon.svg");
 });

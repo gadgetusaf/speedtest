@@ -10,6 +10,7 @@ import { after, before, test } from "node:test";
 import { gzipSync } from "node:zlib";
 import { type Home, secrets, toLink } from "../../web/homes.ts";
 import { browser, type Page, sleep } from "./browser.ts";
+import { entry, history } from "./samples.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "speedtest-homes-"));
 const PASSWORD = "page tests only";
@@ -57,7 +58,7 @@ async function pair(name: string) {
   let results = 0;
   return {
     key, s, link: toLink("/", key),
-    state: (open: object[] = []) => put("state", ++version, pad({ at: Date.now(), open, results, made: results && Date.now() })),
+    state: (open: object[] = [], more: object = {}) => put("state", ++version, pad({ at: Date.now(), open, results, made: results && Date.now(), ...more })),
     results: (file: object) => put("results", (results = ++version), new Uint8Array(gzipSync(JSON.stringify(file)))),
   };
 }
@@ -94,16 +95,17 @@ test("a home from its link to its end", async () => {
   await says(p, "Home added.");
   assert.equal(await p.eval(() => document.activeElement?.textContent), "Add a home");
   await says(p, "No results yet.");
+  await says(p, "The finder there doesn't say which version it is"); // as those from before 2027
 
   await f.results(FILE);
-  await f.state([{ start: Date.now() - 60_000, fault: "line" }]);
+  await f.state([{ start: Date.now() - 60_000, fault: "line" }], { finder: "2027-03-04" });
   await p.reload();
   await says(p, "Problem at the provider since"); // also while the row is closed
   await p.eval(() => void (document.querySelector<HTMLDetailsElement>(".tool > details:has(#homes)")!.open = true));
   await p.click("Details of Cabin", ".tool:has(#homes)");
   await says(p, "In 3 of 4 slow hours your home was using most of the line.");
   const text = await homes(p);
-  for (const part of ["1 outage, 1 min 5 s", "In 1 of 4 slow hours the line was slow while your home was quiet.", "The finder ran 2 speed tests.", "Modem, line or provider"]) assert.ok(text.includes(part), `no "${part}" in ${text}`);
+  for (const part of ["1 outage, 1 min 5 s", "In 1 of 4 slow hours the line was slow while your home was quiet.", "The finder ran 2 speed tests.", "The finder there is from March 2027. Where to get the newest", "Modem, line or provider"]) assert.ok(text.includes(part), `no "${part}" in ${text}`);
   await p.click("Speed tests by the finder", ".tool:has(#homes)");
   assert.match(await homes(p), /Low, for the second time\. Home was using the line/);
   assert.equal(await p.saved("speedtest.finder"), null); // another home's results don't mix with the finder's here
@@ -137,6 +139,23 @@ test("a home from its link to its end", async () => {
   await p.click("Delete for everyone", ".panel");
   await says(p, "Cabin was deleted for everyone.");
   assert.deepEqual(readdirSync(join(dir, "homes")).filter((x) => x.startsWith(f.s.id)), []);
+  await p.close();
+});
+
+test("moving to another device says that homes stay behind, but only to those who have any", async () => {
+  const LEFT = /Your homes aren't included\. Open each home's link on the other device\./;
+  const MOVE = "section[aria-labelledby=move]";
+  const storage = { "speedtest.open": '["move"]', "speedtest.history": history([entry(Date.now() - 3_600_000)]) };
+  const none = await on.page({ storage });
+  assert.match(await none.text(MOVE), /Copies your tests, names, plan/);
+  assert.doesNotMatch(await none.text(MOVE), LEFT);
+  await none.close();
+  const p = await on.page({ storage: { ...storage, "speedtest.homes": JSON.stringify([{ key: "0".repeat(26), name: "Cabin", seen: {} }]) } });
+  assert.match(await p.text(MOVE), LEFT);
+  await p.click("Send from this device", MOVE);
+  assert.match(await p.text(MOVE), LEFT);
+  await p.click("Cancel", MOVE);
+  p.errors = p.errors.filter((e) => !/api\/home/.test(e)); // the site doesn't know this home
   await p.close();
 });
 
@@ -267,6 +286,47 @@ test("a search that was given up doesn't come back with a question", async () =>
   await p.close();
 });
 
+test("a deletion that fails leaves the keyboard on its button, which does nothing meanwhile", async () => {
+  const f = await pair("Shed");
+  await f.state();
+  const before = `
+    const real = window.fetch;
+    window.deletes = 0;
+    window.fetch = async (url, o) => {
+      if (o?.method !== "DELETE") return real(url, o);
+      window.deletes++;
+      await new Promise((ok) => (window.fail = ok));
+      throw new TypeError("no network");
+    };`;
+  const p = await on.page({ path: f.link, before });
+  await says(p, "Add Shed");
+  await p.click("Add this home");
+  await says(p, "Home added.");
+  await p.click("Delete this home for everyone", ".tool:has(#homes)");
+  await p.eval(() => document.querySelector<HTMLElement>(".panel .danger")!.focus());
+  const focused = () => p.eval(() => document.activeElement?.textContent);
+  await p.key("Enter");
+  await p.until(() => (window as any).deletes === 1);
+  assert.equal(await p.eval(() => document.querySelector(".panel .danger")!.ariaDisabled), "true");
+  for (const [key, code] of [["Enter", "Enter"], [" ", "Space"]] as const) await p.key(key, code);
+  const { x, y } = await p.eval(() => {
+    const e = document.querySelector(".panel .danger")!;
+    e.scrollIntoView({ block: "center" });
+    const r = e.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  });
+  for (const type of ["mousePressed", "mouseReleased"]) await p.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+  await p.settle();
+  assert.equal(await p.eval(() => (window as any).deletes), 1, "pressed again while it was busy");
+  assert.equal(await focused(), "Delete for everyone", "while busy");
+  await p.eval(() => (window as any).fail());
+  await says(p, "The home was not deleted.");
+  assert.equal(await focused(), "Delete for everyone", "after it failed");
+  assert.equal(await p.eval(() => document.querySelector(".panel .danger")!.ariaDisabled), "false", "it can be tried again");
+  assert.equal((await saved(p))!.length, 1);
+  await p.close();
+});
+
 test("the finder's own row and the report for the provider tell of use and speed tests", async () => {
   const p = await off.page();
   await p.upload(".tool:has(#finder) input[type=file]", JSON.stringify(FILE));
@@ -275,5 +335,16 @@ test("the finder's own row and the report for the provider tell of use and speed
   await p.click("Make a report for your provider");
   const report = await p.text(".tool:has(#times)");
   for (const part of ["In 1 of 4 slow hours, the line was slow while the home used at most 5% of its speed. In 3, the home was using more than half of it.", "Automatic speed tests", "Low twice in 10 minutes"]) assert.ok(report.includes(part), `no "${part}" in ${report}`);
+  await p.close();
+});
+
+test("low speed tests over Wi-Fi aren't held against the provider", async () => {
+  const p = await off.page();
+  await p.upload(".tool:has(#finder) input[type=file]", JSON.stringify({ ...FILE, tests: FILE.tests.map((t: object) => ({ ...t, how: "wifi" })) }));
+  const finder = await p.text(".tool:has(#finder)");
+  assert.ok(finder.includes("over Wi-Fi, which may be the reason."), finder);
+  await p.click("Make a report for your provider");
+  const report = await p.text(".tool:has(#times)");
+  assert.ok(report.includes("All of them ran over Wi-Fi at home") && !report.includes("Low twice in 10 minutes"), report);
   await p.close();
 });

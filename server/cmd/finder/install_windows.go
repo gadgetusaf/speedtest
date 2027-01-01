@@ -9,6 +9,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unsafe"
 )
 
 const runKey = `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
@@ -136,6 +137,100 @@ func elsewhere() error {
 		return errors.New("the installed finder keeps its results private: " + asAdmin + " to see them")
 	}
 	return nil
+}
+
+// leftBehind is the folder of an administrator's finder if this user can't read it. It stays
+// after uninstalling.
+func leftBehind() string {
+	dir, err := sharedDir()
+	if err != nil || elevated() {
+		return ""
+	}
+	if _, err := os.Lstat(dir); err != nil {
+		return ""
+	}
+	return dir
+}
+
+// typed is a command for the installed finder's results, as this person would type it.
+func typed(command string) string {
+	if elevated() {
+		return os.Args[0] + " " + command + "   (in a PowerShell opened as administrator, like this one)"
+	}
+	return os.Args[0] + " " + command
+}
+
+// savedOptions is what the finder that is installed now was given. What an administrator's
+// gets must come from an administrator, and any program of a user can change the entry that
+// starts one at login.
+func savedOptions() (old, loose []string, err error) {
+	if elevated() {
+		options, sure, err := taskOptionsNow()
+		if sure || err != nil {
+			return options, nil, err
+		}
+		if options != nil {
+			return nil, options, nil
+		}
+	}
+	line, err := atLogin()
+	if err != nil || line == "" {
+		return nil, nil, err
+	}
+	words, err := splitCommand(line)
+	if err == nil {
+		words, err = afterRun(words)
+	}
+	if elevated() {
+		return nil, words, nil
+	}
+	return words, nil, err
+}
+
+// atLogin is the command that starts this user's finder at login; "" if there is none.
+func atLogin() (string, error) {
+	path, err := syscall.UTF16PtrFromString(strings.TrimPrefix(runKey, `HKCU\`))
+	if err != nil {
+		return "", err
+	}
+	name, err := syscall.UTF16PtrFromString(service)
+	if err != nil {
+		return "", err
+	}
+	var key syscall.Handle
+	if err := syscall.RegOpenKeyEx(syscall.HKEY_CURRENT_USER, path, 0, syscall.KEY_READ, &key); err != nil {
+		return "", nil // no such entries at all
+	}
+	defer syscall.RegCloseKey(key)
+	var kind uint32
+	value := make([]uint16, 32<<10) // longer than any command can be
+	size := uint32(len(value) * 2)
+	err = syscall.RegQueryValueEx(key, name, nil, &kind, (*byte)(unsafe.Pointer(&value[0])), &size)
+	if errors.Is(err, syscall.ERROR_FILE_NOT_FOUND) {
+		return "", nil
+	}
+	if err != nil || kind != syscall.REG_SZ {
+		return "", errors.Join(err, errors.New("the entry that starts it at login can't be read"))
+	}
+	return syscall.UTF16ToString(value[:size/2]), nil
+}
+
+// splitCommand takes a command apart as Windows does.
+func splitCommand(line string) (words []string, err error) {
+	p, err := syscall.UTF16PtrFromString(line)
+	if err != nil {
+		return nil, err
+	}
+	var n int32
+	list, err := syscall.CommandLineToArgv(p, &n)
+	if err != nil {
+		return nil, err
+	}
+	defer syscall.LocalFree(syscall.Handle(unsafe.Pointer(list)))
+	for _, w := range list[:n] {
+		words = append(words, syscall.UTF16ToString(w[:]))
+	}
+	return words, nil
 }
 
 // background starts "finder run" without a window, and returns.

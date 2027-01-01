@@ -38,6 +38,7 @@ type Config struct {
 	Proxies          []netip.Prefix // the only ones to trust; empty for whoever connects
 	HideBusyPing     bool           // for proxies that add delay of their own under load
 	SiteName, Accent string         // see tidyBrand
+	LongTest         bool           // the page offers a test of one minute; every limit holds for it
 	// The most a visitor can get through this server, in Mbps; 0 if unknown.
 	MaxDownload, MaxUpload float64
 	// Shown in the privacy policy.
@@ -53,6 +54,8 @@ type Config struct {
 	AdminHosts                 []string // names under which pages without a password may be asked for; see known
 	// An iPhone shortcut that reads the Wi-Fi signal; "" if the owner has none.
 	SignalShortcut string
+	Zone           *time.Location // of the hours in Trends; nil for UTC
+	clock          clockCheck     // set by openData
 }
 
 type api struct {
@@ -70,6 +73,8 @@ func newHandler(static fs.FS, c Config) (http.Handler, *registry) {
 	}
 	a := &api{registry: newRegistry(c.Limits), trustProxy: c.TrustProxy, proxies: c.Proxies}
 	a.log, a.blocks, a.links, a.homes = c.Log, c.Blocks, c.Links, c.Homes
+	a.long = c.LongTest
+	a.down.most, a.up.most = c.MaxDownload*1e6/8, c.MaxUpload*1e6/8
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/test", a.unlessBlocked(a.create))
 	mux.HandleFunc("GET /api/test/{id}", a.sample)
@@ -195,6 +200,8 @@ type uploadSample struct {
 	Bytes int64   `json:"bytes"`
 	// Crowded means other tests may have slowed this one. Never who, or how many.
 	Crowded bool `json:"crowded,omitempty"`
+	// Others means the same of any few seconds. Only where the long test is offered.
+	Others bool `json:"others,omitempty"`
 }
 
 // sample is the ping for every phase. It also reports how many uploaded bytes
@@ -205,6 +212,7 @@ func (a *api) sample(w http.ResponseWriter, r *http.Request) {
 			T:       float64(time.Since(t.start).Microseconds()) / 1000,
 			Bytes:   t.received.Load(),
 			Crowded: a.crowded(t),
+			Others:  a.noticeOthers(t, time.Now()),
 		})
 	}
 }
@@ -217,12 +225,16 @@ func (a *api) done(w http.ResponseWriter, r *http.Request) {
 		how = endFailed
 	} else if q.Has("compared") {
 		how = endCompared
+	} else if q.Has("long") {
+		how = endLongTest
 	}
 	a.finishAs(r.PathValue("id"), how, nil)
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// result takes what the page measured, for the log, and ends the test.
+// result takes what the page measured, for the log, and ends the test. It answers with the
+// number of the record, so that the visitor can say which one is theirs. The number opens
+// nothing: only the owner's pages take it.
 func (a *api) result(w http.ResponseWriter, r *http.Request) {
 	if a.running(w, r) == nil {
 		return
@@ -232,11 +244,16 @@ func (a *api) result(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "that isn't a result", http.StatusBadRequest)
 		return
 	}
-	if !a.finishAs(r.PathValue("id"), "", found) {
+	number, ok := a.finishAs(r.PathValue("id"), "", found)
+	if !ok {
 		http.Error(w, "unknown or expired test", http.StatusNotFound)
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	if number == "" { // the log had no room
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"record": number})
 }
 
 func (a *api) download(w http.ResponseWriter, r *http.Request) {

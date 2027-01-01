@@ -591,8 +591,8 @@ function serve({ protocol = "h2", socketsOpen = true, answer = () => undefined }
     ends: () => messages.map(({ m }) => m).filter((m) => m.type !== "progress"),
   };
 }
-const failed = (s: ReturnType<typeof serve>, message: string) =>
-  assert.deepEqual(s.ends(), [{ type: "error", message, refusal: undefined }]);
+const failed = (s: ReturnType<typeof serve>, message: string, failure: string) =>
+  assert.deepEqual(s.ends(), [{ type: "error", message, refusal: undefined, failure }]);
 
 describe("the worker", () => {
   test("a whole test runs ping, download, upload in that order and says done once, last", async () => {
@@ -654,7 +654,7 @@ describe("the worker", () => {
     await clock.advance(9_999);
     assert.deepEqual(s.messages, []);
     await clock.advance(1);
-    failed(s, "The operation timed out");
+    failed(s, "The operation timed out", "reach");
     assert.deepEqual(s.whats(), ["POST /api/test", "post error"]);
   });
 
@@ -670,7 +670,7 @@ describe("the worker", () => {
     // 1 finds the protocol, 2 opens the connection, 3 is the first that counts.
     const s = serve({ answer: (what, nth) => (what === "GET /api/test/abc" && nth === 4 ? { status: 502 } : undefined) });
     await clock.advance(5_000);
-    failed(s, "Ping failed: HTTP 502");
+    failed(s, "Ping failed: HTTP 502", "site");
     assert.equal(s.messages.length, 2, "one ping, then the error");
     assert.deepEqual(s.whats().filter((w) => w.startsWith("socket")), []);
   });

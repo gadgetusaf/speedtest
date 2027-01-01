@@ -3,8 +3,11 @@ import { DropLog, EVERY, steady } from "./drops.ts";
 // In a worker, because browsers slow down the timers of pages in the background.
 
 export type ToMonitor = "pause" | "resume" | "stop" | "froze";
-/** `failed` means it never connected at all; `waking`, that nothing has answered since the device slept. */
-export type FromMonitor = { watch: DropLog["watch"]; failed?: true; waking?: true };
+/** `failed` means it never connected at all; `waking`, that nothing has answered since the
+ * device slept; `restarting`, since the site said that it restarts. */
+export type FromMonitor = { watch: DropLog["watch"]; failed?: true; waking?: true; restarting?: true };
+/** The code a server closes with when it stops in an orderly way. Older ones don't. */
+const GOING_AWAY = 1001;
 
 /** How long a new connection may take before trying another. Short at first, to
  * notice quickly when a brief dropout ends; then long enough for a slow link. */
@@ -14,8 +17,12 @@ let retries = 0;
 const HELD_UP = 2000;
 
 const send = (m: FromMonitor) => postMessage(m);
-const report = () => send({ watch: log.watch, ...(log.waking && { waking: true }) });
 const clock = steady();
+let told = 0;
+function report(): void {
+  told = clock();
+  send({ watch: log.watch, ...(log.waking && { waking: true }), ...(log.restarting && { restarting: true }) });
+}
 const log = new DropLog(clock());
 let paused = false;
 let ever = false; // has any connection opened?
@@ -49,7 +56,13 @@ function connect(): void {
     lines = [line];
     report();
   };
-  line.ws.onclose = () => {
+  line.ws.onclose = (e) => {
+    if (e.code === GOING_AWAY && line.opened && !paused && lines.includes(line)) {
+      const now = clock();
+      notice(now);
+      if (log.restarted(now)) hangUp();
+      report();
+    }
     if (ever && !line.opened && lines.includes(line)) {
       counts = true;
       log.ping(line.made);
@@ -87,7 +100,6 @@ function hangUp(): void {
 }
 
 let next = 0;
-let told = 0;
 function tick(): void {
   const now = clock();
   notice(now);
@@ -117,10 +129,7 @@ function tick(): void {
     if (opened.length > 1) opened.at(-1)!.ws.close();
     connect();
   }
-  if (now - told > 2000) {
-    told = now;
-    report();
-  }
+  if (now - told > 2000) report();
 }
 let lastTry = 0;
 const timer = setInterval(tick, 250);

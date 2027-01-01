@@ -19,6 +19,7 @@ describe("the answer", () => {
     const v = says(found(200, 900, 220));
     assert.match(v, /^All together 900 Mbps, one download alone 210\./);
     assert.match(v, /Games, consoles/);
+    assert.match(v, /count in megabytes\. There, one download alone reads about 26 MB\/s\./);
     assert.doesNotMatch(v, /throttl|provider/i);
   });
   test("the two single runs may differ by a quarter, and no more", () => {
@@ -39,7 +40,7 @@ describe("the answer", () => {
     assert.match(says(null), /can't be compared here.*one connection/);
     assert.match(says(found(200, 900, 210, true)), /server was busy/);
     site.limits = { download: 1000, upload: 0 };
-    assert.match(says(found(900, 950, 920)), /this can't tell them apart/);
+    assert.match(says(found(900, 950, 920)), /this can't tell them apart.*one download alone reads at least 113 MB\/s/);
     assert.match(says(found(200, 950, 210)), /^All together at least 950 Mbps, one download alone 205\..*your line may be faster/);
   });
   test("the data is at most three downloads at the last speed", () => assert.equal(+singleGB(800).toFixed(3), 1.65));

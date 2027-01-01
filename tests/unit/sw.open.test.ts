@@ -5,7 +5,7 @@ import { test, type TestContext } from "node:test";
 const HOME = "https://speed.test";
 let copies = 0;
 const release = (v: string): Record<string, string> => ({
-  "/": `<link href="/assets/index-${v}.css">`, "/index.js": `new Worker("/assets/worker-${v}.js")`,
+  "/": `<script src="/assets/page-${v}.js"></script><link href="/assets/index-${v}.css">`, [`/assets/page-${v}.js`]: `new Worker("/assets/worker-${v}.js")`,
   "/privacy": v, "/icon.svg": v, "/icon-192.png": v, "/site.webmanifest": v,
   [`/assets/index-${v}.css`]: `css ${v}`, [`/assets/worker-${v}.js`]: `worker ${v}`,
 });

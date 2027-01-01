@@ -29,7 +29,7 @@ const (
 	// may also be many people's, so it gets more than one visitor.
 	maxPerWide  = 2 * maxPerClient
 	widePerHour = 4  // times PerHour
-	longTest    = 35 // seconds in which data moves; the longest, a comparison with a single download, needs 32
+	longTest    = 35 // seconds in which data moves; a comparison with a single download needs 32. Only the test of one minute goes past it
 )
 
 // Limits are checked when a test starts. One under way may finish, but see endLong. Zero means
@@ -76,6 +76,7 @@ type speedTest struct {
 	// The server's totals when it began.
 	sentBefore, receivedBefore int64
 	// Guarded by registry.mu.
+	stretch   stretch
 	seen      time.Time
 	transfers int
 	logged    bool
@@ -93,6 +94,7 @@ type registry struct {
 	sent, received     atomic.Int64
 	started, completed atomic.Int64
 
+	long      bool // the test of one minute is offered
 	moves     *movers
 	helps     *helpers
 	log       *testLog   // nil if the owner didn't ask for one
@@ -102,6 +104,10 @@ type registry struct {
 	ownerOpen bool       // that page asks for no password
 
 	stopping chan struct{} // closed when the server is about to stop
+	recheck  time.Duration // how often a connection that stays open looks at the block list
+
+	down, up pace
+	pacing   bool // watchPace is running; guarded by mu
 
 	mu       sync.Mutex
 	tests    map[string]*speedTest
@@ -118,7 +124,7 @@ type registry struct {
 }
 
 func newRegistry(l Limits) *registry {
-	return &registry{limits: l, moves: newMovers(), helps: newHelpers(), stopping: make(chan struct{}), tests: map[string]*speedTest{}, buckets: map[string]bucket{}, wide: map[string]bucket{}, used: map[string]*atomic.Int64{}, refused: map[string]int64{}, monitorsBy: map[string]int{}}
+	return &registry{limits: l, moves: newMovers(), helps: newHelpers(), stopping: make(chan struct{}), recheck: time.Minute, tests: map[string]*speedTest{}, buckets: map[string]bucket{}, wide: map[string]bucket{}, used: map[string]*atomic.Int64{}, refused: map[string]int64{}, monitorsBy: map[string]int{}}
 }
 
 func (g *registry) begin(client string, now time.Time) (string, *refusal) {
@@ -175,6 +181,7 @@ func (g *registry) beginFor(who visitor, now time.Time) (string, *refusal) {
 	g.tests[id] = &speedTest{client: client, wide: wide, who: who, start: now, over: over, end: end, seen: now, sentBefore: g.sent.Load(), receivedBefore: g.received.Load()}
 	g.tests[id].used.Store(used)
 	g.started.Add(1)
+	g.watchPace()
 	return id, nil
 }
 
@@ -182,13 +189,136 @@ func (g *registry) beginFor(who visitor, now time.Time) (string, *refusal) {
 // may have slowed this one. Our own judgment: about what tests differ by anyway.
 const othersShare = 0.1
 
-// crowded says if other tests moved much data during this one, either way.
-func (g *registry) crowded(t *speedTest) bool {
-	many := func(total, before int64, own *atomic.Int64) bool {
-		all := total - before // read before our own, see speedTest
-		return float64(all-own.Load()) >= othersShare*float64(all) && all > own.Load()
+// pace is how close all tests together came to the most that the server can move one way.
+type pace struct {
+	most float64                   // bytes per second; 0 if the owner didn't say
+	full atomic.Pointer[time.Time] // when they last came near it
+}
+
+const (
+	// From this part of the most on, tests may slow each other. Our own judgment: some of the
+	// most is always lost when many share it, and a second's average hides short peaks.
+	nearFull  = 0.5
+	paceEvery = 250 * time.Millisecond
+)
+
+// since says if there was too little room for everyone at some time since then. If nobody
+// knows how much there is, there may have been.
+func (p *pace) since(start time.Time) bool {
+	if p.most <= 0 {
+		return true
 	}
-	return many(g.sent.Load(), t.sentBefore, &t.sent) || many(g.received.Load(), t.receivedBefore, &t.received)
+	full := p.full.Load()
+	return full != nil && !full.Before(start)
+}
+
+// moved is what all tests had moved at some time.
+type moved struct {
+	at             time.Time
+	sent, received int64
+}
+
+// measure compares the totals with those of a second ago. It returns what the next call needs.
+func (g *registry) measure(past []moved, now time.Time) []moved {
+	m := moved{now, g.sent.Load(), g.received.Load()}
+	past = append(past, m)
+	for len(past) > 1 && now.Sub(past[1].at) >= time.Second {
+		past = past[1:]
+	}
+	if s := now.Sub(past[0].at).Seconds(); s >= 1 {
+		if g.down.most > 0 && float64(m.sent-past[0].sent)/s >= nearFull*g.down.most {
+			g.down.full.Store(&now)
+		}
+		if g.up.most > 0 && float64(m.received-past[0].received)/s >= nearFull*g.up.most {
+			g.up.full.Store(&now)
+		}
+	}
+	return past
+}
+
+// watchPace measures while there are tests. The transfers themselves do nothing for it, as
+// that could slow them. g.mu must be held.
+func (g *registry) watchPace() {
+	if g.pacing || g.down.most <= 0 && g.up.most <= 0 {
+		return
+	}
+	g.pacing = true
+	past := g.measure(nil, time.Now())
+	go func() {
+		tick := time.NewTicker(paceEvery)
+		defer tick.Stop()
+		for {
+			select {
+			case <-g.stopping:
+				return
+			case <-tick.C:
+			}
+			past = g.measure(past, time.Now())
+			g.mu.Lock()
+			if len(g.tests) == 0 {
+				g.pacing = false
+				g.mu.Unlock()
+				return
+			}
+			g.mu.Unlock()
+		}
+	}()
+}
+
+// crowded says if other tests moved much data during this one, either way, and there may not
+// have been room for all of it.
+func (g *registry) crowded(t *speedTest) bool {
+	many := func(p *pace, total, before int64, own *atomic.Int64) bool {
+		all := total - before // read before our own, see speedTest
+		return float64(all-own.Load()) >= othersShare*float64(all) && all > own.Load() && p.since(t.start)
+	}
+	return many(&g.down, g.sent.Load(), t.sentBefore, &t.sent) || many(&g.up, g.received.Load(), t.receivedBefore, &t.received)
+}
+
+// stretchLength is long enough to tell others' tests from a hiccup, and short enough that one
+// of them can't hide in a long test.
+const stretchLength = 5 * time.Second
+
+// stretch is a part of a test, to look for others in. Each pair is what was sent and received.
+type stretch struct {
+	from          time.Time
+	total, others [2]int64 // when it began
+	most          [2]int64 // what others moved so far, which can only grow
+	found         bool     // in this stretch or an earlier one
+}
+
+// noticeOthers says if other tests moved much data in any stretch of this one, and there may not
+// have been room for all of it. Over a whole minute, crowded could miss a short test at its end.
+func (g *registry) noticeOthers(t *speedTest, now time.Time) bool {
+	if !g.long {
+		return false
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	s := &t.stretch
+	total := [2]int64{g.sent.Load() - t.sentBefore, g.received.Load() - t.receivedBefore} // before our own, see speedTest
+	own := [2]int64{t.sent.Load(), t.received.Load()}
+	for i, own := range own {
+		s.most[i] = max(s.most[i], total[i]-own)
+	}
+	if own == [2]int64{} { // whoever was done before our data began slowed nothing
+		s.from, s.total, s.others = now, total, s.most
+		return false
+	}
+	length := now.Sub(s.from)
+	if length < time.Second {
+		return s.found
+	}
+	for i, p := range [2]*pace{&g.down, &g.up} {
+		all, others := total[i]-s.total[i], s.most[i]-s.others[i]
+		if others > 0 && float64(others) >= othersShare*float64(all) && p.since(t.start) {
+			s.found = true
+		}
+	}
+	if length >= stretchLength {
+		s.from, s.total, s.others = now, total, s.most
+	}
+	return s.found
 }
 
 // refill returns the client's bucket as it stands now.
@@ -369,14 +499,14 @@ func (g *registry) transfer(t *speedTest) (release func(), ok bool) {
 // finish ends a test and its transfers, which would otherwise run on without a place.
 func (g *registry) finish(id string) { g.finishAs(id, "", nil) }
 
-// finishAs also says how it ended, if the page did, and what it measured. It
-// returns false if there is no such test any more.
-func (g *registry) finishAs(id, how string, found *result) bool {
+// finishAs also says how it ended, if the page did, and what it measured. It returns the
+// number of its record in the log, if it got one, and false if there is no such test any more.
+func (g *registry) finishAs(id, how string, found *result) (number string, ok bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	t := g.tests[id]
 	if t == nil {
-		return false
+		return "", false
 	}
 	delete(g.tests, id)
 	t.end()
@@ -390,25 +520,24 @@ func (g *registry) finishAs(id, how string, found *result) bool {
 			}
 		}
 	}
-	if how == endCompared { // it has no upload, but it did run to the end
+	if how == endCompared || how == endLongTest { // they have no result, but they did run to the end
 		g.completed.Add(1)
 	}
-	g.note(t, how, found, time.Now())
-	return true
+	return g.note(t, how, found, time.Now()), true
 }
 
-// note logs a test that is over, once. g.mu must be held.
-func (g *registry) note(t *speedTest, how string, found *result, now time.Time) {
+// note logs a test that is over, once, and returns the record's number. g.mu must be held.
+func (g *registry) note(t *speedTest, how string, found *result, now time.Time) string {
 	if g.log == nil || t.logged {
-		return
+		return ""
 	}
 	t.logged = true
 	if how == endLost { // nobody knows when they left, only when they last did something
 		now = t.start.Add(max(t.seen.Sub(t.start), time.Duration(t.moved.Load())))
 	}
-	g.log.add(record{
+	return g.log.add(record{
 		Kind: kindTest, Start: t.start, Seconds: now.Sub(t.start).Seconds(), Address: t.who.address, Agent: t.who.agent, who: scramble(t.who.key),
-		End: how, Sent: t.sent.Load(), Received: t.received.Load(), Sockets: t.sockets.Load(), Crowded: g.crowded(t), Result: found,
+		End: how, Sent: t.sent.Load(), Received: t.received.Load(), Sockets: t.sockets.Load(), Crowded: g.crowded(t) || how == endLongTest && t.stretch.found, Result: found,
 	})
 }
 

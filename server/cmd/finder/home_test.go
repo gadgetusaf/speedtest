@@ -28,7 +28,7 @@ var testPage = map[string][]byte{"/": []byte("<title>home</title>"), "/home.js":
 
 // atHome is a server for a home of 192.168.1.0/24, whose line test is made up.
 func atHomeServer(t *testing.T) *homeServer {
-	tt := &tester{dir: t.TempDir(), b: &beside{}, most: 20e9, say: t.Logf, test: func(context.Context, int64) (speedTest, int64, int64, error) {
+	tt := &tester{dir: t.TempDir(), b: &beside{}, most: 20e9, say: t.Logf, save: func(speedTest) {}, how: func() connection { return connection{byCable, 1000} }, test: func(context.Context, int64) (speedTest, int64, int64, error) {
 		return speedTest{Down: 100, Up: 20, Data: 3e6}, 2e6, 1e6, nil
 	}}
 	h := newHomeServer(testKey, 7575, "https://speed.example", tt, testPage)
@@ -898,4 +898,81 @@ func TestAQuickPhone(t *testing.T) {
 		t.Error(w.Body)
 	}
 	wg.Wait()
+}
+
+// What a phone asked for is kept with the finder's own tests, marked, and after the phone has
+// its result: the router's counter takes a while to show a test.
+func TestTheLinesResultIsKept(t *testing.T) {
+	h := atHomeServer(t)
+	saved := make(chan speedTest, 1)
+	h.t.save = func(r speedTest) { saved <- r }
+	h.t.b.meter = &meter{b: h.t.b}
+	now := clock()
+	count := func(at time.Time, n uint64) { h.t.b.meter.take(reading{at: at, down: n, up: n, wide: true}) }
+	count(now.Add(-time.Second), 1000)
+	id, no := h.beginLine(time.Now())
+	if no != nil {
+		t.Fatalf("%+v", no)
+	}
+	var s lineState
+	for range 200 {
+		json.Unmarshal(ask4(h, "GET", "/"+testKey+"/api/line/"+id).Body.Bytes(), &s)
+		if s.State == "done" {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if s.State != "done" || len(saved) != 0 {
+		t.Fatalf("the phone waits: %+v", s)
+	}
+	if !h.t.b.turn.TryLock() {
+		t.Error("the next test waits for the counter")
+	} else {
+		h.t.b.turn.Unlock()
+	}
+	ask4(h, "DELETE", "/"+testKey+"/api/line/"+id) // too late to stop anything
+	count(clock().Add(3*time.Second), 3e6)
+	h.jobs.Wait()
+	r := <-saved
+	if !r.Asked || r.Low || r.Down != 100 || r.Data != 3e6 || r.At < at(now) || r.Counter != "ok" || r.Port != 1000 {
+		t.Errorf("%+v", r)
+	}
+	if down, up, counted := h.t.b.past.line(clock()); down != 100 || up != 20 || !counted {
+		t.Errorf("the line: %v %v %v", down, up, counted)
+	}
+	// One that failed isn't a result.
+	h.t.test = func(context.Context, int64) (speedTest, int64, int64, error) { return speedTest{}, 1, 1, errStalled }
+	h.lineNow(t, time.Now())
+	if len(saved) != 0 {
+		t.Error("kept a failure")
+	}
+}
+
+// "finder home" on its own keeps them too, for the finder that runs later.
+func TestHomeAloneKeepsTests(t *testing.T) {
+	dir := t.TempDir()
+	for i := range 2 {
+		addTest(dir, speedTest{At: at(clock()) + ms(i), Down: 100, Up: 20, Asked: true})
+	}
+	if r, err := load(dir, time.Now()); err != nil || len(r.Tests) != 2 || !r.Tests[0].Asked {
+		t.Errorf("%+v, %v", r.Tests, err)
+	}
+	_, unlock, err := openStore(dir, func(string) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+	if r, _ := load(dir, time.Now()); r.ID == "" || len(r.Tests) != 2 || !r.Tests[0].Asked {
+		t.Errorf("a finder that starts later: %+v", r)
+	}
+	theirs := filepath.Join(t.TempDir(), "theirs")
+	os.WriteFile(theirs, []byte("x"), 0o600)
+	dir = t.TempDir()
+	if os.Symlink(theirs, filepath.Join(dir, logName)) != nil {
+		return // Windows may not allow it
+	}
+	addTest(dir, speedTest{At: 1, Down: 1, Up: 1})
+	if b, _ := os.ReadFile(theirs); string(b) != "x" {
+		t.Error("wrote through a link")
+	}
 }

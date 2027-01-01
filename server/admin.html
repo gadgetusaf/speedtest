@@ -134,7 +134,13 @@ pre { margin: 0; padding: .75rem; border-radius: .5rem; background: var(--grid);
 </div></details>
 <div class="row"><button>Search</button>{{if or .More .F.Address}} <a class="button quiet" href="/tests?kind={{.F.Kind}}">Clear filters</a>{{end}}</div>
 </form>
-<dl class="tiles">
+<form class="card" action="/tests/find">
+<label>Record number, from a visitor <input name="number" required autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
+<div class="row"><button>Open record</button></div>
+<p class="fine">Visitors see it on the test page under “All the numbers”. It can come from anyone, so it doesn't prove whose test it was.</p>
+</form>
+{{if .Older}}<p class="card warn"><span><strong>Older records have more of visitors' addresses than you keep now.</strong> LOG_ADDRESSES is {{.Form}}, but records up to {{.Older}} were saved before that. They stay until they are {{.Kept}} old, and the privacy policy says so. The README's “Test log” part says how to delete them sooner.</span></p>
+{{end}}<dl class="tiles">
 <div><dt>Records</dt><dd>{{.Total}}</dd></div>
 {{if ne .Addresses "none"}}<div><dt>Different addresses</dt><dd>{{.Visitors}}</dd></div>{{end}}
 {{if .Finished}}<div><dt>With a result</dt><dd>{{.Finished}}</dd></div>{{end}}
@@ -150,6 +156,13 @@ pre { margin: 0; padding: .75rem; border-radius: .5rem; background: var(--grid);
 </svg>
 <div class="ends"><span>{{.First}}</span>{{if gt (len .Bars) 2}}<span>{{.Middle}}</span>{{end}}<span>{{.Last}}</span></div>
 </div></figure>{{end}}
+{{if .Now}}<div class="card"><h2>This hour, still counting</h2>
+<div class="wide"><table class="list tests">
+<thead><tr><th scope="col">First (UTC)</th>{{if ne .Addresses "none"}}<th scope="col">Address</th>{{end}}<th scope="col">Browser</th><th scope="col">Because</th><th scope="col" class="n">Times</th>{{if .Site.HasBlocks}}<th scope="col"></th>{{end}}</tr></thead>
+<tbody>
+{{range .Now}}<tr><td>{{when .Start}}</td>{{if ne $.Addresses "none"}}<td class="address">{{or .Named .Address}}</td>{{end}}<td class="browser">{{browser .Agent}}</td><td>{{reason .Reason}}</td><td class="n" data-l="Times">{{.Count}}</td>{{if $.Site.HasBlocks}}<td class="act">{{if and .Address (ne .Address "unknown")}}<a href="/blocks?address={{.Address}}">Block</a>{{end}}</td>{{end}}</tr>
+{{end}}</tbody></table></div>
+<p class="fine">{{with .NowMore}}{{.}} more aren't shown. {{end}}These become records when the hour is over. Until then they aren't in the numbers above or in saved files.</p></div>{{end}}
 {{if .Rows}}<div class="card"><div class="wide"><table class="list tests">
 <thead><tr><th scope="col">Start (UTC)</th>{{if ne .Addresses "none"}}<th scope="col">Address</th>{{end}}<th scope="col">Browser</th>
 {{if eq .F.Kind "test"}}<th scope="col">Ended</th><th scope="col" class="n">Download<br><small>Mbps</small></th><th scope="col" class="n">Upload<br><small>Mbps</small></th><th scope="col" class="n">Ping<br><small>ms</small></th><th scope="col" class="n">Data<br><small>sent / received</small></th><th scope="col">Notes</th>
@@ -161,7 +174,7 @@ pre { margin: 0; padding: .75rem; border-radius: .5rem; background: var(--grid);
 {{end}}</tbody></table></div>
 <div class="row">{{with .Newer}}<a class="button quiet" href="{{.}}">Newer</a> {{end}}<span class="fine">Page {{.Page}} of {{.Pages}}</span>{{with .Older}} <a class="button quiet" href="{{.}}">Older</a>{{end}}</div></div>
 {{if eq .F.Kind "test"}}<p class="fine">Speeds and pings are what visitors' browsers reported. “Doesn't add up” means the reported speed needs more data than the server moved, so it may be made up. The typical values leave those out.</p>{{end}}
-{{else}}<div class="card"><p>Nothing {{if .Newer}}more {{end}}found for these days.{{if .Hint}} {{.Hint}}{{else if or .More .F.Address}} Try fewer filters or more days.{{end}}</p>{{with .Newer}}<div class="row"><a class="button quiet" href="{{.}}">Newer</a></div>{{end}}</div>{{end}}
+{{else if not .Now}}<div class="card"><p>Nothing {{if .Newer}}more {{end}}found for these days.{{if .Hint}} {{.Hint}}{{else if or .More .F.Address}} Try fewer filters or more days.{{end}}</p>{{with .Newer}}<div class="row"><a class="button quiet" href="{{.}}">Newer</a></div>{{end}}</div>{{end}}
 {{if or .Total .CanDelete}}<div class="row">{{if .Total}}<a class="button quiet" href="{{.Csv}}">Save as CSV</a> <a class="button quiet" href="{{.Jsonl}}">Save as JSON lines</a>{{end}}{{if .CanDelete}} <a class="button danger" href="/tests/delete?address={{.F.Address}}">Delete everything from {{.F.Address}}</a>{{end}}</div>{{end}}
 {{template "end"}}{{end}}
 
@@ -198,7 +211,7 @@ pre { margin: 0; padding: .75rem; border-radius: .5rem; background: var(--grid);
 {{if .Shared}}<tr><th scope="row">Connection</th><td>everything shared one, so fast speeds may read low</td></tr>{{end}}{{end}}
 <tr><th scope="row">Data sent, received</th><td>{{size .R.Sent}}, {{size .R.Received}}, over {{if .R.Sockets}}WebSockets{{else}}plain requests{{end}}</td></tr>
 <tr><th scope="row">Other tests at the time</th><td>{{if .R.Crowded}}may have slowed this one{{else}}didn't get in the way{{end}}</td></tr>{{end}}
-<tr><th scope="row">Record</th><td>{{.R.ID}}</td></tr>
+<tr><th scope="row">Record number</th><td>{{.R.ID}}</td></tr>
 </table>
 </div>
 <form class="card" method="post" action="/tests/{{.R.ID}}/note">
@@ -208,10 +221,11 @@ pre { margin: 0; padding: .75rem; border-radius: .5rem; background: var(--grid);
 {{if and .R.Address (ne .R.Address "unknown")}}<form class="card" method="post" action="/names">
 <input type="hidden" name="back" value="{{.R.ID}}">
 <div class="fields">
-<label>Address or range <input name="address" value="{{.R.Address}}" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+<label>Address or range <input name="address" value="{{.Owns}}" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
 <label>Its name; empty for none <input name="name" maxlength="40" value="{{.Named}}" autocomplete="off"></label>
 </div>
-<div class="row"><button>Save name</button></div>
+{{with .Whole}}<p class="fine">This name is for all of {{.}}. To name only this address, enter {{$.R.Address}} instead.</p>
+{{end}}<div class="row"><button>Save name</button></div>
 </form>{{end}}
 <div class="row"><a class="button danger" href="/tests/delete?id={{.R.ID}}">Delete this record</a>{{if and .Site.HasBlocks .R.Address (ne .R.Address "unknown")}} <a class="button quiet" href="/blocks?address={{.R.Address}}">Block this address</a>{{end}}</div>
 {{template "end"}}{{end}}
@@ -243,7 +257,7 @@ pre { margin: 0; padding: .75rem; border-radius: .5rem; background: var(--grid);
 <label>From <input type="date" name="from" value="{{.F.From}}"></label>
 <label>To <input type="date" name="to" value="{{.F.To}}"></label>
 {{if .F.Address}}<label>Address, range or name <input name="address" value="{{.F.Address}}"></label>{{end}}
-<label>Your time, hours ahead of UTC <input name="zone" value="{{.Zone}}" placeholder="0" autocomplete="off"></label>
+<label>Your time, hours ahead of UTC <input name="zone" value="{{.Zone}}" placeholder="{{if .TimeZone}}{{.TimeZone}}{{else}}0{{end}}" autocomplete="off"></label>
 </div>
 <div class="row"><button>Show</button></div>
 </form>
@@ -262,7 +276,7 @@ pre { margin: 0; padding: .75rem; border-radius: .5rem; background: var(--grid);
 {{end}}</tbody></table></div>
 {{if .Left}}<p class="fine">{{.Left}} more with fewer tests aren't shown.</p>{{end}}
 </section>{{end}}{{else}}<p class="card">There are no results for these days.{{with .Hint}} {{.}}{{end}}</p>{{end}}
-<p class="fine">All are typical (median) values. “Others testing” is how often other tests may have slowed these.{{if .Doubtful}} {{.Doubtful}} result{{if ne .Doubtful 1}}s{{end}} that didn't add up {{if ne .Doubtful 1}}are{{else}}is{{end}} left out.{{end}} Different people test at different hours, so a slow hour can also mean slow visitors.</p>
+<p class="fine">{{with .Local}}Hours and weekdays are in the time zone {{.}}. {{end}}All are typical (median) values. “Others testing” is how often other tests may have slowed these.{{if .Doubtful}} {{.Doubtful}} result{{if ne .Doubtful 1}}s{{end}} that didn't add up {{if ne .Doubtful 1}}are{{else}}is{{end}} left out.{{end}} Different people test at different hours, so a slow hour can also mean slow visitors.</p>
 {{template "end"}}{{end}}
 
 {{define "names"}}{{template "top" .}}
@@ -302,10 +316,25 @@ pre { margin: 0; padding: .75rem; border-radius: .5rem; background: var(--grid);
 {{define "links"}}{{template "top" .}}
 <h1>Short links</h1>
 <p>{{.Count}} of at most {{.Most}} are in use. Each is deleted after {{.Days}} day{{if ne .Days 1}}s{{end}}.</p>
-<form class="card" method="post" action="/links/delete">
+{{if ge .Count .Most}}<p class="card warn"><span><strong>There is no room for more.</strong> Visitors can't make short links until some are gone. If one day has far more than the others, you can delete that day's.</span></p>
+{{end}}<form class="card" method="post" action="/links/delete">
 <label>Short link to delete <input name="link" required autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://…/r/k7f3qw2m"></label>
 <div class="row"><button class="danger">Delete</button></div>
 <p class="fine">Whoever has the link can no longer open that result. It can't be undone.</p>
+</form>
+{{if .Made}}<div class="card"><h2>When they were made</h2><div class="wide"><table class="list">
+<thead><tr><th scope="col">Day (UTC)</th><th scope="col" class="n">Links</th><th scope="col"></th></tr></thead>
+<tbody>{{range .Made}}<tr><td>{{or .Day "Not known"}}</td><td class="n" data-l="Links">{{.Count}}</td><td class="act"><form method="post" action="/links/day"><input type="hidden" name="day" value="{{.Day}}"><button class="danger" aria-label="Delete the links {{if .Day}}of {{.Day}}{{else}}whose day isn't known{{end}}">Delete</button></form></td></tr>
+{{end}}</tbody></table></div>
+<p class="fine">Who made them isn't stored.{{range .Made}}{{if not .Day}} Links from before the server noted the day are under “Not known”.{{end}}{{end}}</p></div>{{end}}
+{{template "end"}}{{end}}
+
+{{define "linkday"}}{{template "top" .}}
+<form class="card" method="post" action="/links/day">
+<h1>Delete {{if ne .D.Count 1}}all {{end}}{{.D.Count}} short link{{if ne .D.Count 1}}s{{end}} {{if .D.Day}}made on {{.D.Day}}{{else}}whose day isn't known{{end}}?</h1>
+<p>This covers every visitor's links of that kind{{if .Today}}, also those made until you press Delete{{end}}. Whoever has one can no longer open that result. It can't be undone.</p>
+<input type="hidden" name="day" value="{{.D.Day}}"><input type="hidden" name="sure" value="yes">
+<div class="row"><button class="danger">Delete</button> <a class="button quiet" href="/links">Keep</a></div>
 </form>
 {{template "end"}}{{end}}
 

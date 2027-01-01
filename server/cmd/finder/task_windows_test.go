@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -37,7 +38,12 @@ func TestTaskKeepsOptionsWhole(t *testing.T) {
 }
 
 func TestMovesResults(t *testing.T) {
-	from, to := t.TempDir(), t.TempDir()
+	t.Setenv("AppData", t.TempDir())
+	from, to := filepath.Join(os.Getenv("AppData"), service), t.TempDir()
+	if err := takeOver(to); err != nil { // no folder yet
+		t.Fatal(err)
+	}
+	os.Mkdir(from, 0o700)
 	read := func(dir, name string) string {
 		b, _ := os.ReadFile(filepath.Join(dir, name))
 		return string(b)
@@ -47,21 +53,22 @@ func TestMovesResults(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := moveResults(from, to); err != nil {
+	if err := takeOver(to); err != nil {
 		t.Fatal(err)
 	}
 	write(from, logName, "old")
 	write(from, alertName, "secret")
 	write(from, "mine.txt", "stays")
-	if err := moveResults(from, to); err != nil {
+	if err := takeOver(to); err != nil {
 		t.Fatal(err)
 	}
 	if read(to, logName) != "old" || read(to, alertName) != "secret" || read(from, logName)+read(from, alertName) != "" || read(from, "mine.txt") != "stays" {
 		t.Error("not moved, or too much")
 	}
 	write(from, logName, "another")
-	if err := moveResults(from, to); err != nil || read(to, logName) != "old" || read(from, logName) != "another" {
-		t.Errorf("replaced results: %v", err)
+	write(from, pairName, "key") // the results there don't keep this out
+	if err := takeOver(to); err != nil || read(to, logName) != "old" || read(from, logName) != "another" || read(to, pairName) != "key" {
+		t.Errorf("replaced results, or lost a pairing: %v", err)
 	}
 }
 
@@ -105,5 +112,20 @@ func TestResultsOfAnAdministrator(t *testing.T) {
 	}
 	if err := elsewhere(); (err == nil) != elevated() {
 		t.Errorf("elsewhere: %v", err)
+	}
+}
+
+func TestReadsTheCommandAtLogin(t *testing.T) {
+	want := []string{`-site=https://example.com/?a=1&b=%20"x"`, "-tests=4", "-home"}
+	line := `"C:\Users\A B\finder.exe" background`
+	for _, o := range want {
+		line += " " + syscall.EscapeArg(o)
+	}
+	words, err := splitCommand(line)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := afterRun(words); err != nil || !slices.Equal(got, want) {
+		t.Errorf("%q, %v", got, err)
 	}
 }

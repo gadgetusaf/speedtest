@@ -44,6 +44,7 @@ const (
 	endFinished = "finished"
 	endNoResult = "no result" // it ran to the end, but the page didn't send what it found
 	endCompared = "compared"  // a single download with several, whose speeds stay on the page
+	endLongTest = "long test" // one way for a minute; its speeds stay on the page too
 	endStopped  = "stopped"
 	endFailed   = "failed"
 	endLost     = "lost" // the visitor was gone without a word
@@ -60,7 +61,7 @@ const (
 // record is one line of the log.
 type record struct {
 	V       int       `json:"v"`
-	ID      string    `json:"id"` // its own; what lets a browser use a test is never written down
+	ID      string    `json:"id"` // its own, which the page shows; what lets a browser use a test is never written down
 	Kind    string    `json:"kind"`
 	Start   time.Time `json:"start"`
 	Seconds float64   `json:"seconds"`
@@ -111,6 +112,10 @@ type testLog struct {
 	monitorCount int
 	monitorsBy   map[string]int // on monitorDay, by visitor
 	roomFrom     string         // the days before it were deleted to make room
+
+	clock clockCheck
+	again chan struct{}          // records were deleted, so look for older ones again
+	older atomic.Pointer[string] // the last day with fuller addresses than form; empty if none, nil until known
 }
 
 var logName = regexp.MustCompile(`^tests-(\d{4}-\d\d-\d\d)\.jsonl$`)
@@ -145,10 +150,13 @@ func openLog(dir string, days int, maxBytes int64, form string) (*testLog, error
 		dir: dir, days: days, maxBytes: maxBytes, form: form,
 		queue: make(chan record, logQueue), quit: make(chan struct{}), done: make(chan struct{}),
 		refused: map[refusedKey]*record{}, monitors: map[*record]struct{}{},
-		refusedHour: time.Now().UTC().Truncate(time.Hour),
+		refusedHour: time.Now().UTC().Truncate(time.Hour), clock: checkClock(dir, time.Now()), again: make(chan struct{}, 1),
 	}
 	l.expire(time.Now())
 	go l.run()
+	if form != "full" {
+		go l.watchOlder()
+	}
 	return l, nil
 }
 
@@ -214,15 +222,18 @@ func (l *testLog) close(patience time.Duration) {
 	}
 }
 
-// add hands over a record. It never waits, so a slow disk can't hold up a test.
-func (l *testLog) add(r record) {
+// add hands over a record and returns its number, or "" if there was no room for it. It never
+// waits, so a slow disk can't hold up a test. The disk may still turn the record down later.
+func (l *testLog) add(r record) string {
 	r.V, r.ID = recordVersion, rand.Text()
 	r.Start = r.Start.UTC().Truncate(time.Millisecond)
 	r.Seconds = math.Round(max(0, r.Seconds)*10) / 10
 	select {
 	case l.queue <- r:
+		return r.ID
 	default:
 		l.lost(1, errors.New("the disk is too slow"))
+		return ""
 	}
 }
 
@@ -259,6 +270,21 @@ func (l *testLog) addRefused(v visitor, reason string, now time.Time) {
 	}
 	r.Count++
 	r.Seconds = now.Sub(r.Start).Seconds()
+}
+
+// counting returns the matching refusals that aren't in a file yet, the latest first.
+func (l *testLog) counting(match func(record) bool) (rs []record) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, r := range l.refused {
+		if match(*r) {
+			rs = append(rs, *r)
+		}
+	}
+	slices.SortFunc(rs, func(a, b record) int {
+		return cmp.Or(b.Start.Compare(a.Start), strings.Compare(a.Address, b.Address), strings.Compare(a.Reason, b.Reason))
+	})
+	return rs
 }
 
 // flushRefused writes the refusals of an hour that is over, or all of them.
@@ -515,7 +541,11 @@ func (l *testLog) expire(now time.Time) {
 	} else if l.ahead.IsZero() {
 		l.ahead = now
 	}
+	odd := l.clock.odd(now)
 	for _, f := range days {
+		if odd {
+			break
+		}
 		if f.day < l.oldest(now) || f.day > latest && now.Sub(l.ahead) > 24*time.Hour {
 			if err := os.Remove(l.path(f.day)); err != nil {
 				log.Printf("a day of the test log couldn't be deleted: %v", err)
@@ -600,16 +630,18 @@ func readLines(path string, each func([]byte) (more bool, err error)) error {
 // remove deletes every record that matches, and lines that can't be read, as
 // those might match too. Each file is replaced as a whole.
 func (l *testLog) remove(match func(record) bool) (int, error) {
+	removed := 0
 	l.mu.Lock()
 	for k, r := range l.refused {
 		if match(*r) {
 			delete(l.refused, k)
+			removed++
 		}
 	}
 	l.mu.Unlock()
 	l.files.Lock()
 	defer l.files.Unlock()
-	removed := 0
+	defer l.lookAgain()
 	for _, f := range l.list() {
 		n, err := removeFrom(l.path(f.day), match)
 		if removed += n; err != nil {
@@ -617,6 +649,14 @@ func (l *testLog) remove(match func(record) bool) (int, error) {
 		}
 	}
 	return removed, nil
+}
+
+// removeOne deletes one record. Only the file of the day it began on can have it.
+func (l *testLog) removeOne(r record) (int, error) {
+	l.files.Lock()
+	defer l.files.Unlock()
+	defer l.lookAgain()
+	return removeFrom(l.path(r.Start.UTC().Format(time.DateOnly)), func(x record) bool { return x.ID == r.ID })
 }
 
 func removeFrom(path string, match func(record) bool) (removed int, err error) {
@@ -675,6 +715,82 @@ func addressForm(ip netip.Addr, form string) string {
 		return p.String()
 	}
 	return ip.String()
+}
+
+// fuller says if an address tells more than the log may keep now.
+func fuller(address, form string) bool {
+	if form == "full" || address == "" || address == "unknown" {
+		return false
+	}
+	p := readNetwork(address)
+	return form == "none" || p.IsValid() && networkOf(address) != p.String()
+}
+
+// watchOlder looks for records from before -log-addresses was set to keep less. They aren't
+// changed, as that can't be undone and the setting may be a mistake, but the owner and the
+// privacy policy must tell of them until the last one is gone. New records are never fuller.
+func (l *testLog) watchOlder() {
+	last, said := "9", false
+	for {
+		day, err := l.olderUntil(last)
+		if err == nil {
+			l.older.Store(&day)
+			if last = day; day == "" {
+				return
+			}
+			if !said {
+				said = true
+				log.Printf("warning: -log-addresses is %s, but records up to %s still have more of visitors' addresses. They stay until their time is over, and the privacy policy says so. The README says how to delete them sooner", l.form, day)
+			}
+		}
+		select {
+		case <-l.quit:
+			return
+		case <-l.again:
+		case <-time.After(time.Minute):
+		}
+	}
+}
+
+func (l *testLog) lookAgain() {
+	select {
+	case l.again <- struct{}{}:
+	default:
+	}
+}
+
+// olderUntil finds the last day, up to this one, that has fuller addresses. It doesn't decode
+// the records, as a log can be large: what a visitor sent can't hold this text unescaped.
+func (l *testLog) olderUntil(last string) (string, error) {
+	for _, day := range l.between("", last) {
+		found := false
+		if err := readLines(l.path(day), func(line []byte) (bool, error) {
+			if _, rest, ok := bytes.Cut(line, []byte(`"address":"`)); ok {
+				address, _, _ := bytes.Cut(rest, []byte(`"`))
+				found = fuller(string(address), l.form)
+			}
+			return !found, nil
+		}); err != nil {
+			return "", err
+		}
+		if found {
+			return day, nil
+		}
+	}
+	return "", nil
+}
+
+// olderDay is the last day with fuller addresses than the log keeps now, if that is known.
+func (l *testLog) olderDay() string {
+	if day := l.older.Load(); day != nil {
+		return *day
+	}
+	return ""
+}
+
+// mayHoldOlder is also true while nobody has looked yet.
+func (l *testLog) mayHoldOlder() bool {
+	return l.form != "full" && (l.older.Load() == nil || l.olderDay() != "")
 }
 
 func tidyAgent(s string) string {

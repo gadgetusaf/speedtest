@@ -3,8 +3,6 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
-	"encoding/hex"
-	"encoding/json"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -64,13 +62,18 @@ func forComputer() bool {
 	return err == nil
 }
 
-// systemDir is where an administrator's finder keeps its results, once there are any.
+// systemDir is where an administrator's finder keeps its results and settings, once there are any.
 func systemDir() string {
 	dir, err := sharedDir()
 	if err != nil || !elevated() {
 		return ""
 	}
-	if _, err := os.Stat(filepath.Join(dir, logName)); err != nil && !forComputer() {
+	for _, name := range []string{logName, pairName, alertName} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+			return dir
+		}
+	}
+	if !forComputer() {
 		return ""
 	}
 	return dir
@@ -132,26 +135,6 @@ func task(program string, args []string) []byte {
   </Actions>
 </Task>
 `, localService, safe(`"`+program+`"`), wrapped(args))
-}
-
-// wrapped hides the options from the task scheduler, which gives % and $( a meaning of its own.
-func wrapped(args []string) string {
-	b, _ := json.Marshal(args)
-	return "service " + hex.EncodeToString(b)
-}
-
-func unwrapped(args []string) (all []string, err error) {
-	if len(args) != 1 {
-		return nil, errors.New("this is for the task scheduler; use \"finder run\"")
-	}
-	b, err := hex.DecodeString(args[0])
-	if err == nil {
-		err = json.Unmarshal(b, &all)
-	}
-	if err == nil && len(all) < 2 {
-		err = errors.New("too few options")
-	}
-	return all, err
 }
 
 // serve is "finder run" without a window, which writes to a file what it would print. The first
@@ -261,36 +244,17 @@ func takeOver(dir string) error {
 	if err != nil {
 		return nil // there can't be any
 	}
-	return moveResults(filepath.Join(base, service), dir)
+	return adopt(filepath.Join(base, service), dir)
 }
 
-// moveResults copies and then deletes, because a file that is only moved keeps its old rights.
-func moveResults(from, to string) error {
-	if _, err := os.Stat(filepath.Join(from, logName)); err != nil {
-		return nil
+// taskOptionsNow is what the installed task starts the finder with; nil if there is none.
+func taskOptionsNow() (options []string, sure bool, err error) {
+	if exec.Command("schtasks", "/query", "/tn", service).Run() != nil {
+		return nil, false, nil
 	}
-	if _, err := os.Stat(filepath.Join(to, logName)); err == nil {
-		return nil // this one has its own
+	b, err := exec.Command("schtasks", "/query", "/tn", service, "/xml").Output()
+	if err != nil {
+		return nil, false, err
 	}
-	// The log comes last, so an attempt that was cut short is made again.
-	names := []string{nowName, alertName, queueName, testsName, homeName, pairName, pairStateName, logName}
-	var moved []string
-	for _, name := range names {
-		b, err := os.ReadFile(filepath.Join(from, name))
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err == nil {
-			err = replace(filepath.Join(to, name), b, 0o600)
-		}
-		if err != nil {
-			return fmt.Errorf("couldn't take over the results in %s: %w", from, err)
-		}
-		moved = append(moved, name)
-	}
-	for _, name := range moved {
-		os.Remove(filepath.Join(from, name))
-	}
-	fmt.Printf("The results so far are in %s now.\n", to)
-	return nil
+	return readTask(string(b), localService)
 }

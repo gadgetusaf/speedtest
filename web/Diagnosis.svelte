@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { GRADES, type Diagnosis, type Level } from "./diagnose.ts";
+  import { GRADES, MANY_IDLE, type Diagnosis, type Level } from "./diagnose.ts";
   import { ms } from "./format.ts";
   import { LIMITED } from "./limit.ts";
   import Mark from "./Mark.svelte";
@@ -71,7 +71,7 @@
     <li>Streaming uses Netflix's recommended speeds: 5 Mbps for 1080p and 15 for 4K.</li>
     <li>Video calls look for 4 Mbps each way, and a {pinged} under 150 ms (fair up to 300).</li>
     <li>Games look for 3 Mbps down, 1 up, and a {pinged} under 50 ms (fair up to 150).</li>
-    <li>A connection counts as unsteady when at least 1 in 20 pings spikes far above the rest.</li>
+    <li>A connection counts as unsteady when about 1 in 20 pings spikes far above the rest. Those before the download count as 20 at most, and are also judged alone: there it takes about 1 in 12, or 1 in 7 if there were fewer than {MANY_IDLE}.</li>
     <li>Ping is measured to this site's server. A game's or call's server may be nearer or farther away.</li>
   </ul>
 </details>

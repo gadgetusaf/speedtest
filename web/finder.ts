@@ -70,6 +70,10 @@ export interface SpeedTest {
   /** Done because an outage had ended. */
   after?: boolean;
   crowded?: boolean;
+  /** Someone at home asked for it, so it doesn't count for what is usual. */
+  asked?: boolean;
+  /** How the computer was connected. Older finders don't say, which is the same as unknown. */
+  how?: "cable" | "wifi" | "unknown";
   /** Mbps of the computer's network port. */
   port?: number;
 }
@@ -145,7 +149,7 @@ function cleanTest(from: unknown): SpeedTest[] {
   const { at, down, up, ping, jitter, data } = t as SpeedTest;
   const some = (key: "downPing" | "upPing" | "port", max: number) => (num(t[key], max) && t[key] > 0 ? { [key]: t[key] } : {});
   const home = t.home === "quiet" || t.home === "busy" ? t.home : "unknown";
-  return [{ at, down, up, ping, jitter, ...some("downPing", 1e5), ...some("upPing", 1e5), data, home, ...(t.low === true && { low: true }), ...(t.again === true && { again: true }), ...(t.after === true && { after: true }), ...(t.crowded === true && { crowded: true }), ...some("port", 1e6) }];
+  return [{ at, down, up, ping, jitter, ...some("downPing", 1e5), ...some("upPing", 1e5), data, home, ...(t.low === true && { low: true }), ...(t.again === true && { again: true }), ...(t.after === true && { after: true }), ...(t.crowded === true && { crowded: true }), ...(t.asked === true && { asked: true }), ...((t.how === "cable" || t.how === "wifi" || t.how === "unknown") && { how: t.how }), ...some("port", 1e6) }];
 }
 
 /** Files and storage can hold anything, so only what makes sense is copied. */
@@ -341,7 +345,8 @@ export function troubleText(f: Found, all = f): string[] {
     });
     return `In ${bad.length} of ${count(total, "hour")} ${WHAT[kind]}: ${where.join(", ")}.${part ? ` Mostly ${part.toLowerCase()}.` : ""}`;
   });
-  if (troubles(f, "lag", all).some((t) => t.place === "line" || t.place === "after" || t.place === "inside")) out.push(MAYBE_OWN);
+  // Where the router's counter told what the home used, useText says it better.
+  if (slowUse(f, all).unknown && troubles(f, "lag", all).some((t) => t.place === "line" || t.place === "after" || t.place === "inside")) out.push(MAYBE_OWN);
   return out;
 }
 
@@ -354,7 +359,7 @@ function dataText(mb: number): string {
 
 /** What the home was doing in the hours with slow pings, but for those with the trouble
  * between the finder's computer and the router. `all` is as in `troubles`. */
-function slowUse(f: Found, all: Found): { busy: number; quiet: number; known: number; unknown: number; onLine: boolean } {
+export function slowUse(f: Found, all: Found): { busy: number; quiet: number; known: number; unknown: number; onLine: boolean } {
   const s = { busy: 0, quiet: 0, known: 0, unknown: 0, onLine: true };
   const use = new Map(f.hours.map((h) => [h.at, h]));
   for (const t of troubles(f, "lag", all)) {
@@ -408,10 +413,47 @@ export function providerUse(f: Found, all = f): string {
 const mbps = (n: number) => `${speed(n)} Mbps`;
 /** The ones that were low twice in a row, 10 minutes apart. */
 export const lowTests = (f: Found) => (f.tests ?? []).filter((t) => t.low && t.again);
+/** Whether a speed is about what the computer's own port can do. The finder judges it the same way. */
+export const fillsPort = (t: SpeedTest, mbps: number) => !!t.port && mbps >= 0.8 * t.port;
+/** Those that the finder did by itself. People tend to ask for one when something feels slow. */
+export const plannedTests = (f: Found) => (f.tests ?? []).filter((t) => !t.asked);
+/** For the provider: without those over Wi-Fi, which can be slower than the line. If there are
+ * no others, `wifi` says so. */
+export function fairTests(f: Found): { found: Found; wifi: boolean; left: number } {
+  const tests = plannedTests(f);
+  const fair = tests.filter((t) => t.how !== "wifi");
+  const wifi = tests.length > 0 && !fair.length;
+  return { found: wifi ? f : { ...f, tests: (f.tests ?? []).filter((t) => t.asked || t.how !== "wifi") }, wifi, left: wifi ? 0 : tests.length - fair.length };
+}
+/** The same in words. */
+export function providerTests(f: Found): string {
+  const { found, wifi, left } = fairTests(f);
+  return [
+    testsText(found),
+    wifi && "All of them ran over Wi-Fi at home, which may have been the limit, so they aren't compared with the plan.",
+    left && `${count(left, "more test")} ran over Wi-Fi at home and ${left === 1 ? "is" : "are"} left out here.`,
+  ].filter(Boolean).join(" ");
+}
+/** What at home may be the reason for low tests, where something is known to fit. */
+function homeReason(low: SpeedTest[], usual: { down: number; up: number }): string {
+  const wifi = low.filter((t) => t.how === "wifi").length;
+  const port = low.filter((t) => {
+    const slow = [t.down < 0.8 * usual.down && t.down, t.up < 0.8 * usual.up && t.up].filter((x) => x !== false);
+    return t.how !== "wifi" && slow.length > 0 && slow.every((x) => fillsPort(t, x));
+  }).length;
+  const which = (n: number) => (n < low.length ? `${n} of them ${n === 1 ? "was" : "were"}` : n === 1 ? "It was" : "They were");
+  return [
+    wifi && `${which(wifi)} over Wi-Fi, which may be the reason.`,
+    port && `${which(port)} about as fast as the computer's network port, which may be the reason.`,
+  ].filter(Boolean).join(" ");
+}
 /** The finder's own speed tests in words. */
 export function testsText(f: Found): string {
-  const tests = f.tests ?? [];
-  if (!tests.length) return "";
+  const tests = plannedTests(f);
+  const last = tests.at(-1);
+  const asked = (f.tests ?? []).length - tests.length;
+  const more = asked ? `Someone at home asked for ${count(asked, tests.length ? "more test" : "speed test")}, which ${asked === 1 ? "doesn't" : "don't"} count as usual.` : "";
+  if (!tests.length) return more;
   const usual = (key: "down" | "up" | "ping") => median(tests.map((t) => t[key]));
   const low = lowTests(f).length;
   // As the finder does it: it takes more than five tests to know what is usual.
@@ -420,7 +462,10 @@ export function testsText(f: Found): string {
   return [
     `The finder ran ${count(tests.length, "speed test")}. Typically ${mbps(usual("down"))} down, ${mbps(usual("up"))} up and a ping of ${briefly(usual("ping"))} ms.`,
     low && `${low === 1 ? "Once" : `${low} times`} the speed was under 80% of usual, and still was 10 minutes later.`,
+    homeReason(lowTests(f), { down: usual("down"), up: usual("up") }),
     after && `After outages it tested ${count(after, "time")}, ${slow ? `and ${slow} of them ${slow === 1 ? "was" : "were"} low like that` : "and the speed was never low twice in a row"}.`,
+    last && fillsPort(last, Math.max(last.down, last.up)) && `The computer's network port runs at ${last.port} Mbps, so the line may be faster than that.`,
+    more,
   ].filter(Boolean).join(" ");
 }
 /** What may explain a test's speed. */
@@ -429,6 +474,9 @@ export const testNote = (t: SpeedTest): string => [
   { quiet: "Home was quiet", busy: "Home was using the line", unknown: "Home use unknown" }[t.home],
   t.crowded && "Others were testing",
   t.after && "After an outage",
+  t.asked && "Someone at home asked for it",
+  t.how === "wifi" && "Over Wi-Fi",
+  fillsPort(t, Math.max(t.down, t.up)) && `About as fast as the computer's port, ${t.port} Mbps`,
 ].filter(Boolean).join(". ");
 
 const SERVICES = ["Cloudflare", "Google", "Quad9"];
@@ -474,10 +522,12 @@ function speedText(all: Hour[]): { text: string; advice?: boolean } {
 /** For the report: loss and lag after the home router. */
 export function providerTroubles(f: Found, all = f): string {
   const total = measured(f).length;
+  const use = slowUse(f, all);
+  const maybeOwn = use.unknown > 0 || use.known > use.quiet; // not if the home was quiet each time
   return (["loss", "lag"] as const).flatMap((kind) => {
     const n = troubles(f, kind, all).filter((t) => t.side === "provider").length;
     if (!n) return [];
-    return [`In ${n} of ${count(total, "hour")}, ${WHAT[kind]} after the home router.${kind === "lag" ? " Heavy use at home can cause this too." : ""}`];
+    return [`In ${n} of ${count(total, "hour")}, ${WHAT[kind]} after the home router.${kind === "lag" && maybeOwn ? " Heavy use at home can cause this too." : ""}`];
   }).join(" ");
 }
 

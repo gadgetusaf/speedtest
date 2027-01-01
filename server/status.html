@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="refresh" content="15">
-<title>Status - {{.Name}}</title>
+{{if not .Still}}<meta http-equiv="refresh" content="15">
+{{end}}<title>Status - {{.Name}}</title>
 <style>
 :root {
   color-scheme: light dark;
@@ -55,9 +55,10 @@ progress::-moz-progress-bar { background: var(--download); }
 </style>
 </head>
 <body>
-<nav aria-label="Your pages"><a href="/" aria-current="page">Status</a>{{with .Owner}} <a href="{{.}}">Your other pages</a>{{end}} <a href="/metrics">Prometheus format</a></nav>
+<nav aria-label="Your pages"><a href="/{{if .Still}}?still{{end}}" aria-current="page">Status</a>{{with .Owner}} <a href="{{.}}">Your other pages</a>{{end}} <a href="/metrics">Prometheus format</a></nav>
 <main>
 <h1>{{.Name}}: status</h1>
+<p class="fine">{{with .Still}}This page stays as it was at {{.}} UTC. <a href="/">Refresh every 15 seconds</a>{{else}}This page refreshes every 15 seconds. <a href="/?still">Stop refreshing</a>{{end}}</p>
 {{if .Limit}}{{if ge .Percent 100}}<p class="notice full"><strong>Today's data limit is reached.</strong> New tests are refused until midnight UTC.</p>
 {{else if ge .Percent 80}}<p class="notice"><strong>Most of today's data limit is used.</strong> Once it is reached, new tests are refused until midnight UTC.</p>
 {{end}}{{end}}{{if .MaxTests}}{{if ge .Active .MaxTests}}<p class="notice"><strong>The server is full right now.</strong> It runs as many tests as you allow, so others have to wait.</p>
@@ -100,7 +101,15 @@ progress::-moz-progress-bar { background: var(--download); }
 <tr><th scope="row">Records lost since the restart</th><td>{{.Dropped}}</td></tr>
 </table>
 </section>
-{{end}}<p class="fine">This page refreshes every 15 seconds. Days start at midnight UTC. It holds totals only, nothing about single visitors.{{if and .Owner (not .Open)}} Your other pages need the password.{{end}}</p>
+{{end}}<section>
+<h2>Version</h2>
+<table>
+<tr><th scope="row">This version</th><td>{{.Version}}</td></tr>
+{{with .Commit}}<tr><th scope="row">Full number, for going back to it</th><td>{{.}}</td></tr>
+{{end}}<tr><th scope="row">Built with</th><td>{{.Go}}</td></tr>
+</table>
+</section>
+<p class="fine">Days start at midnight UTC. It holds totals only, nothing about single visitors.{{if and .Owner (not .Open)}} Your other pages need the password.{{end}}</p>
 </main>
 </body>
 </html>

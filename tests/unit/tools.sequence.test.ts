@@ -387,6 +387,19 @@ test("crowded: leaving tests out keeps the others in order, and the list itself 
 
 // Comparing two tests
 
+test("compare: ping under load is listed only if both tests have it", () => {
+  const busy = (down: number | null, up: number | null) => {
+    const at = (median: number | null) => (median === null ? null : { median, min: median, max: median, jitter: 1, spikes: 0, count: 20 });
+    return { ...result(100, 40, 20, 2), downloadPing: at(down), uploadPing: at(up) };
+  };
+  const extra = (a: ReturnType<typeof busy>, b: ReturnType<typeof busy>) => changes(a, b).slice(4).map((c) => [c.name, c.before, c.after, c.change, c.better]);
+  assert.deepEqual(extra(busy(300, 30), busy(25, 31)), [
+    ["Ping while downloading", "300 ms", "25 ms", "275 ms lower", true], ["Ping while uploading", "30 ms", "31 ms", "About the same", null],
+  ]);
+  assert.deepEqual(extra(busy(300, null), busy(25, 31)).map((r) => r[0]), ["Ping while downloading"]);
+  assert.deepEqual(extra(busy(300, 30), busy(null, null)), []);
+});
+
 test("compare: swapping the two tests turns every verdict around", () => {
   const [a, b] = [result(100, 40, 20, 2), result(200, 10, 50, 12)];
   const said = (from: typeof a, to: typeof a) => changes(from, to).map((c) => [c.name, c.before, c.after, c.change, c.better]);

@@ -22,12 +22,17 @@ import (
 
 // A speed test like the page's, with the same steps and numbers: engine/transfer.ts and
 // engine/stats.ts say why. Both must stay the same, or the finder's results can't be
-// compared with the page's.
+// compared with the page's. The idle pings are as in engine/ping.ts. One thing differs: to a
+// distant site the page uploads over WebSockets if it can, and this always in pieces, which
+// the page measured to read a few percent low there.
 const (
 	streams     = 5
 	warmup      = 2000 // ms
 	counted     = 8000 // ms at most
-	idlePings   = 20
+	idlePings   = 50
+	idleEvery   = 100 * time.Millisecond // from one to the next, so that a short hiccup can't decide the result
+	idleFewest  = 10                     // enough for a slow link, which would need far longer for all of them
+	idleRest    = 30 * time.Millisecond  // at least, as the page waits for its own timing
 	sampleEvery = 100 * time.Millisecond
 	stalled     = 10 * time.Second
 	cutOff      = 5 * time.Second  // without data in a download that had begun; averaged in, it would pass for a slow line
@@ -40,7 +45,7 @@ const (
 	retryPause  = 250 * time.Millisecond
 	phaseMost   = 40 * time.Second // the site ends a test after 90
 	answerMost  = 4 << 10          // bytes of any answer but a download
-	distant     = 80               // ms of ping from which on uploads take their whole time
+	distant     = 80               // ms of ping, usual or first, from which on uploads take their whole time
 
 	// What has to hold still before a direction may end early, and how still.
 	steadyFor   = 3000 // ms
@@ -70,8 +75,13 @@ type speedTest struct {
 	Again bool `json:"again,omitempty"`
 	// After means that it was done because an outage had ended, as were the ones that check it.
 	After bool `json:"after,omitempty"`
+	// Asked means that someone at home asked for it. It is never Low, and doesn't count for
+	// what is usual.
+	Asked bool `json:"asked,omitempty"`
 	// Crowded means other people's tests may have slowed this one.
 	Crowded bool `json:"crowded,omitempty"`
+	// How is how this computer was connected: "cable", "wifi" or "unknown". Older finders don't say.
+	How string `json:"how,omitempty"`
 	// Port is the speed of this computer's network port in Mbps, if the system tells.
 	Port int `json:"port,omitempty"`
 	// Counter says if the router's counter noticed the test: "ok" or "missed".
@@ -426,16 +436,22 @@ func (t *siteTest) moved(way *atomic.Int64, n int) {
 func (t *siteTest) tooMuch() bool { return t.most > 0 && t.down.Load()+t.up.Load() > t.most }
 
 func (t *siteTest) run(ctx context.Context) (r speedTest, err error) {
+	if _, _, err := t.ask(ctx, stalled); err != nil { // opens the connection, so it isn't counted
+		return r, err
+	}
+	rest(ctx, idleRest)
 	var rtts []float64
-	for i := range 1 + idlePings {
+	for begun := time.Now(); len(rtts) < idlePings; {
+		asked := time.Now()
+		if len(rtts) >= idleFewest && asked.Sub(begun) >= idlePings*idleEvery {
+			break
+		}
 		rtt, _, err := t.ask(ctx, stalled)
 		if err != nil {
 			return r, err
 		}
-		if i > 0 { // the first opens the connection
-			rtts = append(rtts, rtt)
-		}
-		rest(ctx, 30*time.Millisecond)
+		rtts = append(rtts, rtt)
+		rest(ctx, max(idleRest, idleEvery-time.Since(asked)))
 	}
 	idle, err := latencyOf(rtts)
 	if err != nil {
@@ -446,7 +462,7 @@ func (t *siteTest) run(ctx context.Context) (r speedTest, err error) {
 		return r, err
 	}
 	rest(ctx, 500*time.Millisecond) // for data still on its way
-	up, upPings, crowded, err := t.upload(ctx)
+	up, upPings, crowded, err := t.upload(ctx, idle.median)
 	if err != nil {
 		return r, err
 	}
@@ -698,8 +714,8 @@ func (t *siteTest) push(ctx context.Context, size int) (status int, err error) {
 }
 
 // upload is measured by the site: what has left here may still be in a buffer on the way.
-// Each ping brings back how much has arrived.
-func (t *siteTest) upload(ctx context.Context) (mbps float64, pings []float64, crowded bool, err error) {
+// Each ping brings back how much has arrived. `idle` is the usual ping.
+func (t *siteTest) upload(ctx context.Context, idle float64) (mbps float64, pings []float64, crowded bool, err error) {
 	first, start, err := t.ask(ctx, stalled)
 	if err != nil {
 		return 0, nil, false, err
@@ -737,7 +753,8 @@ func (t *siteTest) upload(ctx context.Context) (mbps float64, pings []float64, c
 	moved := time.Now()
 	asked, waited := clock(), first
 	// To a distant site the pieces would still be growing when the speed looks settled.
-	early := first < distant
+	// As on the page, either ping can say so: a single one may be quick by chance.
+	early := max(idle, first) < distant
 	for !enough(s, pings, early) {
 		warm := elapsed(s) >= warmup
 		rtt, next, err := t.report(ctx)

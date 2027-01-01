@@ -15,12 +15,15 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 	"unicode"
+
+	"speedtest/version"
 )
 
 const usage = `Finds out whose fault it is when the internet drops out. Leave it running on a
@@ -33,11 +36,12 @@ computer at home that is always on, preferably connected by cable.
   finder run       watch until stopped, and save what it finds
   finder report    print what it found
   finder export    write what it found to a file, to open on the speed test page
-  finder alert     set up messages about outages, or stop them with -off
+  finder alert     set up messages about outages and slow internet, or stop them with -off
   finder pair      look after this home from anywhere, on a speed test site
   finder unpair    end that, and delete this home there
   finder install   start it now, and with this computer
   finder uninstall stop it and remove it, but keep the results
+  finder version   say which version this is
 
 Options, after the command:
 `
@@ -60,6 +64,14 @@ func start(args []string) error {
 	if command == "service" { // how Windows' task scheduler starts an installed one
 		return serve(args)
 	}
+	if command == "" && len(args) > 0 && strings.HasPrefix(args[0], "-") && !slices.Contains([]string{"-h", "-help", "--help"}, args[0]) {
+		// In Docker, only the help would show, over and over.
+		name := optionName(args[0])
+		if name != args[0] {
+			name += "=..."
+		}
+		return fmt.Errorf("the command is missing before the options. To watch, put \"run\" first, such as: finder run %s", name)
+	}
 	fs := flag.NewFlagSet("finder", flag.ContinueOnError)
 	dir := fs.String("dir", "", "folder for the results (default: this user's settings folder)")
 	site := fs.String("site", "", "pair: the site to pair with. run, check, install: also watch this address, such as https://speedtest.example.com/healthz; speed tests, also those of \"home\", use the same site")
@@ -75,6 +87,7 @@ func start(args []string) error {
 	monthly := fs.Float64("monthly-gb", defaultGB, "run, install, home: the most data that speed tests may use in a month, in GB; 0 for no limit")
 	noRouter := fs.Bool("no-router", false, "run, check, install: don't ask the router how much traffic it counted")
 	homeOn := fs.Bool("home", false, "run, install: keep the page for tests inside the home open; \"finder home\" then shows its link")
+	fresh := fs.Bool("fresh", false, "install: don't keep the options that the finder was installed with before")
 	port := fs.Int("port", homePort, "home, run, install: the port for tests inside the home")
 	fs.Usage = func() {
 		fmt.Fprint(fs.Output(), usage)
@@ -147,10 +160,30 @@ func start(args []string) error {
 		if err != nil {
 			return fmt.Errorf("%w; use -dir to say where to keep the results", err)
 		}
+		// These only make sense where the results or settings are.
+		needs, what := "", ""
+		switch {
+		case command == "report" || command == "export":
+			needs, what = logName, "see them"
+		case command == "alert" && *off:
+			needs, what = alertName, "stop its alerts"
+		case command == "unpair":
+			needs, what = pairName, "unpair it"
+		case command == "pair" && *invite == "":
+			needs, what = pairName, "see its link"
+		}
+		if needs != "" && os.Getenv("FINDER_DIR") == "" {
+			if err := notHere(d, needs, leftBehind(), what); err != nil {
+				return err
+			}
+		}
 		*dir = d
 	}
 
 	switch command {
+	case "version":
+		fmt.Println("finder", version.Long())
+		return nil
 	case "check":
 		if *noRouter {
 			return check(realProber{*site}, *site != "")
@@ -174,6 +207,22 @@ func start(args []string) error {
 	case "run":
 		return run(*dir, *site, *tests, testBytes(*monthly), !*noRouter, *homeOn, *port)
 	case "install":
+		if err := allowed(); err != nil {
+			return err
+		}
+		given := false
+		fs.Visit(func(f *flag.Flag) { given = given || slices.Contains(serviceOptions, "-"+f.Name) })
+		old, loose, err := savedOptions()
+		if err != nil && !given && !*fresh {
+			return fmt.Errorf("the options that the finder was installed with can't be read: %w. Give them again, or add -fresh to install without any", err)
+		}
+		use, say := renewed(old, loose, withSite(*site, more), given, *fresh)
+		for _, line := range say {
+			fmt.Println(line)
+		}
+		if len(use) > 0 { // through the same checks as if they were typed
+			return start(append([]string{"install"}, use...))
+		}
 		if err := install(*site, more...); err != nil || !*homeOn {
 			return err
 		}
@@ -208,6 +257,8 @@ func start(args []string) error {
 			report(os.Stdout, r, *days, now)
 		}
 		fmt.Println("\n" + pairLine(*dir, time.Now()))
+		// Of this program: an installed one that watches can be older.
+		fmt.Println("Version that made this report: " + version.Text() + ".")
 		return nil
 	case "export":
 		r, err := load(*dir, time.Now())
@@ -281,6 +332,7 @@ func run(dir, site string, tests int, monthly int64, router, homeOn bool, port i
 		return err
 	}
 	defer unlock()
+	s.say("Version: %s.", version.Long())
 	s.say("Watching. Results are kept in %s", dir)
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
@@ -295,8 +347,9 @@ func run(dir, site string, tests int, monthly int64, router, homeOn bool, port i
 	}
 	sender := newPairSender(dir, site, b, s.say, rand.Float64)
 	jobs = append(jobs, sender.run)
+	told := openAlerts(dir, s.say)
 	t := &tester{
-		perDay: tests, most: monthly, dir: dir, b: b, say: s.say, save: func(r speedTest) { s.speed(r); sender.more(false) }, luck: rand.Float64, port: portSpeed,
+		perDay: tests, most: monthly, dir: dir, b: b, say: s.say, alerts: told, save: func(r speedTest) { s.speed(r); sender.more(false) }, luck: rand.Float64, how: ownConnection,
 		test: func(ctx context.Context, most int64) (speedTest, int64, int64, error) {
 			return measure(ctx, site, most, nil)
 		},
@@ -311,7 +364,7 @@ func run(dir, site string, tests int, monthly int64, router, homeOn bool, port i
 		}
 		s.say("Speed tests a day: %d, at random moments, %s.", tests, limit)
 	}
-	watchBeside(ctx, realProber{site}, pairJournal{s, sender}, openAlerts(dir, s.say), site != "", b, jobs...)
+	watchBeside(ctx, realProber{site}, pairJournal{s, sender}, told, site != "", b, jobs...)
 	return nil
 }
 
@@ -410,6 +463,11 @@ func check(p prober, hasSite bool) error {
 		over = "Over IPv4"
 	}
 	line(over, answered > 0, fmt.Sprintf("%d of %d services answer", answered, len(publicServices)), "doesn't answer")
+	if f, ok := p.(interface{ fullPackets() (lost, size int) }); ok && answered > 1 && !n.six {
+		if lost, size := f.fullPackets(); lost > 1 {
+			line("Large packets", true, fmt.Sprintf("may get lost: %d of %d services answer small pings but none of %d bytes, and nothing says that those are too long. If some sites hang or uploads stall, it may be the router, a VPN or the provider. It may also mean nothing, as some networks block large pings", lost, len(publicServices), size), "")
+		}
+	}
 	if both {
 		if has, works := x.six(true); has {
 			line("Over IPv6", works, "answers", "doesn't answer, though this computer has an address for it: the router, the provider or a VPN")
@@ -419,7 +477,12 @@ func check(p prober, hasSite bool) error {
 	}
 	line("Name lookups", p.lookup(), "work", "don't work")
 	if hasSite {
-		line("Your site", p.site(), "answers", "doesn't answer")
+		works, known := visitSite(p)
+		no := "doesn't answer"
+		if !known {
+			no = "can't be checked while name lookups don't work"
+		}
+		line("Your site", works, "answers", no)
 	}
 	return nil
 }

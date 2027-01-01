@@ -472,7 +472,7 @@ func TestRulesOptions_fndinstallRules(t *testing.T) {
 func fndinstallRulesAsk(t *testing.T, system, call string, questions any) []string {
 	t.Helper()
 	dir := t.TempDir()
-	for from, to := range map[string]string{"install.go": "install.go", "install_" + system + ".go": "system.go"} {
+	for from, to := range map[string]string{"install.go": "install.go", "options.go": "options.go", "takeover.go": "takeover.go", "install_" + system + ".go": "system.go"} {
 		b, err := os.ReadFile(from)
 		if errors.Is(err, fs.ErrNotExist) {
 			t.Skip("needs the source")
@@ -492,6 +492,7 @@ import (
 )
 
 const logName, nowName, alertName, queueName, testsName, homeName, pairName, pairStateName = "results.jsonl", "now.json", "alert.json", "alerts.json", "tests.json", "home.json", "pair.json", "pair-state.json"
+const asAdmin, defaultGB, homePort = "use sudo", 20, 7575
 
 func lock(string) (func(), error)                { return nil, errors.ErrUnsupported }
 func replace(string, []byte, os.FileMode) error { return errors.ErrUnsupported }

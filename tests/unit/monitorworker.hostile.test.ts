@@ -55,7 +55,7 @@ class World {
     class FakeSocket {
       onopen: (() => void) | null = null;
       onmessage: ((e: { data: unknown }) => void) | null = null;
-      onclose: (() => void) | null = null;
+      onclose: ((e: { code: number }) => void) | null = null;
       s: Sock;
       constructor(url: string | URL) {
         const i = world.socks.length;
@@ -73,7 +73,7 @@ class World {
         if (this.s.state === 3) return;
         this.s.state = 3;
         if (this.s.closedAt < 0) this.s.closedAt = world.t;
-        this.onclose?.();
+        this.onclose?.({ code: 1006 });
       }
       send(data: unknown) {
         // As browsers do: an error before it opens, and nothing at all after it closes.

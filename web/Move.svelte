@@ -1,8 +1,10 @@
 <script lang="ts">
   import { onDestroy, tick } from "svelte";
+  import { loadHomes } from "./homes.ts";
   import { Gate, LIFE, MoveError, newCode, readTyped, receive, send, showCode, toLink } from "./move.ts";
   import { qr } from "./qr.ts";
   import Qr from "./Qr.svelte";
+  import { site } from "./site.ts";
   import type { State } from "./tools.ts";
 
   interface Props {
@@ -28,6 +30,15 @@
     | { at: "asking"; data: string; text: string }
     | { at: "added"; undo: () => void };
   let step = $state.raw<Step>({ at: "start" });
+  /** Homes stay behind, as whoever has a home's link can delete it. Looked up at each step, as one may have been added. */
+  const homes = $derived.by(() => {
+    void step;
+    try {
+      return site.homes && loadHomes(localStorage).length > 0;
+    } catch {
+      return false;
+    }
+  });
   let message = $state("");
   let typed = $state("");
   let box = $state<HTMLDivElement>();
@@ -135,11 +146,13 @@
   });
   $effect(() => report({
     on: step.at === "waiting" ? "Waiting" : step.at === "sending" || step.at === "getting" ? "Moving" : "",
-    news: step.at === "waiting" ? testing ? "Paused while a test runs" : `For the other device, until ${step.until}` : message || "Copies everything saved here to your phone or another computer",
+    news: step.at === "waiting" ? testing ? "Paused while a test runs" : `For the other device, until ${step.until}` : message || "Copies your tests and results to your phone or another computer",
     say: message,
   }));
   onDestroy(() => stop?.abort());
 </script>
+
+{#snippet leftOut()}{#if homes}<p class="note">Your homes aren't included. Open each home's link on the other device.</p>{/if}{/snippet}
 
 <div bind:this={box} tabindex="-1">
   {#if !works}
@@ -152,6 +165,7 @@
         Copies your tests, names, plan, drop monitor sessions and problem finder results. They stay here too.
         {#if any}Start on the device that has them.{:else}There are none on this device yet, so it can only receive.{/if}
       </p>
+      {@render leftOut()}
       <p class="note">They're encrypted in this browser and pass through our server without being kept.</p>
       <div class="row">
         {#if any}<button class="quiet main" onclick={give}>Send from this device</button>{/if}
@@ -166,6 +180,7 @@
           <p>Scan this with the other device, or choose Receive there and type the code:</p>
           <p class="code">{showCode(step.code)}</p>
           {#if testing}<p>Paused while a speed test runs. The code works again when it ends.</p>{/if}
+          {@render leftOut()}
           <p class="note">Keep this page open. The code works once, until {step.until}.</p>
           <p class="note">Anyone who has it can get your tests, so use it only for your own device.</p>
           <p class="note">In the installed app on an iPhone, type the code. Scanning opens the browser instead.</p>
@@ -179,7 +194,7 @@
       </form>
     {:else if step.at === "asking"}
       <p>{step.text}</p>
-      <p class="note">Add these only if you started this yourself. Nothing that's already here changes.</p>
+      <p class="note">Add these only if you started this yourself. Nothing that's already here is replaced.</p>
       <div class="row"><button class="quiet main" onclick={accept}>Add to this device</button><button class="quiet" onclick={() => cancel("Nothing was added.")}>Don't add</button></div>
     {:else if step.at === "added"}
       <div class="row"><button class="quiet" onclick={undo}>Undo</button><button class="quiet" onclick={() => cancel()}>Done</button></div>

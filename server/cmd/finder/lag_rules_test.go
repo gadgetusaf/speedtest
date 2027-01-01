@@ -556,7 +556,7 @@ Name lookups   work
 
 func TestRulesRefusesOptions_fndlag(t *testing.T) {
 	dir := "-dir=" + t.TempDir()
-	const nothing = "Nothing recorded in this period. Start watching with: finder run\n\nThis home isn't paired with a site.\n"
+	const nothing = "Nothing recorded in this period. Start watching with: finder run\n\nThis home isn't paired with a site.\nVersion that made this report: development build.\n"
 	for _, c := range []struct{ arg, want string }{
 		{"-site=speedtest.example.com", `"speedtest.example.com" isn't a web address`},
 		{"-site=ftp://example.com/", `"ftp://example.com/" isn't a web address`},
@@ -580,7 +580,7 @@ func TestRulesRefusesOptions_fndlag(t *testing.T) {
 	}
 	// Options come after the command.
 	_, _, err := fndlagRulesPrints(t, func() error { return start([]string{dir, "report"}) })
-	if want := `unexpected argument "report"`; err == nil || err.Error() != want {
+	if want := "the command is missing before the options"; err == nil || !strings.HasPrefix(err.Error(), want) {
 		t.Errorf("option first: error %v, want %q", err, want)
 	}
 }
@@ -591,7 +591,7 @@ func TestRulesHelp_fndlag(t *testing.T) {
 		name, want string
 		args       []string
 	}{
-		{"no command", "", []string{dir}},
+		{"no command", "", nil},
 		{"unknown command", `unknown command "lagg"`, []string{"lagg", dir}},
 	} {
 		t.Run(c.name, func(t *testing.T) {

@@ -14,10 +14,41 @@ test("every setting of compose.yaml is in the README, beside its option", () => 
   const used = new Set([...compose.matchAll(/\$\{([A-Z_]+)/g)].map((m) => m[1]!));
   assert.ok(used.size > 20);
   for (const name of used) assert.equal(settings.filter((r) => names(r[0]).includes(name)).length, 1, name);
-  for (const [, option, name] of compose.matchAll(/"-([a-z-]+)=\$\{([A-Z_]+)/g)) {
+  const passed = [...compose.matchAll(/^ +- "(?:\$\{[A-Z_]+:\+)?-([a-z-]+)=(?:\$\{|\}\$\{)([A-Z_]+)/gm)];
+  assert.ok(passed.length > 20);
+  for (const [, option, name] of passed) {
     const row = settings.find((r) => names(r[0]).includes(name!))!;
     assert.equal(names(row[1])[names(row[0]).indexOf(name!)], `-${option}`, name);
   }
+});
+
+test("an older image isn't given options it doesn't know, unless they are set", () => {
+  // What the first published image knew. Don't add to these: a new option goes the other way.
+  const first = ["daily-gb", "max-tests", "tests-per-hour", "trust-proxy", "hide-busy-ping", "metrics-addr", "site-name", "accent", "operator", "contact", "hosting", "proxy-logs"];
+  const command = compose.slice(compose.indexOf("    command:"), compose.indexOf("    environment:"));
+  const lines = command.split("\n").filter((l) => l.startsWith("      - "));
+  assert.ok(lines.length > 20);
+  for (const l of lines) {
+    if (first.some((o) => l.startsWith(`      - "-${o}=`))) continue;
+    const [, name, option] = l.match(/"\$\{([A-Z_]+):\+-([a-z-]+)=/) ?? [];
+    assert.equal(l, `      - "\${${name}:+-${option}=}\${${name}:--bench=false}"`);
+  }
+  assert.match(main, /flag\.Bool\("bench", false,/);
+});
+
+test("the command that deletes old test records finds the volume itself, and shows what is left", () => {
+  const [line, ...more] = readme.split("\n").filter((l) => l.includes("rm -f /data/"));
+  assert.equal(more.length, 0);
+  assert.match(line!, /--volumes-from "\$\(docker compose ps -aq speedtest\)" alpine sh -c 'rm -f \/data\/tests-\*\.jsonl\* \/data\/names\.json\*; ls \/data'$/);
+});
+
+test("with docker run, both images have steps to update, and the finder's options come after run", () => {
+  for (const [image, name] of [["speedtest", "speedtest"], ["speedtest-finder", "finder"]]) {
+    assert.ok(readme.includes(`\n    docker pull ghcr.io/gadgetusaf/${image}\n    docker stop ${name} && docker rm ${name}\n`), image);
+  }
+  const after = [...readme.matchAll(/^ +ghcr\.io\/gadgetusaf\/speedtest-finder (.+)$/gm)].map((m) => m[1]!);
+  assert.ok(after.length > 0);
+  for (const a of after) assert.match(a, /^run -/);
 });
 
 test("the README's tables name no setting that isn't there, and every option an owner needs", () => {

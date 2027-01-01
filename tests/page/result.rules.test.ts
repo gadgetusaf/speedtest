@@ -42,7 +42,7 @@ const status = (p: Page) => p.text("section[aria-label=Test] [role=status]");
 const progress = (p: Page, phase: string, value: number, seconds = 0) =>
   p.tell("engine", { type: "progress", progress: { phase, value, t: seconds * 1000 } });
 const CHART = "section[aria-labelledby=over-time]";
-const saidBy = (p: Page) => p.eval((s) => document.querySelector<HTMLElement>(`${s} [role=status]`)?.innerText.split("\n").map((x) => x.trim()).filter(Boolean).join(" ") ?? null, CHART);
+const saidBy = (p: Page) => p.eval((s) => document.querySelector<HTMLElement>(`${s} [role=status]`)?.innerText.split("\n").map((x) => x.trim()).filter(Boolean).join(" ") || null, CHART);
 
 test("the grade, the delay and who is blamed, on both sides of every limit", async () => {
   const p = await b.page();

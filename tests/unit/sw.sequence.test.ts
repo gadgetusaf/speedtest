@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, mock, test as run } from "node:test";
 
 const ORIGIN = "https://speed.test";
-const FIXED = ["/", "/index.js", "/privacy", "/icon.svg", "/icon-192.png", "/site.webmanifest"];
+const FIXED = ["/", "/privacy", "/icon.svg", "/icon-192.png", "/site.webmanifest"];
 
 /** Something that never comes must fail its own test, not hang the whole run. */
 function test(name: string, fn: () => Promise<void>) {
@@ -17,8 +17,8 @@ type Req = { url: string; method: string; mode: string };
 /** Everything the server holds for one release of the site. */
 function release(v: string): Files {
   return {
-    "/": `<link href="/assets/index-${v}.css"><script src="/index.js"></script>${v}`,
-    "/index.js": `new Worker("/assets/worker-${v}.js")//${v}`,
+    "/": `<link href="/assets/index-${v}.css"><script src="/assets/page-${v}.js"></script>${v}`,
+    [`/assets/page-${v}.js`]: `new Worker("/assets/worker-${v}.js")//${v}`,
     "/privacy": `privacy ${v}`,
     "/icon.svg": `svg ${v}`,
     "/icon-192.png": `png ${v}`,
@@ -206,7 +206,7 @@ async function installed() {
 
 const breaks: [string, string, Reply][] = [
   ["/", "answers 503", () => new Response("", { status: 503 })],
-  ["/index.js", "breaks off halfway", cutOff],
+  ["/assets/page-v2.js", "breaks off halfway", cutOff],
   ["/privacy", "answers 404", () => new Response("", { status: 404 })],
   ["/icon.svg", "loses the network", offline],
   ["/icon-192.png", "answers 500", () => new Response("", { status: 500 })],
@@ -267,18 +267,18 @@ test("while an update is being written, going offline still opens the whole old 
   const w = await installed();
   files = release("v2");
   const g = gate();
-  store.beforePut = (p) => (p === "/index.js" ? g.passed : undefined);
+  store.beforePut = (p) => (p === "/assets/page-v2.js" ? g.passed : undefined);
   const { saved } = w.open();
   await until("the update is being written", () => store.puts.length === 8);
   await settle();
   goOffline();
   assert.equal(await body(w.get("/")), release("v1")["/"]);
-  assert.equal(await body(w.get("/index.js")), release("v1")["/index.js"]);
+  assert.equal(await body(w.get("/assets/page-v1.js")), release("v1")["/assets/page-v1.js"]);
   assert.equal(await body(w.get("/assets/index-v1.css")), "css v1");
   g.open();
   await saved;
   assert.equal(await body(w.get("/")), release("v2")["/"]);
-  assert.equal(await body(w.get("/index.js")), release("v2")["/index.js"]);
+  assert.equal(await body(w.get("/assets/page-v2.js")), release("v2")["/assets/page-v2.js"]);
 });
 
 test("a download that breaks off during the first install is repaired by the next try", async () => {
@@ -293,7 +293,7 @@ test("a download that breaks off during the first install is repaired by the nex
 test("a full disk halfway through an update is made good on the next visit", async () => {
   const w = await installed();
   files = release("v2");
-  store.beforePut = (p) => { if (p === "/index.js") throw new Error("QuotaExceededError"); };
+  store.beforePut = (p) => { if (p === "/assets/page-v2.js") throw new Error("QuotaExceededError"); };
   await w.open().saved;
   await settle();
   store.beforePut = () => {};
@@ -304,14 +304,14 @@ test("a full disk halfway through an update is made good on the next visit", asy
 test("a full disk halfway through an update leaves the old version to open offline", async () => {
   const w = await installed();
   files = release("v2");
-  store.beforePut = (p) => { if (p === "/index.js") throw new Error("QuotaExceededError"); };
+  store.beforePut = (p) => { if (p === "/assets/page-v2.js") throw new Error("QuotaExceededError"); };
   const { answer, saved } = w.open();
   assert.equal(await body(answer), release("v2")["/"]);
   await saved;
   await settle();
   goOffline();
   assert.equal(await body(w.open().answer), release("v1")["/"]);
-  assert.equal(await body(w.get("/index.js")), release("v1")["/index.js"]);
+  assert.equal(await body(w.get("/assets/page-v1.js")), release("v1")["/assets/page-v1.js"]);
   assert.deepEqual(unhandled, []);
 });
 
@@ -378,14 +378,14 @@ test("two releases written at the same moment leave one whole version, not none"
   assert.deepEqual(store.dump(), [release("v2")]);
 });
 
-test("opening an unchanged site three times checks two files each time and writes nothing", async () => {
+test("opening an unchanged site three times checks only the page each time and writes nothing", async () => {
   const w = await installed();
   for (let i = 1; i <= 3; i++) {
     asked.length = 0;
     const { answer, saved } = w.open();
     await answer;
     await saved;
-    assert.deepEqual(asked.toSorted(), ["/", "/", "/index.js"], `visit ${i}`);
+    assert.deepEqual(asked.toSorted(), ["/", "/"], `visit ${i}`);
   }
   assert.deepEqual(store.puts, []);
 });
@@ -399,9 +399,10 @@ test("a release that is taken back is taken back offline too", async () => {
   }
 });
 
-test("a release that only changes the script is saved", async () => {
+test("a release that only changes the script, and so its name, is saved", async () => {
   const w = await installed();
-  files["/index.js"] += " fixed";
+  const { "/assets/page-v1.js": script, ...rest } = files;
+  files = { ...rest, "/": files["/"]!.replace("page-v1", "page-v1b"), "/assets/page-v1b.js": `${script} fixed` };
   await w.open().saved;
   assert.deepEqual(store.dump(), [files]);
 });
@@ -580,7 +581,7 @@ test("the page is shown before saving it is done, and the worker is kept alive f
   const w = await installed();
   files = release("v2");
   const g = gate();
-  special.set("/index.js", async () => { await g.passed; return new Response(files["/index.js"]); });
+  special.set("/assets/page-v2.js", async () => { await g.passed; return new Response(files["/assets/page-v2.js"]); });
   const { answer, saved, waits } = w.open();
   assert.equal(waits, 1);
   assert.equal(await body(answer), release("v2")["/"]);

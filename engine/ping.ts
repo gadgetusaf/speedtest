@@ -1,9 +1,11 @@
 import { anySignal } from "./compat.ts";
 import { latency, usual } from "./stats.ts";
+import { StatusError } from "./session.ts";
 import type { Latency, Session } from "./types.ts";
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let count = 0;
+// The idle pings of server/cmd/finder/speed.go are a copy: change both together.
 /** For the browser to record a request's timing. */
 const RECORD_MS = 30;
 /** From one idle ping to the next. Spread over seconds, a short hiccup can't decide
@@ -29,7 +31,7 @@ export async function probe(url: string, stop?: AbortSignal, patience = PATIENCE
   performance.clearResourceTimings();
   const start = performance.now();
   const res = await fetch(url, { cache: "no-store", signal: stop ? anySignal(stop, timeout) : timeout });
-  if (!res.ok) throw new Error(`Ping failed: HTTP ${res.status}`);
+  if (!res.ok) throw new StatusError(`Ping failed: HTTP ${res.status}`);
   const body = await res.text();
   const wall = performance.now() - start;
   await sleep(RECORD_MS);
@@ -52,15 +54,18 @@ export async function report(test: string, stop?: AbortSignal, patience?: number
   }
 }
 
-export async function measurePing(o: Session, onValue: (ms: number) => void): Promise<Latency> {
+/** `heard` gets the protocol of each request, which is empty if the browser doesn't say. */
+export async function measurePing(o: Session, onValue: (ms: number) => void, heard?: (protocol: string) => void): Promise<Latency> {
   const rtts: number[] = [];
-  await report(o.test); // opens the connection, so it isn't counted
+  const first = await report(o.test); // opens the connection, so it isn't counted
+  heard?.(first.protocol);
   const begun = performance.now();
   while (rtts.length < o.pings) {
     const asked = performance.now();
     if (rtts.length >= FEWEST && asked - begun >= o.pings * EVERY_MS) break;
     // One that had to be sent again took all of that time, so a break shows as a spike.
     const answer = await report(o.test);
+    heard?.(answer.protocol);
     const rtt = answer.broken ? performance.now() - asked - RECORD_MS : answer.rtt;
     rtts.push(rtt);
     onValue(rtt);

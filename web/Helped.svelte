@@ -255,8 +255,10 @@
         <button class="main" onclick={agree}>Let them watch</button>
         <button class="quiet" onclick={close}>No, don't</button>
       </div>
-    {:else if view.at === "on"}
-      <div role="status">
+    {/if}
+    <!-- Always here, so that screen readers hear what appears in it. -->
+    <div role="status">
+      {#if view.at === "on"}
         <p class="note">{news}</p>
         {#if step}
           <p class="ask">{step.ask}{#if step.test && kept?.place === "cable" && kept.step !== "test"}{" "}Unplug the network cable first.{/if}</p>
@@ -265,7 +267,9 @@
         {/if}
         {#if testing}<p>Testing. Stay where you are.</p>
         {:else if failed}<p>{failed}</p>{/if}
-      </div>
+      {:else if view.at === "over"}<p>{view.text}</p>{/if}
+    </div>
+    {#if view.at === "on"}
       {#if testing}
         <!-- Said in words above; numbers that change all the time would talk over the call. -->
         <ol aria-hidden="true">
@@ -281,8 +285,7 @@
           {#if !testing && busy && step.test}<span class="note">Another test is running.</span>{/if}
         </div>
       {/if}
-    {:else}
-      <p role="status">{view.text}</p>
+    {:else if view.at === "over"}
       <div class="row">
         {#if view.again}<button class="main" onclick={retry}>Try again</button>{/if}
         <button class="quiet" onclick={close}>Close</button>

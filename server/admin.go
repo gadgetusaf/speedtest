@@ -48,17 +48,19 @@ var adminPages = template.Must(template.New("admin").Funcs(template.FuncMap{
 var pageNames = map[string][2]string{
 	"list": {"Tests", "tests"}, "one": {"One record", "tests"}, "delete": {"Delete?", "tests"}, "deleted": {"Deleted", "tests"},
 	"trends": {"Trends", "trends"}, "names": {"Names", "names"}, "blocks": {"Blocked addresses", "blocks"}, "links": {"Short links", "links"},
-	"homes": {"Homes", "homes"}, "home": {"Delete this home?", "homes"}, "problem": {"That didn't work", ""},
+	"linkday": {"Delete these links?", "links"},
+	"homes":   {"Homes", "homes"}, "home": {"Delete this home?", "homes"}, "problem": {"That didn't work", ""},
 }
 
 // endings explains the words for how a test ended.
 var endings = map[string]string{
 	endNoResult: "It ran to the end, but the page didn't send its result.",
 	endCompared: "It compared a single download with several. Those speeds stay on the visitor's page.",
+	endLongTest: "It tested one way for a minute, to see if the speed lasts. Its speeds stay on the visitor's page.",
 	endStopped:  "The visitor stopped it.",
 	endLost:     "The visitor's browser went away without a word.",
 	endRestart:  "The server restarted during it.",
-	endLimit:    "It was cut off: a data limit was used up, and it went on for longer than a test takes.",
+	endLimit:    "It was cut off: a data limit was used up, and it went on for longer than a usual test takes.",
 }
 
 // mood is the color of the mark beside that word.
@@ -75,7 +77,7 @@ func mood(end string) string {
 // doneTexts say that a form did its work. Only its key is in the address.
 var doneTexts = map[string]string{
 	"note": "Note saved.", "no-note": "Note deleted.", "name": "Name saved.", "no-name": "Name deleted.",
-	"block": "Blocked.", "no-block": "Unblocked.", "link": "Short link deleted.", "invite": "Unused invitations canceled.", "home": "Home deleted.",
+	"block": "Blocked.", "no-block": "Unblocked.", "link": "Short link deleted.", "links": "Short links deleted.", "invite": "Unused invitations canceled.", "home": "Home deleted.",
 }
 
 func doneText(r *http.Request) string { return doneTexts[r.URL.Query().Get("done")] }
@@ -87,7 +89,8 @@ type admin struct {
 	links    *links
 	homes    *homes
 	name     string
-	open     bool // no password; see Config.OpenAdmin
+	zone     *time.Location // for Trends; nil for UTC
+	open     bool           // no password; see Config.OpenAdmin
 	password [sha256.Size]byte
 	wrong    chan struct{} // wrong passwords being answered
 	pause    time.Duration
@@ -95,7 +98,7 @@ type admin struct {
 }
 
 func newAdmin(c Config, password string) *admin {
-	return &admin{log: c.Log, names: c.Names, blocks: c.Blocks, links: c.Links, homes: c.Homes, name: c.SiteName, open: c.OpenAdmin, password: sha256.Sum256([]byte(password)), wrong: make(chan struct{}, 5), pause: time.Second, search: make(chan struct{}, 1)}
+	return &admin{log: c.Log, names: c.Names, blocks: c.Blocks, links: c.Links, homes: c.Homes, name: c.SiteName, zone: c.Zone, open: c.OpenAdmin, password: sha256.Sum256([]byte(password)), wrong: make(chan struct{}, 5), pause: time.Second, search: make(chan struct{}, 1)}
 }
 
 // turn waits for a search that is still running. It says no if the browser has gone
@@ -123,6 +126,7 @@ func (a *admin) handler() http.Handler {
 	if a.log != nil {
 		mux.HandleFunc("GET /tests", a.list)
 		mux.HandleFunc("GET /tests/{id}", a.one)
+		mux.HandleFunc("GET /tests/find", a.findNumber)
 		mux.HandleFunc("GET /tests.csv", a.csv)
 		mux.HandleFunc("GET /tests.jsonl", a.jsonl)
 		mux.HandleFunc("GET /tests/delete", a.askDelete)
@@ -140,6 +144,7 @@ func (a *admin) handler() http.Handler {
 	if a.links != nil {
 		mux.HandleFunc("GET /links", a.listLinks)
 		mux.HandleFunc("POST /links/delete", a.endLink)
+		mux.HandleFunc("POST /links/day", a.endLinkDay)
 	}
 	if a.homes != nil {
 		mux.HandleFunc("GET /homes", a.listHomes)
@@ -244,7 +249,7 @@ type filter struct {
 }
 
 // ends are all the ways a test can end.
-var ends = []string{endFinished, endNoResult, endCompared, endStopped, endFailed, endLost, endRestart, endLimit}
+var ends = []string{endFinished, endNoResult, endCompared, endLongTest, endStopped, endFailed, endLost, endRestart, endLimit}
 
 // decimal understands 12,5 as well: many phones offer no point. 1,000 stays an error,
 // as nobody can tell what was meant.
@@ -425,7 +430,7 @@ func (a *admin) hint(f filter) string {
 	if !f.network.IsValid() {
 		return "“" + f.Address + "” isn't an address, a range or a name you gave."
 	}
-	if a.log.form == "short" {
+	if a.log.form == "short" && a.log.olderDay() == "" {
 		if kept := networkOf(f.Address); kept != f.network.String() {
 			return "This log keeps only the first part of an address. Search for " + kept + " instead."
 		}
@@ -468,6 +473,11 @@ func (a *admin) list(w http.ResponseWriter, r *http.Request) {
 	}
 	defer done()
 
+	// Before the files, so that what is written meanwhile shows twice rather than not at all.
+	var open []record
+	if f.Kind == kindRefused && page == 1 {
+		open = a.log.counting(f.match)
+	}
 	total, finished, passed := 0, 0, 0 // passed: on this page or a newer one
 	visitors := map[string]struct{}{}
 	var down, up, ping []float64
@@ -513,7 +523,15 @@ func (a *admin) list(w http.ResponseWriter, r *http.Request) {
 	for i, x := range rows {
 		shown[i] = row{x, namer(x.Address), a.names.note(x.ID)}
 	}
+	var now []row
+	for _, x := range open[:min(len(open), perPage)] {
+		now = append(now, row{record: x, Named: namer(x.Address)})
+	}
 
+	addresses := a.log.form
+	if a.log.mayHoldOlder() {
+		addresses = "older" // these can be seen and searched for too
+	}
 	link := func(path string, p int) string {
 		q := f.query()
 		if p > 1 {
@@ -523,12 +541,12 @@ func (a *admin) list(w http.ResponseWriter, r *http.Request) {
 	}
 	pages := min(max(1, (total+perPage-1)/perPage), maxPages)
 	v := map[string]any{
-		"F": f, "Hint": a.hint(f), "Counted": len(down), "Rows": shown, "Total": total, "Finished": finished, "Visitors": len(visitors), "Addresses": a.log.form,
+		"F": f, "Hint": a.hint(f), "Counted": len(down), "Rows": shown, "Total": total, "Finished": finished, "Visitors": len(visitors), "Addresses": addresses, "Form": a.log.form, "Older": a.log.olderDay(), "Kept": a.log.period(),
 		"Down": median(down), "Up": median(up), "Ping": median(ping), "Page": page,
 		"Pages": pages, "Spans": a.spans("/tests", f.query(), f, time.Now()),
 		"More": f.Browser != "" || f.End != "" || f.Slower != "", "CanDelete": f.Address != "" && len(f.named) == 0,
 		"Csv": link("/tests.csv", 1), "Jsonl": link("/tests.jsonl", 1),
-		"Ends": ends,
+		"Ends": ends, "Now": now, "NowMore": len(open) - len(now),
 	}
 	if page > 1 {
 		v["Newer"] = link("/tests", min(page-1, pages)) // not through empty pages one by one
@@ -599,6 +617,23 @@ func (a *admin) find(r *http.Request, id string) (found record, ok bool, err err
 	return found, false, err
 }
 
+var recordNumber = regexp.MustCompile(`^[A-Z2-7]{26}$`) // as rand.Text makes them
+
+// findNumber opens the record whose number a visitor passed on, however it was typed.
+func (a *admin) findNumber(w http.ResponseWriter, r *http.Request) {
+	number := strings.Map(func(c rune) rune {
+		if c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' {
+			return c
+		}
+		return -1
+	}, strings.ToUpper(r.URL.Query().Get("number")))
+	if !recordNumber.MatchString(number) {
+		a.problem(w, http.StatusBadRequest, "That isn't a record number. It has 26 letters and digits, and never a 0, 1, 8 or 9.")
+		return
+	}
+	http.Redirect(w, r, "/tests/"+number, http.StatusSeeOther)
+}
+
 func (a *admin) one(w http.ResponseWriter, r *http.Request) {
 	done, ok := a.turn(w, r)
 	if !ok {
@@ -610,7 +645,7 @@ func (a *admin) one(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		a.problem(w, http.StatusInternalServerError, "The log couldn't be read: "+err.Error())
 	case !ok:
-		a.problem(w, http.StatusNotFound, "There is no such record. It may have been deleted.")
+		a.problem(w, http.StatusNotFound, "There is no such record. It may have been deleted, as all are after "+a.log.period()+" at the latest, or the disk had no room for it.")
 	default:
 		top := 0.0
 		if x.Result != nil {
@@ -620,7 +655,13 @@ func (a *admin) one(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		a.show(w, http.StatusOK, "one", map[string]any{"R": x, "Top": top, "Doubtful": x.Doubtful(), "Named": a.names.namer()(x.Address), "Note": a.names.note(x.ID), "Done": doneText(r)})
+		// The form is about the range that has the name, or emptying it would do nothing.
+		owns, whole := x.Address, ""
+		named := rangeOf(a.names.ranges(), x.Address)
+		if named.Name != "" && named.Range != readNetwork(x.Address) {
+			owns, whole = named.Range.String(), named.Range.String()
+		}
+		a.show(w, http.StatusOK, "one", map[string]any{"R": x, "Top": top, "Doubtful": x.Doubtful(), "Named": named.Name, "Owns": owns, "Whole": whole, "Note": a.names.note(x.ID), "Done": doneText(r)})
 	}
 }
 
@@ -664,7 +705,8 @@ func (a *admin) csv(w http.ResponseWriter, r *http.Request) {
 		c := csv.NewWriter(out)
 		c.Write([]string{"id", "kind", "start_utc", "seconds", "ended", "address", "browser", "download_mbps", "upload_mbps",
 			"ping_ms", "jitter_ms", "ping_spikes", "ping_count", "ping_while_downloading_ms", "ping_while_uploading_ms",
-			"bytes_sent", "bytes_received", "websockets", "one_connection", "other_tests_running", "doubtful", "refused_because", "refused_times", "name", "note"})
+			"bytes_sent", "bytes_received", "websockets", "one_connection", "other_tests_running", "doubtful", "refused_because", "refused_times", "name", "note",
+			"ping_usual_low_ms", "ping_usual_high_ms"}) // new ones go at the end, as spreadsheets may count columns
 		namer := a.names.namer()
 		c.Flush()
 		return func(x record) error {
@@ -685,7 +727,10 @@ func (a *admin) csv(w http.ResponseWriter, r *http.Request) {
 				return ""
 			}
 			row = append(row, strconv.FormatInt(x.Sent, 10), strconv.FormatInt(x.Received, 10), yes(x.Sockets), yes(x.Result != nil && x.Result.Shared),
-				yes(x.Crowded), yes(x.Doubtful()), x.Reason, strconv.FormatInt(x.Count, 10), cell(namer(x.Address)), cell(a.names.note(x.ID)))
+				yes(x.Crowded), yes(x.Doubtful()), x.Reason, strconv.FormatInt(x.Count, 10), cell(namer(x.Address)), cell(a.names.note(x.ID)), "", "")
+			if x.Result != nil && x.Result.Ping.Low != nil {
+				copy(row[len(row)-2:], []string{num(*x.Result.Ping.Low), num(*x.Result.Ping.High)})
+			}
 			c.Write(row)
 			c.Flush()
 			return c.Error()
@@ -728,8 +773,18 @@ func (a *admin) askDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer done()
-	n := 0
-	for _, day := range a.log.between("", "9") {
+	n, days := len(a.log.counting(match)), a.log.between("", "9")
+	if id != "" {
+		_, ok, err := a.find(r, id)
+		if err != nil {
+			a.problem(w, http.StatusInternalServerError, "The log couldn't be read: "+err.Error())
+			return
+		}
+		if days = nil; ok {
+			n = 1
+		}
+	}
+	for _, day := range days {
 		if err := a.read(r, day, func(x record) bool {
 			if match(x) {
 				n++
@@ -749,9 +804,13 @@ func (a *admin) askDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *admin) delete(w http.ResponseWriter, r *http.Request) {
-	match, _, address := target(r.PostFormValue)
+	match, id, address := target(r.PostFormValue)
 	if match == nil {
 		a.problem(w, http.StatusBadRequest, "Nothing was chosen to delete.")
+		return
+	}
+	if id != "" {
+		a.deleteOne(w, r, id)
 		return
 	}
 	patient(w)
@@ -769,6 +828,30 @@ func (a *admin) delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.show(w, http.StatusOK, "deleted", map[string]any{"Count": n})
+}
+
+// deleteOne changes only the file that has the record, as going through a large log takes a while.
+func (a *admin) deleteOne(w http.ResponseWriter, r *http.Request, id string) {
+	done, ok := a.turn(w, r)
+	if !ok {
+		return
+	}
+	x, ok, err := a.find(r, id)
+	done()
+	n := 0
+	if err == nil && ok {
+		if n, err = a.log.removeOne(x); err == nil {
+			err = a.names.forget(map[string]bool{id: true}, "")
+		}
+	}
+	switch {
+	case err != nil:
+		a.problem(w, http.StatusInternalServerError, fmt.Sprintf("%d records were deleted, but not everything: %v", n, err))
+	case n == 0:
+		a.problem(w, http.StatusNotFound, "There is no such record. It may have been deleted already.")
+	default:
+		a.show(w, http.StatusOK, "deleted", map[string]any{"Count": n})
+	}
 }
 
 // back answers a form. Reloading the page it leads to doesn't send the form again.
@@ -856,7 +939,7 @@ func (a *admin) endBlock(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *admin) listLinks(w http.ResponseWriter, r *http.Request) {
-	a.show(w, http.StatusOK, "links", map[string]any{"Count": len(a.links.now()), "Most": maxLinks, "Days": a.links.days, "Done": doneText(r)})
+	a.show(w, http.StatusOK, "links", map[string]any{"Count": len(a.links.now()), "Most": maxLinks, "Days": a.links.days, "Made": a.links.perDay(), "Done": doneText(r)})
 }
 
 func (a *admin) endLink(w http.ResponseWriter, r *http.Request) {
@@ -867,6 +950,22 @@ func (a *admin) endLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.back(w, r, "/links?done=link", a.links.change(func(m map[string]link) error { delete(m, code); return nil }))
+}
+
+// endLinkDay asks first, as it can be many links of many visitors.
+func (a *admin) endLinkDay(w http.ResponseWriter, r *http.Request) {
+	day := r.PostFormValue("day")
+	days := a.links.perDay()
+	i := slices.IndexFunc(days, func(x linkDay) bool { return x.Day == day })
+	if i < 0 || !r.PostForm.Has("day") { // an empty one stands for links without a day
+		a.problem(w, http.StatusNotFound, "There are no short links of that day. They may have been deleted already.")
+		return
+	}
+	if r.PostFormValue("sure") == "" {
+		a.show(w, http.StatusOK, "linkday", map[string]any{"D": days[i], "Today": day == time.Now().UTC().Format(time.DateOnly)})
+		return
+	}
+	a.back(w, r, "/links?done=links", a.links.removeDay(day))
 }
 
 func (a *admin) listHomes(w http.ResponseWriter, r *http.Request) { a.showHomes(w, "", doneText(r)) }

@@ -19,3 +19,9 @@ func receive(s int, buf []byte, _, _ bool, _ uint32) (int, netip.Addr, error) {
 	n, from, err := syscall.Recvfrom(s, buf, 0)
 	return n, address(from), err
 }
+
+// dontSplit makes a packet that is too long for the way get lost instead of being split.
+func dontSplit(s int) error {
+	const dontFragment = 28 // IP_DONTFRAG, which Go's package doesn't have
+	return syscall.SetsockoptInt(s, syscall.IPPROTO_IP, dontFragment, 1)
+}

@@ -35,8 +35,11 @@ const (
 )
 
 // request builds a ping. The id tells our replies from other programs'.
-func request(id uint32) []byte {
-	p := make([]byte, 16)
+func request(id uint32) []byte { return longRequest(id, 16) }
+
+// longRequest is one of that many bytes, an even number.
+func longRequest(id uint32, size int) []byte {
+	p := make([]byte, size)
 	p[0] = icmpRequest
 	binary.BigEndian.PutUint32(p[4:], id)
 	copy(p[8:], "speedtst")

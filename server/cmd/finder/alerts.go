@@ -50,6 +50,7 @@ type alertQueue struct {
 	Ready []*alertEvent `json:"ready,omitempty"` // over, and to be sent
 	More  int           `json:"more,omitempty"`  // left out, as there were too many
 	Last  ms            `json:"last,omitempty"`  // when the last message was sent
+	Slow  *slowSpell    `json:"slow,omitempty"`  // older finders skip it
 }
 
 // alerts collects outages from the watcher, and sends them from a goroutine of its own,
@@ -91,6 +92,10 @@ func openAlerts(dir string, say func(string, ...any)) *alerts {
 		}
 	}
 	a.q.tidy()
+	if a.on && !a.settings.Slow {
+		a.q.Slow = nil
+	}
+	a.q.Slow = a.q.Slow.restarted()
 	// Whatever was going on, nobody was looking since.
 	for _, e := range a.q.Going {
 		a.q.hold(e)
@@ -109,6 +114,9 @@ func (q *alertQueue) tidy() {
 	}
 	for _, l := range []*[]*alertEvent{&q.Going, &q.Held, &q.Ready} {
 		*l = slices.DeleteFunc(*l, bad)
+	}
+	if !q.Slow.good() {
+		q.Slow = nil
 	}
 	q.trim()
 }
@@ -254,6 +262,16 @@ func (a *alerts) reload() {
 	if !a.on && problem == "" {
 		os.Remove(filepath.Join(a.dir, queueName))
 	}
+	if err == nil && c.Slow != a.settings.Slow {
+		if c.Slow {
+			a.say("Alerts about slow internet are on.")
+		} else {
+			a.say("Alerts about slow internet are off.")
+		}
+	}
+	if err == nil && !c.Slow {
+		a.q.Slow = nil
+	}
 	if c != a.settings {
 		a.settings, a.fails, a.nextCall = c, 0, time.Time{}
 	}
@@ -294,12 +312,18 @@ func (a *alerts) send(ctx context.Context) {
 		return
 	}
 	text, about, going := a.due(clock())
+	text, spell, over := a.withSpeed(text, clock())
 	address, more := a.settings.Address, a.q.More
 	a.mu.Unlock()
 	if text == "" {
 		return
 	}
 	err := a.visit(ctx, address, text)
+	if spell != nil {
+		a.mu.Lock()
+		a.spoke(spell, over, err == nil)
+		a.mu.Unlock()
+	}
 	if ctx.Err() != nil && err != nil {
 		return // it is saved, and sent after the restart
 	}
@@ -322,7 +346,7 @@ func (a *alerts) send(ctx context.Context) {
 	if a.on {
 		a.save()
 	}
-	a.say("Sent an outage alert.")
+	a.say("Sent an alert.")
 }
 
 // call shows a service outside that this home is online.

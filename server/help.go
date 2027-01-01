@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"crypto/sha256"
 	"crypto/subtle"
-	"encoding/binary"
 	"encoding/hex"
 	"io"
 	"maps"
@@ -69,7 +68,7 @@ const (
 	helpReplaced = 4005 // the same page connected again
 	helpLeft     = 4006 // the other person ended it
 	helpBroke    = 4007 // this page broke the rules
-	helpRestart  = 1001
+	helpRestart  = closeRestart
 	helpGone     = 1000 // it said goodbye itself, or went silent
 )
 
@@ -294,7 +293,7 @@ func (l *helpLine) write(stopping <-chan struct{}) {
 		select {
 		case <-l.over:
 			l.conn.SetWriteDeadline(time.Now().Add(time.Second))
-			l.conn.Write(binary.BigEndian.AppendUint16(frameHeader(opClose, 2), uint16(l.why)))
+			l.conn.Write(closeFrame(l.why))
 			// Closing at once could destroy that frame on its way. The browser answers it.
 			l.conn.SetReadDeadline(time.Now().Add(time.Second))
 			return
@@ -418,6 +417,12 @@ func (a *api) help(w http.ResponseWriter, r *http.Request) {
 	l := newHelpLine(conn)
 	written := make(chan struct{})
 	go func() { l.write(a.stopping); close(written) }()
+	from, _ := clientAddress(r, a.trusts(r))
+	go func() {
+		if why := a.cutOff(from, l.over); why != 0 {
+			l.end(why)
+		}
+	}()
 	defer func() {
 		l.end(helpGone)
 		<-written

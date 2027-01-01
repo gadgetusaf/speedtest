@@ -162,4 +162,21 @@ func end() error {
 // elsewhere says where results are if this user can't see them.
 func elsewhere() error { return nil }
 
+func leftBehind() string { return "" } // it runs as the user, in the user's own folder
+
+// typed is a command for the installed finder's results, as this person would type it.
+func typed(command string) string { return os.Args[0] + " " + command }
+
+// savedOptions is what the finder that is installed now was given.
+func savedOptions() (old, loose []string, err error) {
+	b, err := os.ReadFile(plistPath)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, nil
+	}
+	if err == nil {
+		old, err = plistOptions(string(b))
+	}
+	return old, nil, err
+}
+
 func background(string, string, ...string) error { return errors.ErrUnsupported }

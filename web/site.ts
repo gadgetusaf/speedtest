@@ -22,6 +22,8 @@ export const site = {
   linkDays: Number(meta("short-links")) || 0,
   /** People can look after homes here, with a problem finder in each. */
   homes: meta("homes") === "on",
+  /** The owner allows a test of one minute, which can move several GB. */
+  longTest: meta("long-test") === "on",
   /** The owner's iPhone shortcut that reads the Wi-Fi signal; empty if there is none. */
   shortcut: meta("signal-shortcut")?.match(/^https:\/\/www\.icloud\.com\/shortcuts\/[\w-]+\/?$/)?.[0] ?? "",
 };

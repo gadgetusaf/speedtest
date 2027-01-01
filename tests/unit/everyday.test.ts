@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Result } from "../../engine/index.ts";
 import { duration, everyday } from "../../web/everyday.ts";
+import { bytesNote } from "../../web/limit.ts";
 import { site } from "../../web/site.ts";
 
 const ping = { median: 10, min: 9, max: 12, jitter: 1, spikes: 0, count: 20 };
@@ -25,6 +26,21 @@ test("very slow and very fast ones", () => {
   assert.deepEqual(takes(at(1, 0)), ["9 days", "9 hours", "over a year", "not quite one"]);
   assert.deepEqual(takes(at(40_000, 40_000)), ["20 seconds", "under a second", "under a second", "over 50 screens"]);
   assert.equal(takes(at(15, 1))[3], "1 screen");
+});
+
+test("the speed as download programs show it", () => {
+  const says = (mbps: number) => bytesNote("this", mbps).replace("Download programs often count in megabytes. There, this reads ", "");
+  for (const [mbps, text] of [
+    [300, "about 38 MB/s."], [8, "about 1.0 MB/s."], [37.6, "about 4.7 MB/s."], [79.6, "about 10 MB/s."], [9000, "about 1,125 MB/s."],
+    [7.9, "about 990 KB/s."], [1, "about 130 KB/s."], [0.1, "about 10 KB/s."], [0.09, ""], [0, ""],
+  ] as const) assert.equal(says(mbps), text, `${mbps} Mbps`);
+  site.limits.download = 300;
+  try {
+    assert.equal(says(300), "at least 37 MB/s.", "never more than was measured");
+    assert.equal(says(200), "about 25 MB/s.");
+  } finally {
+    site.limits.download = 0;
+  }
 });
 
 test("where this site's server was the limit, the times are the most it can take", () => {

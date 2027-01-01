@@ -706,8 +706,8 @@ func TestPairCommands(t *testing.T) {
 		t.Error(out, err)
 	}
 	fails(pairCommand{site: "https://other.example", invite: "x"}, "finder unpair", true)
-	if len(*all) != n {
-		t.Error("asks although it is paired")
+	if len(*all) != n+1 || (*all)[n].path != "/api/home/alive" {
+		t.Error("with an invitation it asks once if the home is still there, and only then")
 	}
 
 	unpair := func(force bool) (string, error) {
@@ -1024,5 +1024,73 @@ func TestUnpairLeavesNoKey(t *testing.T) {
 	}
 	if files, _ := os.ReadDir(dir); len(files) != 0 {
 		t.Errorf("left: %v", files)
+	}
+}
+
+// Someone with the link deleted the home on the site, and its owner sends a new invitation.
+func TestPairAgainAfterTheHomeWasDeleted(t *testing.T) {
+	dir := t.TempDir()
+	gone, register := "no such home\n", 201
+	var registered []string
+	site, all := pretend(t, func(w http.ResponseWriter, r *http.Request) {
+		id := r.Header.Get("X-Home")
+		switch {
+		case r.Method == "POST":
+			w.WriteHeader(register)
+			if register == 201 {
+				registered = append(registered, id)
+			} else {
+				io.WriteString(w, `{"reason":"invite"}`)
+			}
+		case slices.Contains(registered, id):
+			io.WriteString(w, `{"now":5}`)
+		default:
+			w.WriteHeader(404)
+			io.WriteString(w, gone)
+		}
+	})
+	old := pairing{Site: site.URL, Key: vectorHomeKey, Write: strings.Repeat("5e", 32), Name: "Cabin"}
+	old.save(dir)
+	k, _ := old.keys()
+	pair := func(invite string) (string, error) {
+		var out bytes.Buffer
+		err := (pairCommand{dir: dir, invite: invite, out: &out}).pair(t.Context())
+		return out.String(), err
+	}
+
+	// Without an invitation, what the running finder found out comes before the link.
+	pairState{Home: k.id, Trouble: "the site doesn't know this home"}.save(dir)
+	out, err := pair("")
+	if trouble, link := strings.Index(out, "doesn't know this home"), strings.Index(out, "#home="); err != nil || trouble < 0 || link < trouble || len(*all) != 0 {
+		t.Errorf("%v\n%s", err, out)
+	}
+	pairState{Home: "another", Trouble: "x-trouble"}.save(dir)
+	if out, _ := pair(""); strings.Contains(out, "x-trouble") {
+		t.Error("another home's trouble")
+	}
+
+	// A proxy's 404 isn't the site's.
+	gone = "<html>404"
+	if out, err := pair("new"); err != nil || !strings.Contains(out, "isn't certain") || len(registered) != 0 {
+		t.Errorf("%v\n%s", err, out)
+	}
+	gone = "no such home\n"
+	// An invitation that isn't valid changes nothing.
+	register = 403
+	if _, err := pair("bad"); !errors.Is(err, errInvitation) {
+		t.Error(err)
+	}
+	if p, err := loadPairing(dir); err != nil || p != old {
+		t.Errorf("the old pairing is lost: %+v, %v", p, err)
+	}
+	register = 201
+	out, err = pair("new")
+	p, _ := loadPairing(dir)
+	if err != nil || p.Key == old.Key || p.Write == old.Write || p.Name != "Cabin" || p.Site != old.Site || p.Invite != "" || len(registered) != 1 ||
+		!strings.Contains(out, "was deleted on") || !strings.Contains(out, p.Key) || strings.Contains(out, old.Key) {
+		t.Errorf("%+v, %v\n%s", p, err, out)
+	}
+	if out, err := pair("another"); err != nil || !strings.Contains(out, "wasn't used.\n") || len(registered) != 1 {
+		t.Errorf("once it is there: %v\n%s", err, out)
 	}
 }

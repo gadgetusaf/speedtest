@@ -52,12 +52,13 @@
       {#if h.count}<path class={{ thin: thin(h.count), dim: hover !== null && hover !== h.hour }} d={shape(h.hour, h.download)} />{/if}
     {/each}
   </svg>
-  {#if at}
-    <div class="tip" role="status" bind:offsetWidth={tip} style:left="{Math.max(tip / 2 + 1, Math.min(width - tip / 2 - 1, x(at.hour)))}px">
+  <!-- Always here, so that screen readers hear what appears in it. -->
+  <div class={{ tip: at }} role="status" bind:offsetWidth={tip} style:left="{Math.max(tip / 2 + 1, Math.min(width - tip / 2 - 1, x(at?.hour ?? 0)))}px">
+    {#if at}
       <span>{hourName(at.hour)} to {hourName((at.hour + 1) % 24)}</span>
       {#if at.count}<span><b>{speed(at.download)}</b> Mbps, {tests(at.count)}</span>{:else}<span>No tests</span>{/if}
-    </div>
-  {/if}
+    {/if}
+  </div>
 </div>
 {#if table}
   <details>
@@ -76,7 +77,7 @@
 <style>
   .title { font-size: 0.875rem; color: var(--ink-2); margin-top: 0.75rem; }
   .plot { position: relative; margin-top: 0.5rem; min-width: 0; }
-  svg { display: block; width: 100%; touch-action: pan-y; }
+  svg { display: block; width: 100%; touch-action: pan-y pinch-zoom; }
   text { fill: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
   .ytick { text-anchor: end; }
   .grid { stroke: var(--grid); }

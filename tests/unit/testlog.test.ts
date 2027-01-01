@@ -39,12 +39,56 @@ test("the result goes to the log, which ends the test", async () => {
   assert.deepEqual(JSON.parse(calls[0]!.body!), { ...result, downloadCurve: [90], uploadCurve: [] });
 });
 
-for (const [name, answer] of [["was turned off", () => new Response("", { status: 404 })], ["can't be reached", () => Promise.reject(new TypeError("no"))]] as const)
-  test(`the test still ends if the log ${name}`, async () => {
+const NUMBER = "ABCDEFGHIJKLMNOPQRSTUVWX27";
+for (const [name, answer, want] of [
+  ["says the record's number, it is passed on", () => Response.json({ record: NUMBER }), NUMBER],
+  ["is an older one, there is none", () => new Response(null, { status: 204 }), null],
+  ["is hidden by a page of something in between, there is none", () => new Response("<html>", { status: 200 }), null],
+  ["says something else, there is none", () => Response.json({ record: "<b>" }), null],
+  ["has no log any more, there is none", () => Response.json({ record: NUMBER }, { status: 404 }), null],
+  ["can't be reached, there is none", () => Promise.reject(new TypeError("no")), null],
+] as const)
+  test(`if the server ${name}`, async () => {
+    asked(answer);
+    assert.equal(await logTest("http://x/api/test/1", result, new Curve(), new Curve()), want);
+  });
+
+test("the page hears of the number after the result", async () => {
+  let answer!: (r: Response) => void;
+  globalThis.fetch = (() => new Promise((ok) => (answer = ok))) as typeof fetch;
+  const r = run(true);
+  r.tell({ type: "opened", test: "http://x/api/test/1" });
+  r.tell({ type: "done", result, curves: { down: { points: [] }, up: { points: [] } } });
+  assert.equal(await r.done, "done");
+  assert.deepEqual(r.numbers, []);
+  answer(Response.json({ record: NUMBER }));
+  await new Promise((ok) => setTimeout(ok, 20));
+  assert.deepEqual(r.numbers, [NUMBER]);
+});
+
+for (const [name, answer, want] of [
+  ["was turned off, the test still ends", () => new Response("", { status: 404 }), ["POST", "DELETE"]],
+  // Ending it then could overtake the result, and log the test without one.
+  ["can't be reached, it is tried once more and left alone", () => Promise.reject(new TypeError("no")), ["POST", "POST"]],
+  ["doesn't answer in time, the test is left alone", () => Promise.reject(new DOMException("late", "TimeoutError")), ["POST"]],
+] as const)
+  test(`if the log ${name}`, async () => {
     const calls = asked(answer);
     await logTest("http://x/api/test/1", result, new Curve(), new Curve());
-    assert.deepEqual(calls.map((c) => c.method), ["POST", "DELETE"]);
+    assert.deepEqual(calls.map((c) => c.method), want);
   });
+
+test("the page has the result before the log answers, and a later stop changes nothing", async () => {
+  const sent: RequestInit[] = [];
+  globalThis.fetch = ((_: string, o: RequestInit) => (sent.push(o), new Promise(() => {}))) as typeof fetch;
+  const r = run(true);
+  r.tell({ type: "opened", test: "http://x/api/test/1" });
+  r.tell({ type: "done", result, curves: { down: { points: [90] }, up: { points: [] } } });
+  assert.equal(await r.done, "done");
+  r.stop.abort();
+  assert.deepEqual(sent.map((o) => [o.method, o.keepalive]), [["POST", true]]);
+  assert.deepEqual(JSON.parse(sent[0]!.body as string), { ...result, downloadCurve: [90], uploadCurve: [] });
+});
 
 /** Runs a test with a worker that says what it is told to. */
 function run(log: boolean) {
@@ -52,8 +96,9 @@ function run(log: boolean) {
   globalThis.location = { origin: "http://x" } as Location;
   globalThis.Worker = class { ended = false; onmessage = () => {}; constructor() { worker = this; } postMessage() {} terminate() { this.ended = true; } } as unknown as typeof Worker;
   const stop = new AbortController();
-  const done = runSpeedTest({ log, signal: stop.signal }).then(() => "done", () => "failed");
-  return { stop, done, tell: (data: object) => worker.onmessage({ data }) };
+  const numbers: string[] = [];
+  const done = runSpeedTest({ log, signal: stop.signal, onRecord: (n) => numbers.push(n) }).then(() => "done", () => "failed");
+  return { stop, done, numbers, tell: (data: object) => worker.onmessage({ data }) };
 }
 
 test("the log hears of a stopped and a failed test, and of no other", async () => {

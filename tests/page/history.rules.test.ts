@@ -125,6 +125,8 @@ test("a site that hides busy ping shows neither it nor the grade, in both tables
     [["Typical result", "Down Mbps", "Up Mbps", "Tests"], ["Desk", "480", "41.0", "1"], ["Attic", "90.0", "41.0", "1"]],
     [["Test", "Down Mbps", "Up Mbps", "Ping ms", "Delete"], ["Jun 15, 2026, 9:30 AM Desk", "480", "41.0", "12", ""], ["Jun 15, 2026, 8:30 AM Attic", "90.0", "41.0", "12", ""]],
   ]);
+  await p.click("Compare two tests", LIST);
+  assert.deepEqual((await tables(p, COMPARE))[0]!.slice(1).map((r) => r[0]), ["Download", "Upload", "Ping", "Jitter"]);
   await p.close();
 });
 
@@ -232,19 +234,19 @@ test("Undo moves focus to the newest row if the test it brings back is further d
   await p.close();
 });
 
-test("restoring and deleting replace each other's message, and restoring ends Undo", async () => {
+test("restoring and deleting replace each other's message, and the latest can be undone", async () => {
   const p = await list([entry(at(0))]);
   const backup = (entries: Entry[]) => JSON.stringify({ app: "speedtest", version: 1, tests: entries.map((e) => encode(e, true)) });
   const restore = (entries: Entry[]) => p.upload(`${LIST} input[type=file]`, backup(entries));
   await restore(many(2));
-  assert.equal(await said(p), "Added 1 test. 1 test is already here.");
+  assert.equal(await said(p), "Added 1 test. 1 test is already here. Undo");
   await restore(many(4));
-  assert.equal(await said(p), "Added 2 tests. 2 tests are already here.");
+  assert.equal(await said(p), "Added 2 tests. 2 tests are already here. Undo");
   assert.equal(await p.eval((l) => document.querySelector<HTMLInputElement>(`${l} input[type=file]`)!.files!.length, LIST), 0, "the same file can be picked again");
   await drop(p, day("9:30 AM"));
   assert.equal(await said(p), "Deleted 1 test. Undo");
   await restore(many(4));
-  assert.equal(await said(p), "Added 1 test. 3 tests are already here.");
+  assert.equal(await said(p), "Added 1 test. 3 tests are already here. Undo");
   assert.deepEqual(await times(p), many(4).map((e) => e.at));
   await p.close();
 });
@@ -279,7 +281,7 @@ test("a file is read up to the size limit and not a byte over, and one that can'
   assert.equal(await restore(1000), "That file couldn't be opened. Nothing was changed.");
   assert.deepEqual(await times(p), [at(0)]);
   await p.eval(() => { File.prototype.text = (window as any).__text; });
-  assert.equal(await restore(MAX_FILE), "Added 1 test.");
+  assert.equal(await restore(MAX_FILE), "Added 1 test. Undo");
   assert.deepEqual(await times(p), [at(0), at(1)]);
   await p.close();
 });
@@ -296,8 +298,8 @@ test("the CSV and the backup hold every test, not just the rows shown, in files 
   assert.deepEqual([csv.name, csv.type], ["speed-tests-2027-01-10-0505.csv", "text/csv"]);
   const lines = csv.text.trimEnd().split("\r\n");
   assert.deepEqual(lines.slice(1).map((l: string) => l.split(",")[0]), all.map((e) => new Date(e.at).toISOString()));
-  assert.ok(lines[12].endsWith(',"Attic",yes'), lines[12]);
-  assert.ok(lines[1].endsWith(",,"), lines[1]);
+  assert.ok(/,"Attic",yes,,,\d{4}-\d\d-\d\d \d\d:\d\d:\d\d,UTC\+09:00$/.test(lines[12]), lines[12]);
+  assert.ok(/,,,,,[\d-]+ [\d:]+,UTC\+09:00$/.test(lines[1]), lines[1]);
   assert.deepEqual([backup.name, backup.type], ["speed-tests-backup-2027-01-10-0505.json", "application/json"]);
   const { tests, crowded } = JSON.parse(backup.text);
   assert.deepEqual([tests, crowded], [JSON.parse(history(all)), [at(11)]]);
@@ -322,6 +324,8 @@ test("comparing starts with the two newest, and says better or worse in words to
     ["Upload", "40.0 Mbps", "20.0 Mbps", "Worse: 50% slower"],
     ["Ping", "20 ms", "30 ms", "Worse: 10 ms higher"],
     ["Jitter", "9.0 ms", "1.0 ms", "Better: 8.0 ms lower"],
+    ["Ping while downloading", "20 ms", "20 ms", "About the same"],
+    ["Ping while uploading", "25 ms", "25 ms", "About the same"],
   ]);
   assert.match(await p.text(COMPARE), /Two single tests can differ by luck\./);
   await p.close();
@@ -335,7 +339,7 @@ async function change(pairs: (readonly [was: Entry["result"], is: Entry["result"
   for (const i of pairs.keys()) {
     await pick(p, "After", at(2 * i));
     await pick(p, "Before", at(2 * i + 1));
-    all.push((await tables(p, COMPARE))[0]!.slice(1).map((r) => r[3]!.replace(/^[▲▼] ?(Better|Worse):/, "").trim()));
+    all.push((await tables(p, COMPARE))[0]!.slice(1, 5).map((r) => r[3]!.replace(/^[▲▼] ?(Better|Worse):/, "").trim()));
   }
   await p.close();
   return all;

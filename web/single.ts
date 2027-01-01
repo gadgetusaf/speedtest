@@ -1,6 +1,6 @@
 import type { Single } from "../engine/index.ts";
 import { speed } from "./format.ts";
-import { atLimit, least, LIMITED } from "./limit.ts";
+import { atLimit, bytesNote, least, LIMITED } from "./limit.ts";
 
 // One big download against many at once. Games, consoles and some download pages
 // use one connection, and get less than a speed test shows.
@@ -31,13 +31,15 @@ export function singleVerdict(found: Single | null): { headline: string; notes: 
     notes: [`One download alone got ${speed(first)} Mbps, then several together ${speed(all)}, then one alone ${speed(again)}. Pause other downloads and streams, then try again.`],
   };
   const numbers = `All together ${least(all, "download")} Mbps, one download alone ${least(one, "download")}.`;
+  const bytes = [bytesNote("one download alone", one)].filter(Boolean);
   if (share >= SAME) return atLimit(all, "download")
-    ? { headline: "Both reached about all this site's server can deliver, so this can't tell them apart.", notes: [numbers] }
-    : { headline: "One download alone is about as fast as several at once.", notes: [numbers] };
+    ? { headline: "Both reached about all this site's server can deliver, so this can't tell them apart.", notes: [numbers, ...bytes] }
+    : { headline: "One download alone is about as fast as several at once.", notes: [numbers, ...bytes] };
   return {
     headline: numbers,
     notes: [
       "Games, consoles and some download pages use one connection, so expect about the lower number there. Programs that open several connections can reach the higher one.",
+      ...bytes,
       "The cause can be the distance to the server, this site's server or something in front of it. So this doesn't show that anyone slows your downloads on purpose, and another site may do better.",
       ...(atLimit(all, "download") ? [LIMITED] : []),
     ],

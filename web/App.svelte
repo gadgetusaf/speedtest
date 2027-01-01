@@ -1,23 +1,21 @@
 <script lang="ts">
-  import { type Snippet, tick, untrack } from "svelte";
-  import { answer, assumesHome, halfAnswer, type Link, linkOf, loadHome, saveHome } from "./answer.ts";
+  import { onMount, tick, untrack } from "svelte";
+  import { answer, assumesHome, failText, halfAnswer, type Link, linkOf, loadHome, saveHome } from "./answer.ts";
   import Answer from "./Answer.svelte";
   import { keepAwake } from "./awake.ts";
   import { fromHash as fromHomeTest, type FromHome, toHash as homeTestHash } from "./home/back.ts";
   import { numbers as homeNumbers, verdict as homeVerdict } from "./home/verdict.ts";
   import Layer from "./Layer.svelte";
   import Mark from "./Mark.svelte";
-  import { type Half, type Latency, LoadError, type Phase, RefusedError, runSingle, runSpeedTest, type Single, type SingleStep, UploadError } from "../engine/index.ts";
-  import { combine, restore, restoredText, type Saved, takeBack, toBackup } from "./backup.ts";
+  import { type Half, type Latency, type Phase, runSingle, runSpeedTest, type Single, type SingleStep, UploadError } from "../engine/index.ts";
+  import type { Saved } from "./backup.ts";
+  import { helpFrom, homeFrom, HOMES_KEY, moveFrom, WALK_KEY } from "./codes.ts";
   import { askText, type DataUse, loadData, movedGB, saveData, tooMuch } from "./data.ts";
   import { type Device, fromHash as deviceFrom } from "./device.ts";
-  import DeviceCheck from "./DeviceCheck.svelte";
   import DataForm from "./DataForm.svelte";
-  import Finder from "./Finder.svelte";
   import { type Found, loadFound, merge, packFound, saveFound } from "./finder.ts";
   import { hearTests, tellTest, testsElsewhere } from "./tabs.ts";
   import { type Crowded, loadCrowded, type MarkName, saveCrowded, type Unsure } from "./crowded.ts";
-  import Guide from "./Guide.svelte";
   import type { Go } from "./guide.ts";
   import Gauge from "./Gauge.svelte";
   import Score from "./Score.svelte";
@@ -26,35 +24,26 @@
   import Diagnosis from "./Diagnosis.svelte";
   import { diagnose, fair } from "./diagnose.ts";
   import { atLimit, least, LIMITED } from "./limit.ts";
-  import { dateTime, ms, refusalText, speed, usualRange } from "./format.ts";
-  import Help from "./Help.svelte";
-  import { fromLink as helpFrom } from "./help.ts";
-  import { fromLink as homeFrom, HOMES_KEY } from "./homes.ts";
-  import Homes from "./Homes.svelte";
-  import Helped from "./Helped.svelte";
-  import History from "./History.svelte";
-  import Insights from "./Insights.svelte";
+  import { dateTime, ms, speed, usualRange } from "./format.ts";
   import { loadWatches, saveWatches, type Watch } from "./drops.ts";
-  import Monitor from "./Monitor.svelte";
-  import { fromLink } from "./move.ts";
-  import Move from "./Move.svelte";
+  import { type Later, loadTools } from "./load.ts";
   import NameTest from "./NameTest.svelte";
   import { cleanPlan, loadPlan, NO_PLAN, type Plan, planText, savePlan } from "./plan.ts";
+  import { loadNumbers, type Numbers, numbersOf, saveNumbers } from "./number.ts";
   import PlanForm from "./PlanForm.svelte";
+  import RecordNumber from "./RecordNumber.svelte";
   import { compare, encode, type Entry, fromHash, load, rebase, save, settle, tidyName, toHash } from "./record.ts";
-  import { testGB } from "./repeat.ts";
-  import Repeat from "./Repeat.svelte";
+  import { type Missed, missed, testGB } from "./repeat.ts";
   import { logNotice, site } from "./site.ts";
   import Share from "./Share.svelte";
   import { fromHash as signalFrom, type Signal } from "./signal.ts";
   import SingleCheck from "./Single.svelte";
   import { singleGB } from "./single.ts";
-  import ToolRow from "./Tool.svelte";
-  import { finderNews, historyNews, type Layer as LayerId, loadLayers, loadOpen, saveLayer, saveOpen, type State, timesNews, type Tool, TOOLS } from "./tools.ts";
-  import { WALK_KEY } from "./walk.ts";
+  import { historyNews, type Layer as LayerId, loadLayers, loadOpen, saveLayer, saveOpen, type State, type Tool, TOOLS } from "./tools.ts";
   import { type KeptCheck, loadKept, saveKept } from "./wifi.ts";
-  import WifiCheck from "./WifiCheck.svelte";
-  import WifiWalk from "./WifiWalk.svelte";
+
+  /** `onsettled` runs once the tools are here, or couldn't be had. */
+  let { onsettled }: { onsettled?: () => void } = $props();
 
   const WARMUP = 2;
   const DURATION = 8;
@@ -75,6 +64,7 @@
   const readHistory = () => stored(() => load(localStorage), []);
   const MARKS: MarkName[] = ["crowded", "hidden", "shared"];
   const readMarks = (es: Entry[], name: MarkName): Crowded => stored(() => loadCrowded(localStorage, es, name), new Set<number>());
+  const readNumbers = () => stored(() => loadNumbers(localStorage), new Map<number, string>());
   const readPlan = () => stored(() => loadPlan(localStorage), NO_PLAN);
   const readWatches = () => stored(() => loadWatches(localStorage), []);
   const readFound = () => stored(() => loadFound(localStorage), null);
@@ -109,6 +99,8 @@
   let marks = $state.raw<Record<MarkName, Crowded>>({ crowded: new Set(disk.marks.crowded), hidden: new Set(disk.marks.hidden), shared: new Set(disk.marks.shared) });
   const crowded = $derived(marks.crowded);
   const unsure: Unsure = $derived({ hidden: marks.hidden, shared: marks.shared });
+  /** Of the records that the site's log has of these tests. */
+  let numbers = $state.raw<Numbers>(readNumbers());
   let saveFailed = $state(false);
   let message = $state("");
   let live = $state({ ping: 0, download: 0, upload: 0 });
@@ -127,6 +119,8 @@
   let singleStep = $state<SingleStep["step"] | 0 | null>(null);
   let singleNow = $state(0);
   let singleProblem = $state("");
+  /** A tool has the connection for a run of its own. */
+  let borrowed = $state(false);
   let plan = $state.raw(disk.plan);
   let repeating = $state(false);
   let data = $state.raw(readData(loadData({ getItem: () => null })));
@@ -158,12 +152,56 @@
 
   const running = $derived(phase !== null);
   /** Something fills the connection. */
-  const filling = $derived(running || singleStep !== null);
+  const filling = $derived(running || singleStep !== null || borrowed);
   /** Another tab tests. Both at once would share the line, and over plain HTTP a browser
    * has too few connections for two, so neither would finish. */
   let elsewhere = false;
   $effect(() => hearTests((on) => (elsewhere = on)));
   $effect(() => (filling ? tellTest() : undefined));
+
+  /** The tools come after the page itself: most visitors only want the test, and a slow line would
+   * keep them waiting for it. At once if they will be seen right away. */
+  let later = $state.raw<Later | null>(null);
+  /** What to offer, if they couldn't be loaded. */
+  let lacking = $state<"again" | "reload" | null>(null);
+  let painted = $state(false);
+  let loading: Promise<void> | null = null;
+  const coded = $derived([incoming, watcher, home, other, signal].some((c) => c !== undefined));
+  onMount(() => {
+    // Hidden pages aren't painted, but may be looking after something.
+    const limit = setTimeout(() => (painted = true), 1000);
+    const frame = requestAnimationFrame(() => setTimeout(() => (painted = true)));
+    return () => { clearTimeout(limit); cancelAnimationFrame(frame); };
+  });
+  // Never during a test, which it would slow down.
+  $effect(() => {
+    if (later || lacking || filling || !(painted || layers.tools || coded)) return;
+    untrack(() => { loading ??= getTools(); });
+  });
+  async function getTools() {
+    const got = await loadTools();
+    loading = null;
+    if (typeof got === "object") later = got;
+    else {
+      lacking = got;
+      if (coded) layers.tools = true; // or whoever opened that link would see nothing happen
+    }
+    onsettled?.();
+  }
+  /** How long a test waits for the tools, if it is started while they load. */
+  const PATIENCE = 5000;
+  let readying = $state(false);
+  async function ready(signal: AbortSignal) {
+    if (!loading) return;
+    readying = true;
+    await Promise.race([loading, new Promise<void>((done) => {
+      setTimeout(done, PATIENCE);
+      signal.addEventListener("abort", () => done(), { once: true });
+    })]);
+    readying = false;
+    signal.throwIfAborted();
+  }
+
   const ELSEWHERE = "Another tab is running a speed test. Wait until it's done, then try again.";
   const shown = $derived(running ? null : (linked ?? latest));
   const result = $derived(shown?.result ?? null);
@@ -206,10 +244,12 @@
     : "That link doesn't contain a readable result. It may have been cut off.",
   );
   const status = $derived(
-    phase === "ping" ? "Measuring ping…"
+    readying ? "Getting ready…"
+    : phase === "ping" ? "Measuring ping…"
     : phase === "download" ? "Testing download…"
     : phase === "upload" ? "Testing upload…"
     : diagnosis ? diagnosis.headline
+    : borrowed ? "A tool below is testing your connection."
     : broken || message || (online ? "Takes 15 to 30 seconds." : `You're offline, so tests can't run.${history.length ? " Your saved tests are below." : ""}`),
   );
   const gauge = $derived(
@@ -225,7 +265,7 @@
   }
   /** The code works once, so it shouldn't stay in the address. */
   function takeCode() {
-    const code = fromLink(location.hash);
+    const code = moveFrom(location.hash);
     if (code !== undefined) window.history.replaceState(null, "", location.pathname + location.search);
     return code;
   }
@@ -288,18 +328,38 @@
     layers.tools = open[tool] = true;
     stored(() => sessionStorage.setItem(LED, "1"), undefined);
   }
+  /** The tool to go to once the tools are here. */
+  let wanted: Tool | null = null;
+  let wait = $state<HTMLElement>();
   async function openTool(tool: Tool) {
     show(tool);
     await tick();
+    if (!later) {
+      wanted = tool;
+      if (lacking === "again") lacking = null; // opening it is another try
+      await tick();
+      wait?.focus({ preventScroll: true });
+      wait?.scrollIntoView({ block: "center" });
+      return;
+    }
     const row = document.getElementById(tool)?.closest("summary");
     row?.focus({ preventScroll: true });
     row?.scrollIntoView();
   }
+  $effect.pre(() => {
+    if (!later) return;
+    // Not if they went on to something else meanwhile.
+    const still = untrack(() => wanted !== null && wait?.contains(document.activeElement));
+    if (still) void tick().then(() => { if (wanted) void openTool(wanted); wanted = null; });
+    else wanted = null;
+  });
   /** Where the guide's one button leads. */
   async function follow(go: Go) {
     if (go === "run") {
       meter?.scrollIntoView();
-      if (!abort) toggle();
+      if (abort) return;
+      main?.focus({ preventScroll: true }); // the button just pressed goes away, or off
+      toggle();
     } else if (go === "plan") {
       if (opened && !mine) clearLink(); // someone else's result has no plan
       layers.numbers = true;
@@ -327,6 +387,7 @@
     wifi: (s: State) => hear("wifi", s),
     walk: (s: State) => hear("walk", s),
     device: (s: State) => hear("device", s),
+    lasts: (s: State) => hear("lasts", s),
     monitor: (s: State) => hear("monitor", s),
     repeat: (s: State) => hear("repeat", s),
     move: (s: State) => hear("move", s),
@@ -344,7 +405,10 @@
 
   function chooseLayer(layer: LayerId, now: boolean) {
     said = "";
-    if (layer === "tools") stored(() => sessionStorage.removeItem(LED), undefined);
+    if (layer === "tools") {
+      stored(() => sessionStorage.removeItem(LED), undefined);
+      if (now && lacking === "again") lacking = null; // opening it is another try
+    }
     stored(() => saveLayer(localStorage, layer, now), undefined);
   }
 
@@ -367,10 +431,19 @@
       disk.marks[name] = saved;
     }
     marks = joined;
+    numbers = new Map([...readNumbers(), ...numbers]); // those of deleted tests stay here too, for Undo
     if (!write) return;
+    if (numbers.size) stored(() => saveNumbers(localStorage, numbersOf(numbers, next)), undefined);
     saveFailed = !stored(() => save(localStorage, next), false);
     if (!saveFailed) disk.history = next;
     for (const name of MARKS) if (stored(() => (saveCrowded(localStorage, joined[name], name), true), false)) disk.marks[name] = [...joined[name]];
+  }
+  /** It comes some time after the result, which may be deleted by then. */
+  function keepNumber(at: number, number: string) {
+    if (!history.some((e) => e.at === at)) return;
+    const saved = readNumbers();
+    numbers = new Map([...saved, ...numbers, [at, number]]);
+    stored(() => saveNumbers(localStorage, new Map([...saved, [at, number]])), undefined);
   }
   function setPlan(p: Plan, write = true) {
     const [now, want] = [readPlan(), cleanPlan(p)];
@@ -379,13 +452,20 @@
     disk.plan = now;
     if (write && stored(() => (savePlan(localStorage, plan), true), false)) disk.plan = plan;
   }
+  /** The session under way, which needn't be saved each time it grows. */
+  function showWatches(w: Watch[], save: boolean) {
+    if (save) setWatches(w);
+    else watches = w;
+  }
   function setWatches(w: Watch[], write = true) {
     const now = readWatches();
     watches = rebase(now, disk.watches, w, (x) => x.start);
     disk.watches = now;
     if (!write) return;
     // The one being watched is on show, even if the clock was set back since the others.
-    watches.sort((a, b) => +(b === w[0]) - +(a === w[0]) || b.start - a.start);
+    // By its start, as saving it twice reads back a copy.
+    const first = w[0]?.start;
+    watches.sort((a, b) => +(b.start === first) - +(a.start === first) || b.start - a.start);
     if (stored(() => (saveWatches(localStorage, watches), true), false)) disk.watches = watches;
   }
   /** False if it couldn't be saved. */
@@ -401,12 +481,12 @@
     return kept;
   }
   /** Reads what another tab saved under this key, or everything. A tab that watches for
-   * dropouts saves every 2 seconds, and thousands of tests needn't be read again for that. */
+   * dropouts saves again and again, and thousands of tests needn't be read again for that. */
   function catchUp(key: string | null = null) {
     const has = (name: string) => key === null || key === `speedtest.${name}`;
-    if (has("history") || MARKS.some(has)) setHistory(history, false);
+    if (has("history") || has("records") || MARKS.some(has)) setHistory(history, false);
     if (has("plan")) setPlan(plan, false);
-    // While watching here, this happens at each ping, and the session on show stays.
+    // While watching here, each save reads them too, and the session on show stays.
     if (has("watches") && !states.monitor?.on) setWatches(watches, false);
     if (has("finder")) setFound(found, false);
     if (has("data")) data = readData(data);
@@ -443,34 +523,18 @@
   /** Everything saved here, as another tab may have changed it. */
   function everything(): Saved {
     catchUp();
-    return { entries: history, plan, crowded, unsure, watches, found };
+    return { entries: history, plan, crowded, unsure, watches, found, ...(numbers.size > 0 && { numbers }) };
   }
   /** Says so if the problem finder's results couldn't be saved; the list of tests does so itself. */
   function keep(s: Saved): string {
     marks = { ...marks, crowded: s.crowded, ...s.unsure };
+    numbers = s.numbers ?? new Map();
     setHistory(s.entries);
     setPlan(s.plan);
     if (s.watches !== watches) setWatches(s.watches);
     const foundKept = s.found === found || setFound(s.found);
     if (saveFailed) return " This browser couldn't save them, so they'll be gone when you close the page.";
     return foundKept ? "" : " This browser couldn't save the problem finder results, so they'll be gone when you close the page.";
-  }
-  /** Says what a backup would add, without adding it. */
-  function lookAt(text: string): { text: string; news: boolean } | null {
-    const have = everything();
-    const r = restore(text, have.entries);
-    if (!r) return null;
-    const { news, left } = combine(have, r);
-    return { text: restoredText(r, news, false, left), news: news.length > 0 };
-  }
-  /** Adds a backup; `undo` takes it back. */
-  function addBackup(text: string): { text: string; undo: () => void } | null {
-    const before = everything();
-    const r = restore(text, before.entries);
-    if (!r) return null;
-    const { next, news, left } = combine(before, r);
-    const warning = keep(next);
-    return { text: restoredText(r, news, true, left) + warning, undo: () => void keep(takeBack(everything(), before, next)) };
   }
   function clearLink() {
     if (linked === undefined) return;
@@ -501,7 +565,7 @@
     return null;
   }
   /** Repeated tests carry on the name given to the one before. */
-  async function repeat(): Promise<Entry | null> {
+  async function repeat(): Promise<Entry | Missed | null> {
     data = readData(data);
     if (tooMuch(data, each ?? 0)) { // nobody may be there to ask
       repeating = false;
@@ -509,10 +573,14 @@
       return null;
     }
     const mine = round; // it may be stopped, and another begun, before this test ends
-    if (!(await run(history.find((e) => e.at === mine.last)?.name))) return null;
+    if (!(await run(history.find((e) => e.at === mine.last)?.name))) {
+      return message === ELSEWHERE ? { why: "another tab was running a test" } : missed(failure, navigator.onLine);
+    }
     mine.last = latest?.at;
     return latest;
   }
+  /** What stopped the last test that didn't finish. */
+  let failure: unknown;
   let round: { last?: number } = {};
   $effect(() => { if (!repeating) round = {}; });
 
@@ -539,13 +607,16 @@
     wasHidden = document.hidden;
     shared = false;
     seenLink = saidLink = null;
+    let done = 0;
     try {
+      await ready(controller.signal);
       const r = await runSpeedTest({
         warmup: WARMUP,
         duration: DURATION,
         early: true,
         signal: controller.signal,
         log: site.log !== "",
+        onRecord: (number) => keepNumber(done, number),
         onProgress: (p) => {
           phase = p.phase;
           live[p.phase] = p.value;
@@ -561,13 +632,15 @@
       seenLink = linkOf((navigator as { connection?: unknown }).connection);
       latest = settle({ at: Date.now(), result: fair(r), ...(name && { name }) });
       const { at } = latest;
+      done = at;
       const mark = (name: MarkName, on = false) => (on ? new Set([...marks[name], at]) : marks[name]);
       marks = { crowded: mark("crowded", r.crowded), hidden: mark("hidden", wasHidden), shared: mark("shared", shared) };
       setHistory([latest, ...history]);
       return true;
     } catch (e) {
       live = { ping: 0, download: 0, upload: 0 };
-      message = controller.signal.aborted ? STOPPED : failText(e);
+      failure = e;
+      message = controller.signal.aborted ? STOPPED : failText(e, navigator.onLine);
       if (!controller.signal.aborted) half = e instanceof UploadError ? { got: e.half, why: e.message, message, again: half !== null } : null;
       return false;
     } finally {
@@ -582,11 +655,6 @@
     data = readData(data);
     if (used > 0) setData({ ...data, used: data.used + used });
   }
-  const failText = (e: unknown) =>
-    e instanceof RefusedError ? refusalText(e.refusal)
-    : e instanceof LoadError ? "The test couldn't start. The site may have been updated since you opened it, so reload the page and try again."
-    : e instanceof TypeError ? "The test couldn't finish. Check your connection and try again." // the browser's own words help nobody
-    : `The test couldn't finish (${(e as Error).message}). Check your connection and try again.`;
 
   /** Compares one download with several, and shows it below the results. */
   async function runCompare() {
@@ -601,6 +669,7 @@
     singleStep = 0;
     singleNow = 0;
     try {
+      await ready(controller.signal);
       single = await runSingle({
         signal: controller.signal,
         onStep: ({ step, value, t }) => {
@@ -610,10 +679,31 @@
         },
       });
     } catch (e) {
-      singleProblem = controller.signal.aborted ? "Comparison stopped." : failText(e);
+      singleProblem = controller.signal.aborted ? "Comparison stopped." : failText(e, navigator.onLine);
     } finally {
       count(moved.reduce((sum, points) => sum + movedGB(points), 0)); // also if it was stopped
       singleStep = null;
+      abort = null;
+    }
+  }
+  /** Gives a tool the whole connection, and counts what it says it moved. Returns why it didn't
+   * finish, or "" if it did or wasn't to start. */
+  async function borrow(need: number, use: (signal: AbortSignal, moved: Point[]) => Promise<void>): Promise<string> {
+    const taken = () => abort !== null || repeating;
+    if (taken() || !(await allowed(1, need)) || taken()) return "";
+    if (elsewhere && (await testsElsewhere())) return ELSEWHERE;
+    if (taken()) return "";
+    const controller = (abort = new AbortController());
+    const moved: Point[] = [];
+    borrowed = true;
+    try {
+      await use(controller.signal, moved);
+      return "";
+    } catch (e) {
+      return controller.signal.aborted ? STOPPED : failText(e, navigator.onLine);
+    } finally {
+      count(movedGB(moved)); // also if it was stopped
+      borrowed = false;
       abort = null;
     }
   }
@@ -622,7 +712,7 @@
 
   // A phone that locks itself in the middle would spoil a test. Not from the start, so
   // that a test stopped at once asks for nothing.
-  const moving = $derived(phase === "download" || phase === "upload" || singleStep !== null);
+  const moving = $derived(phase === "download" || phase === "upload" || singleStep !== null || borrowed);
   $effect(() => {
     if (!moving) return;
     return keepAwake(() => {});
@@ -659,7 +749,7 @@
 />
 <svelte:document onvisibilitychange={() => { if (running && document.hidden) wasHidden = true; }} />
 
-<Helped bind:incoming={watcher} {phase} {live} {latest} {message} entries={history} {crowded} {unsure} busy={filling || repeating} test={runAsked} stop={() => abort?.abort()} />
+{#if later}<later.Helped bind:incoming={watcher} {phase} {live} {latest} {message} entries={history} {crowded} {unsure} busy={filling || repeating} test={runAsked} stop={() => abort?.abort()} />{/if}
 <main>
   <h1>{site.name}</h1>
   <!-- Before the dial, as they say whose numbers those are. -->
@@ -766,58 +856,25 @@
         </div>
       {/each}
     </dl>
+    {#if site.log && saved && numbers.has(saved.at)}{#key saved.at}<RecordNumber number={numbers.get(saved.at)!} />{/key}{/if}
     {#if !opened || mine}<PlanForm {plan} onchange={setPlan} />{/if}
     {#if latest && !running && !opened && !shared}<SingleCheck download={latest.result.download} found={single} step={singleStep} value={singleNow} problem={singleProblem} busy={repeating} run={runCompare} stop={() => abort?.abort()} />{/if}
   </section>
   </Layer>
   <Layer title="Tools" news={`${historyNews(history)}. Find what is wrong, watch for dropouts, or help someone`} bind:open={layers.tools} onchoose={(now) => chooseLayer("tools", now)}>
-  <div class="tools">
-    {#snippet tool(id: Tool, state: Partial<State> | undefined, children: Snippet)}
-      <ToolRow {id} {state} bind:open={open[id]} onchoose={(now) => choose(id, now)} {children} />
-    {/snippet}
-    {#snippet guided()}<Guide known={{ entries: history, crowded, unsure, plan, watches, found, wifi: kept }} busy={filling || repeating} ongo={follow} />{/snippet}
-    {#snippet tests()}
-      {#if saveFailed}<p class="fine">{UNSAVED}</p>{/if}
-      <History entries={history} {crowded} current={saved?.at ?? null} onchange={setHistory} backup={() => toBackup(everything())} onrestore={(text) => addBackup(text)?.text ?? restoredText(null, [])} onpick={showPicked} />
-    {/snippet}
-    {#snippet times()}<Insights entries={history} {crowded} {unsure} {plan} {watches} {found} />{/snippet}
-    {#snippet wifi()}<WifiCheck entries={history} {crowded} {unsure} {plan} busy={filling || repeating} {message} run={runCheck} {allowed} stop={() => abort?.abort()} keep={keepCheck} report={reports.wifi} />{/snippet}
-    {#snippet walk()}<WifiWalk bind:incoming={signal} {names} testing={filling} oncheck={() => openTool("wifi")} report={reports.walk} show={() => show("walk")} />{/snippet}
-    {#snippet device()}<DeviceCheck bind:incoming={other} entries={history} {crowded} {unsure} busy={filling || repeating} {message} run={runCheck} {allowed} stop={() => abort?.abort()} report={reports.device} show={() => show("device")} />{/snippet}
-    {#snippet monitor()}<Monitor {watches} {found} onchange={setWatches} testing={filling} report={reports.monitor} />{/snippet}
-    {#snippet finder()}<Finder {found} onchange={setFound} />{/snippet}
-    {#snippet lookAfter()}<Homes bind:incoming={home} testing={filling} report={reports.homes} show={() => show("homes")} />{/snippet}
-    {#snippet repeated()}<Repeat recent={history} {crowded} {plan} running={filling} blocked={filling} run={repeat} bind:stopped={heldBack} bind:active={repeating} report={reports.repeat} />{/snippet}
-    {#snippet move()}<Move bind:incoming any={history.length > 0 || watches.length > 0 || found !== null} testing={filling} backup={() => toBackup(everything())} look={lookAt} add={addBackup} report={reports.move} show={() => show("move")} />{/snippet}
-    {#snippet help()}<Help onwatched={(code) => (watcher = code)} report={reports.help} />{/snippet}
-    <div class="group" role="group" aria-labelledby="group-find">
-      <p id="group-find">Find the problem</p>
-      <div class="cards">
-        {@render tool("guide", { news: "Not sure where to start? Pick what bothers you" }, guided)}
-        {@render tool("wifi", states.wifi, wifi)}
-        {@render tool("walk", states.walk, walk)}
-        {@render tool("device", states.device, device)}
-        {@render tool("help", states.help, help)}
-      </div>
+  {#if later}
+    <later.Tools entries={history} {crowded} {unsure} {plan} {watches} {found} wifi={kept} {names} current={saved?.at ?? null} unsaved={saveFailed ? UNSAVED : ""} testing={filling} {message} {states} {reports}
+      bind:open onchoose={choose} {show} go={openTool} {follow} bind:signal bind:device={other} bind:home bind:code={incoming} onwatched={(code) => (watcher = code)}
+      check={runCheck} {allowed} stop={() => abort?.abort()} {borrow} {repeat} bind:repeating bind:heldBack {setHistory} setWatches={showWatches} {setFound} {keepCheck} onpick={showPicked} {everything} {keep} />
+  {:else}
+    <div class="coming" tabindex="-1" bind:this={wait}>
+      <p role="status">{lacking === "reload" ? "The tools couldn't be loaded. The site may have been updated since you opened this page, and opening it again should help."
+        : lacking ? "The tools couldn't be loaded. Check your connection, then try again."
+        : filling ? "The tools load when the test is done." : "Loading the tools…"}</p>
+      {#if lacking === "reload"}<button class="quiet" disabled={filling} onclick={() => location.reload()}>Reload the page</button>
+      {:else if lacking}<button class="quiet" onclick={() => { wait?.focus(); lacking = null; }}>Try again</button>{/if}
     </div>
-    <div class="group" role="group" aria-labelledby="group-watch">
-      <p id="group-watch">Keep watch</p>
-      <div class="cards">
-        {@render tool("monitor", states.monitor, monitor)}
-        {@render tool("finder", { news: finderNews(found) }, finder)}
-        {#if site.homes}{@render tool("homes", states.homes, lookAfter)}{/if}
-        {@render tool("repeat", states.repeat, repeated)}
-      </div>
-    </div>
-    <div class="group" role="group" aria-labelledby="group-tests">
-      <p id="group-tests">Look back</p>
-      <div class="cards">
-        {@render tool("history", { news: historyNews(history) }, tests)}
-        {#if history.length > 0 || found}{@render tool("times", { news: timesNews(history, crowded, unsure) }, times)}{/if}
-        {@render tool("move", states.move, move)}
-      </div>
-    </div>
-  </div>
+  {/if}
   </Layer>
   <div><p class="sr" role="status">{said}</p></div>
   {#if asking}
@@ -844,9 +901,9 @@
   h1::before { content: ""; flex: none; width: 1.75rem; height: 1.75rem; border-radius: 0.4rem; background: url("/icon.svg") center / cover; }
   h2 { font-size: 0.9375rem; font-weight: 600; margin-bottom: 0.5rem; }
   h2:focus { outline: none; }
-  .tools { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.75rem; }
-  .group > p { margin-bottom: 0.625rem; font-size: 0.875rem; font-weight: 600; color: var(--ink-2); }
-  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr)); gap: 0.625rem; }
+  .coming { padding: 0.5rem 0.25rem; }
+  .coming:focus { outline: none; }
+  .coming button { margin-top: 0.75rem; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   dialog { max-width: min(26rem, 100% - 2rem); padding: 1.25rem; border: 1px solid var(--axis); border-radius: 0.875rem; color: var(--ink); background: var(--surface); }
   dialog::backdrop { background: rgb(0 0 0 / 0.5); }

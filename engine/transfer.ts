@@ -1,6 +1,7 @@
 import { elapsed, latency, measured, recent, steadyPing, steadySpeed, throughput } from "./stats.ts";
 import { report, RETRIES, RETRY_MS, sleep, watchPing } from "./ping.ts";
 import { gather, SilentError, socketDownload, socketUpload } from "./sockets.ts";
+import { StalledError, StatusError } from "./session.ts";
 import type { Latency, Sample, Session } from "./types.ts";
 
 const SAMPLE_MS = 100;
@@ -49,9 +50,6 @@ export interface Transfer {
 }
 /** What the server says about a test so far. */
 type Count = Sample & { crowded?: boolean };
-
-/** The server or something in between answered no. Asking again won't help. */
-class StatusError extends Error {}
 
 /** Runs a task on parallel connections, forever, until aborted. One that breaks
  * is opened again: the time that takes is part of how the link performs. */
@@ -143,9 +141,9 @@ export async function measureDownload(o: Session, onValue: OnValue): Promise<Tra
       if (bytes > (samples.at(-1)?.bytes ?? 0)) moved = now;
       samples.push({ t: now, bytes });
       onValue(recent(samples), elapsed(samples));
-      if (bytes > 0 && now - moved > CUT_MS) reject(new Error(`no data came for ${CUT_MS / 1000} seconds`));
+      if (bytes > 0 && now - moved > CUT_MS) reject(new StalledError(`no data came for ${CUT_MS / 1000} seconds`));
       else if (enough(o, samples, rtts)) resolve();
-      else if (bytes === 0 && performance.now() - begun > STALL_MS) reject(new Error("Download stalled"));
+      else if (bytes === 0 && performance.now() - begun > STALL_MS) reject(new StalledError("Download stalled"));
     }, SAMPLE_MS);
   });
   try {
@@ -231,7 +229,7 @@ export async function measureUpload(o: Session, onValue: OnValue): Promise<Trans
       crowded = sample.crowded === true;
       if (warm) rtts.push(rtt);
       if (sample.bytes > samples.at(-1)!.bytes) moved = performance.now();
-      else if (performance.now() - moved > STALL_MS) throw new Error("Upload stalled");
+      else if (performance.now() - moved > STALL_MS) throw new StalledError("Upload stalled");
       samples.push(sample);
       onValue(recent(samples), elapsed(samples));
       await sleep(50);

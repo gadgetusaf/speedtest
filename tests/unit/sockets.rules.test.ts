@@ -307,9 +307,9 @@ for (const [protocol, shares] of [
   ["h2", true],
   ["h3", true],
   ["http/1.1", false],
-  ["", false], // the browser keeps it secret
+  ["", null], // the browser keeps it secret
 ] as const) {
-  test(`requests ${shares ? "share a" : "each get their own"} connection over ${JSON.stringify(protocol)}`, async (t) => {
+  test(`requests ${shares ? "share a" : shares === null ? "may share a" : "each get their own"} connection over ${JSON.stringify(protocol)}`, async (t) => {
     const clock = fakeClock(t);
     const asked = fakeProtocol(t, protocol);
     const seen = watch(sharesConnection(TEST));
@@ -494,7 +494,10 @@ test("a finished test lets go of the stop signal, which repeated tests may share
 // ---- worker.ts ---------------------------------------------------------------
 
 interface World {
-  protocol?: string;
+  /** A list is for one request after another; the last one stays. */
+  protocol?: string | string[];
+  server?: string;
+  log?: boolean;
   /** Whether the proxy lets sockets through. */
   sockets?: boolean;
   crowded?: boolean;
@@ -507,7 +510,8 @@ type Message = { type: string; progress?: { phase: string; value: number; t: num
  * Runs the whole worker against a pretend server. Each connection carries
  * 10 Mbps down and 4 Mbps up; ping is 10 ms idle, 40 ms and 70 ms when busy.
  */
-async function runWorker(t: TestContext, { protocol = "http/1.1", sockets = true, crowded = false, open, closeFails }: World = {}) {
+async function runWorker(t: TestContext, { protocol = "http/1.1", sockets = true, crowded = false, open, closeFails, server = "http://speed.test", log: keeps }: World = {}) {
+  const protocols = [protocol].flat();
   const clock = fakeClock(t);
   const posted: Message[] = [];
   const log: { what: string; at: number }[] = [];
@@ -551,7 +555,7 @@ async function runWorker(t: TestContext, { protocol = "http/1.1", sockets = true
     }
   });
   stub(t, globalThis, "fetch", async (url: string, init: RequestInit) => {
-    const path = url.replace("http://speed.test", "").replace(/\?.*/, "");
+    const path = url.replace(server, "").replace(/\?.*/, "");
     const method = init.method ?? "GET";
     if (method !== "GET" || path.endsWith("/download")) note(`${method} ${path}`);
     const signal = init.signal!;
@@ -575,15 +579,15 @@ async function runWorker(t: TestContext, { protocol = "http/1.1", sockets = true
     return { ok: true, status: 200, text: async () => report };
   });
   stub(t, performance, "getEntriesByName", () => [
-    { nextHopProtocol: protocol, requestStart: 1, responseStart: 1 + (busy.down ? 40 : busy.up ? 70 : 10) },
+    { nextHopProtocol: protocols.length > 1 ? protocols.shift() : protocols[0], requestStart: 1, responseStart: 1 + (busy.down ? 40 : busy.up ? 70 : 10) },
   ]);
-  stub(t, globalThis, "location", { href: "http://speed.test/", origin: "http://speed.test" });
+  stub(t, globalThis, "location", { href: `${server}/`, origin: server });
   stub(t, globalThis, "self", { postMessage: (m: Message) => (note(`post ${m.type}`), posted.push(structuredClone(m))) });
 
   // The module sets its handler once, when first loaded.
   handler ??= await import("../../engine/worker.ts").then(() => (self as unknown as { onmessage: Handler }).onmessage);
-  void handler!({ data: { server: "http://speed.test", duration: 0.5, warmup: 0.2, streams: 3, pings: 4 } });
-  await clock.until(() => posted.some((m) => m.type !== "progress"), "a result or an error");
+  void handler!({ data: { server, duration: 0.5, warmup: 0.2, streams: 3, pings: 4, ...(keeps && { log: true }) } });
+  await clock.until(() => posted.some((m) => !["progress", "opened"].includes(m.type)), "a result or an error");
   const count = (what: string) => log.filter((x) => x.what === what).length;
   return { posted, log, last: posted.at(-1)!, count };
 }
@@ -623,6 +627,37 @@ test("over HTTP/2 with sockets blocked it falls back to requests and says they s
   assert.equal(count("GET /api/test/1/download"), 3);
   assert.equal(count("POST /api/test/1/upload"), 3);
   assert.equal(last.result!.shared, true);
+});
+
+test("if only a later ping tells of HTTP/2, the data still goes over sockets", async (t) => {
+  const { last, count } = await runWorker(t, { protocol: ["", "", "h2"] });
+  assert.equal(count(`socket ${DOWN}`), 3);
+  assert.equal(last.result!.shared, false);
+});
+test("a late HTTP/2 with sockets blocked is said to have shared", async (t) => {
+  assert.equal((await runWorker(t, { protocol: ["", "", "h2"], sockets: false })).last.result!.shared, true);
+});
+test("a later HTTP/1.1 needs no sockets", async (t) => {
+  const { log } = await runWorker(t, { protocol: ["", "http/1.1"], server: "https://speed.test" });
+  assert.deepEqual(log.filter((x) => x.what.startsWith("socket")), []);
+});
+test("a protocol that stays unknown: sockets over HTTPS if they work, and nothing is claimed", async (t) => {
+  const { last, count } = await runWorker(t, { protocol: "", server: "https://speed.test" });
+  assert.equal(count(`socket ${DOWN.replace("ws:", "wss:")}`), 3);
+  assert.equal(last.result!.shared, false);
+});
+test("unknown over HTTPS with sockets blocked, and unknown over plain HTTP, use plain requests", async (t) => {
+  const blocked = await runWorker(t, { protocol: "", server: "https://speed.test", sockets: false });
+  assert.deepEqual([blocked.last.type, blocked.count("GET /api/test/1/download"), blocked.last.result!.shared], ["done", 3, false]);
+});
+test("unknown over plain HTTP never tries a socket", async (t) => {
+  assert.deepEqual((await runWorker(t, { protocol: "" })).log.filter((x) => x.what.startsWith("socket")), []);
+});
+test("with a log, the worker leaves it to the page, and the result waits for nothing", async (t) => {
+  const { last, log } = await runWorker(t, { log: true });
+  assert.equal(last.type, "done");
+  assert.ok((last as any).curves.down.points.length > 0);
+  assert.deepEqual(log.filter((x) => x.what.startsWith("DELETE") || x.what.endsWith("/result")), []);
 });
 
 test("each number in the result comes from its own phase", async (t) => {
@@ -673,7 +708,7 @@ for (const [name, open, want] of [
   [
     "a server error, which isn't a refusal",
     () => ({ ok: false, status: 502, json: async () => { throw new SyntaxError("not JSON"); } }),
-    { type: "error", message: "The server answered HTTP 502", refusal: undefined },
+    { type: "error", message: "The server answered HTTP 502", refusal: undefined, failure: "site" },
   ],
   [
     "something thrown that isn't an Error",

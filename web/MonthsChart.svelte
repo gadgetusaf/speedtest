@@ -54,12 +54,13 @@
       {#each SERIES as s, side (s)}<path class={[s, { dim: hover !== null && hover !== i }]} d={shape(i, side, m[s])} />{/each}
     {/each}
   </svg>
-  {#if at}
-    <div class="tip" role="status" bind:offsetWidth={tip} style:left="{Math.max(tip / 2 + 1, Math.min(width - tip / 2 - 1, x(hover!)))}px">
+  <!-- Always here, so that screen readers hear what appears in it. -->
+  <div class={{ tip: at }} role="status" bind:offsetWidth={tip} style:left="{Math.max(tip / 2 + 1, Math.min(width - tip / 2 - 1, x(hover ?? 0)))}px">
+    {#if at}
       <span>{monthName(at.month, true)}, {at.count} {at.count === 1 ? "test" : "tests"}</span>
       <span>Down <b>{speed(at.download)}</b>, up <b>{speed(at.upload)}</b></span>
-    </div>
-  {/if}
+    {/if}
+  </div>
 </div>
 <details>
   <summary>Show as a table</summary>
@@ -76,7 +77,7 @@
 <style>
   .title { font-size: 0.875rem; color: var(--ink-2); margin-top: 0.75rem; }
   .plot { position: relative; margin-top: 0.5rem; min-width: 0; }
-  svg { display: block; width: 100%; touch-action: pan-y; }
+  svg { display: block; width: 100%; touch-action: pan-y pinch-zoom; }
   text { fill: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
   .ytick { text-anchor: end; }
   .grid { stroke: var(--grid); }

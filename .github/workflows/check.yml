@@ -28,6 +28,7 @@ jobs:
         with: { go-version: 1.27.x, check-latest: true, cache: false }
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run build
+      - run: node scripts/page-size.mjs # so that the page stays quick to open
       - run: npm run build:home # so that the tests below see it too
       - run: npm test
       - run: test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...
@@ -65,6 +66,34 @@ jobs:
         with: { go-version: 1.27.x, check-latest: true, cache: false }
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run test:page
+
+  # Who is to blame, with real packets on small networks in Docker. New here, so nothing waits for
+  # it yet. Once it has proved steady, the cuts can get a job of their own that finder-publish
+  # waits for: unlike the others, they leave nothing to chance.
+  finder-net:
+    name: finder (${{ matrix.part }} on a network)
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: cuts, cuts: home unplugged line beyond dns one silent }
+          - { part: loss, cuts: loss- loss-home loss-line loss-beyond loss-inside }
+          - { part: delay, cuts: lag-home lag-line lag-beyond names-slow names-dead names-blocked big-lost big-told big-one big-fine }
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version: 1.27.x, check-latest: true, cache: false }
+      - name: What Linux needs to lose and delay packets, which GitHub's may come without
+        run: |
+          need() { sudo modprobe -a sch_netem sch_prio cls_u32 xt_statistic; }
+          need || { sudo apt-get update && sudo apt-get install -y "linux-modules-extra-$(uname -r)" && need; }
+      - run: scripts/finder-net.sh
+        env:
+          CUTS: ${{ matrix.cuts }}
 
   # Installs, runs and removes the problem finder on each system it is made for.
   finder:
@@ -113,6 +142,8 @@ jobs:
     permissions:
       contents: write # for the downloads
       packages: write
+      id-token: write # this and the next for the proof of where the downloads come from
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -123,7 +154,17 @@ jobs:
         with: { node-version: 24, cache: npm }
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: scripts/finder-build.sh dist
+      - run: dist/finder-linux-amd64 version | grep "$GITHUB_SHA"
+      # For both builds below, so that what is checked is what is published.
+      - name: Say which version this is
+        id: version
+        run: printf 'args<<END\nCOMMIT=%s\nCOMMIT_DATE=%s\nEND\n' "$GITHUB_SHA" "$(git log -1 --format=%cs)" >>"$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build the image for this computer
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with: { context: ., file: server/cmd/finder/Dockerfile, load: true, tags: "finder:check", build-args: "${{ steps.version.outputs.args }}" }
+      - run: docker run --rm finder:check version | grep "$GITHUB_SHA"
+      - run: scripts/finder-image.sh finder:check
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -135,8 +176,13 @@ jobs:
           file: server/cmd/finder/Dockerfile
           push: true
           platforms: linux/amd64,linux/arm64,linux/arm/v7
-          tags: ghcr.io/${{ github.repository }}-finder:latest
-          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          tags: |
+            ghcr.io/${{ github.repository }}-finder:latest
+            ${{ github.event_name == 'push' && format('ghcr.io/{0}-finder:{1}', github.repository, github.sha) || '' }}
+          build-args: ${{ steps.version.outputs.args }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
       - name: Replace the downloads
         env:
           GH_TOKEN: ${{ github.token }}
@@ -144,6 +190,11 @@ jobs:
           gh release view finder >/dev/null 2>&1 ||
             gh release create finder --target "$GITHUB_SHA" --title "Problem finder" --notes "Always the newest build. How to use it: ${{ github.server_url }}/${{ github.repository }}#problem-finder"
           scripts/finder-publish.sh dist ${{ needs.finder-mac.result != 'success' && 'no-mac' || '' }}
+      # Last, so that trouble with this service can't hold up a fix: the run turns red, and running
+      # the job again makes up for it. Without a Mac, its programs are no longer in the folder.
+      - name: Prove that the downloads were built here
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with: { subject-path: dist/finder-* }
 
   image:
     needs: test
@@ -156,9 +207,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # For both builds below, so that what is checked is what is published.
+      - name: Say which version this is
+        id: version
+        run: printf 'args<<END\nCOMMIT=%s\nCOMMIT_DATE=%s\nEND\n' "$GITHUB_SHA" "$(git log -1 --format=%cs)" >>"$GITHUB_OUTPUT"
       - name: Build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with: { context: ., load: true, tags: "speedtest:check" }
+        with: { context: ., load: true, tags: "speedtest:check", build-args: "${{ steps.version.outputs.args }}" }
       - name: Start it the way compose.yaml does, and use it
         run: |
           docker network create artifacts_netbird
@@ -167,9 +222,13 @@ jobs:
           export IMAGE=speedtest:check SITE_NAME="Test & <check>" ACCENT='#0a7d4f' STATUS_ADDR=127.0.0.1:9090
           docker compose up -d --no-build --pull never --wait --wait-timeout 60 || { docker compose logs; exit 1; }
           curl -fsS http://127.0.0.1:8080/ | grep -F 'Test &amp; &lt;check&gt;'
-          curl -fsS http://127.0.0.1:8080/index.js -o /dev/null
+          script=$(curl -fsS http://127.0.0.1:8080/ | grep -o 'src="/assets/index-[^"]*[.]js"' | cut -d'"' -f2)
+          curl -fsS "http://127.0.0.1:8080${script:?the page names no script}" -o /dev/null
+          scripts/page-starts.sh http://127.0.0.1:8080/
           curl -fsS -X POST http://127.0.0.1:8080/api/test | grep '"id"'
           curl -fsS http://127.0.0.1:9090/ | grep 'Tests today'
+          curl -fsS http://127.0.0.1:9090/ | grep "$GITHUB_SHA" # the version, for the owner only
+          docker compose logs | grep "$GITHUB_SHA"
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/metrics)" = 404
           docker compose down
           # Without STATUS_ADDR there must be no status page, and it must still start.
@@ -210,4 +269,7 @@ jobs:
           tags: |
             ghcr.io/${{ github.repository }}:latest
             ${{ github.event_name == 'push' && format('ghcr.io/{0}:{1}', github.repository, github.sha) || '' }}
-          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          build-args: ${{ steps.version.outputs.args }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}

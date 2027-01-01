@@ -217,6 +217,60 @@ test("a session that another tab saved meanwhile isn't lost", async () => {
   assert.deepEqual(kept, [T + 2 * HOUR, T + HOUR, T]);
 });
 
+test("an earlier session can be opened, with its times, while a new one runs", async () => {
+  const p = await open({ storage: { "speedtest.watches": watches([watch(T, HOUR, { drops: [...dropouts(9), spike(T + 20 * MIN, SEC, 300)] })]) } });
+  await p.click("Start watching", ROW);
+  await p.tell("monitor", { watch: watch(T + 2 * HOUR, MIN) });
+  assert.deepEqual(await events(p), []);
+  const inner = `${ROW} li details`;
+  await p.eval((s) => document.querySelector<HTMLElement>(`${s} > summary`)!.click(), inner);
+  await p.until((s) => document.querySelectorAll(s).length === 10, EVENTS);
+  assert.equal((await events(p))[0], "12:20:00 PM | Ping up to 300 ms | a moment");
+  assert.equal(await p.count(`${inner} svg[role=img]`), 1);
+  await p.tell("monitor", { watch: watch(T + 2 * HOUR, 2 * MIN) });
+  assert.equal(await p.count(EVENTS), 10, "still open as the new one grows");
+  await p.close();
+});
+
+test("a quiet session is saved now and then, and always when the page goes away", async () => {
+  const p = await open();
+  const kept = async () => (await p.saved<Watch[]>("speedtest.watches"))[0]!;
+  await p.click("Start watching", ROW);
+  await p.tell("monitor", { watch: watch(T, 2 * SEC) });
+  await p.tell("monitor", { watch: watch(T, 20 * SEC) });
+  assert.match(await p.text(ROW), /Watched for 20 s:/, "on screen at once");
+  assert.equal((await kept()).end, T + 2 * SEC);
+  await p.tell("monitor", { watch: watch(T, 32 * SEC) });
+  assert.equal((await kept()).end, T + 32 * SEC, "after 30 seconds");
+  await p.tell("monitor", { watch: watch(T, 34 * SEC, { drops: [dropout(T + 32 * SEC, SEC)] }) });
+  assert.equal((await kept()).drops.length, 1, "a dropout, at once");
+  await p.tell("monitor", { watch: watch(T, 40 * SEC, { drops: [dropout(T + 32 * SEC, SEC)] }) });
+  await p.reload();
+  assert.equal((await kept()).end, T + 40 * SEC, "the page went away");
+  await p.close();
+});
+
+test("events that no longer fit are counted after a reload, and the page says so", async () => {
+  const p = await open();
+  await p.click("Start watching", ROW);
+  await p.tell("monitor", { watch: watch(T, 6 * HOUR, { drops: dropouts(310) }) });
+  await p.reload();
+  const text = (await p.text(ROW)).replace(/\s+/g, " ");
+  assert.match(text, /Watched for 6 h: 310 dropouts \(10 min 20 s in total\)/);
+  assert.match(text, /Only the latest 300 of 310 events are listed\. The others were before Jan 15, 2026, 12:11 PM, and are counted above\./);
+  await p.close();
+});
+
+test("while the site restarts, it says so and doesn't call it a dropout", async () => {
+  const p = await open();
+  await p.click("Start watching", ROW);
+  await p.tell("monitor", { watch: watch(T, MIN), restarting: true });
+  assert.equal(await p.text(STATUS), "This site is restarting. Reconnecting.");
+  await p.tell("monitor", { watch: watch(T, 2 * MIN) });
+  assert.equal(await p.text(STATUS), "Watching.");
+  await p.close();
+});
+
 test("deleted sessions stay away when a new one starts", async () => {
   const p = await open({ storage: { "speedtest.watches": watches([watch(T, 5 * MIN, { drops: dropouts(1) }), watch(T - HOUR, MIN)]) } });
   await p.click("Delete monitor history", ROW);

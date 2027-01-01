@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/csv"
 	"strings"
 	"testing"
 )
@@ -30,6 +31,26 @@ func TestPingRange(t *testing.T) {
 	} {
 		if packedResult.MatchString(link) != ok {
 			t.Errorf("%s: want %v", link, ok)
+		}
+	}
+}
+
+func TestPingRangeInTheExport(t *testing.T) {
+	with, without := at(today(0), "new", "203.0.113.1"), at(today(1), "old", "203.0.113.1")
+	m, err := readResult(strings.NewReader(strings.Replace(goodResult, `"count":20`, `"count":20,"low":11,"high":14.5`, 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	with.Result = m
+	o := newOwner(t, without, with)
+	rows, err := csv.NewReader(o.ask("GET", "/tests.csv", "").Body).ReadAll()
+	if err != nil || len(rows) != 3 {
+		t.Fatal(err, rows)
+	}
+	for _, row := range rows {
+		want := map[string]string{"id": "ping_usual_low_ms ping_usual_high_ms", "new": "11 14.5", "old": " "}[row[0]]
+		if got := strings.Join(row[len(row)-2:], " "); got != want {
+			t.Errorf("%s: %q", row[0], got)
 		}
 	}
 }

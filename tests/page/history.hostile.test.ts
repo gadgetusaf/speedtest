@@ -113,7 +113,7 @@ test("saved data of the wrong kind leaves an empty list that still works", async
     assert.equal(await p.text(`${LIST} .body p`), "Tests you run will be listed here, saved only in this browser.", JSON.stringify(bad));
   }
   await restore(p, file([encode(entry(T))]));
-  assert.equal(await status(p), "Added 1 test.");
+  assert.equal(await status(p), "Added 1 test. Undo");
   assert.deepEqual(await p.saved(KEY), [encode(entry(T))]);
   await p.close();
 });
@@ -168,7 +168,7 @@ test("a partly damaged backup adds what it can and counts the rest", async () =>
   await restore(p, file([encode(theirs, true), "junk", encode(fresh[1]!, true), { at: 1 }, null, encode(fresh[0]!, true), encode(fresh[0]!, true).slice(0, 20)], {
     plan: { download: "<b>", upload: -5 }, crowded: "all", watches: { 0: {} }, finder: [[]],
   }));
-  assert.equal(await status(p), "Added 2 tests. 1 test is already here. 4 tests couldn't be read.");
+  assert.equal(await status(p), "Added 2 tests. 1 test is already here. 4 tests couldn't be read. Undo");
   assert.deepEqual((await rows(p)).map((r) => [r.at, r.notes, r.cells[0]]), [[T + HOUR, ["New"], "480"], [T, ["Mine"], "100"], [T - HOUR, [], "480"]]);
   assert.deepEqual(await p.saved(KEY), [fresh[0]!, mine, fresh[1]!].map((e) => encode(e, true)));
   await p.close();
@@ -193,7 +193,7 @@ test("a file may have 5,000,000 bytes, and one byte more is refused unread", asy
   assert.equal(await p.eval(() => (window as any).__read), 0, "times read");
   await give(file([encode(entry(T - HOUR))]), 5_000_000);
   await p.until(() => document.querySelectorAll("[data-at]").length === 2);
-  assert.equal(await status(p), "Added 1 test.");
+  assert.equal(await status(p), "Added 1 test. Undo");
   await p.close();
 });
 
@@ -208,14 +208,14 @@ test("a file that can't be opened is reported, and can be picked again", async (
   assert.equal(await p.eval((s) => document.querySelector<HTMLInputElement>(s)!.files!.length, FILE), 0, "files left in the field");
   await p.eval(() => { (window as any).__broken = false; });
   await restore(p, backup);
-  assert.equal(await status(p), "Added 1 test.");
+  assert.equal(await status(p), "Added 1 test. Undo");
   await p.close();
 });
 
 test("with storage blocked, tests can be restored, deleted and brought back", async () => {
   const p = await b.page({ before: "Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('no', 'SecurityError'); } });" });
   await restore(p, file([entry(T, {}, "Desk"), entry(T - HOUR)].map((e) => encode(e, true))));
-  assert.equal(await status(p), "Added 2 tests. This browser couldn't save them, so they'll be gone when you close the page.");
+  assert.equal(await status(p), "Added 2 tests. This browser couldn't save them, so they'll be gone when you close the page. Undo");
   assert.ok((await p.text(LIST)).includes(NOT_SAVED), "says that nothing is saved");
   await p.click("Delete all", LIST);
   assert.deepEqual(await listed(p), []);
@@ -274,7 +274,7 @@ test("the comparison starts with the two newest tests even if one is dated 1970"
   const p = await start([entry(2 * HOUR), entry(HOUR), entry(0)]);
   const c = await compared(p);
   await p.close();
-  assert.deepEqual([c.before, c.after, c.rows.length], [HOUR, 2 * HOUR, 4], c.says.join(" "));
+  assert.deepEqual([c.before, c.after, c.rows.length], [HOUR, 2 * HOUR, 6], c.says.join(" "));
 });
 
 test("speeds of zero and of a million fit in the table, chart and comparison", async () => {
@@ -322,7 +322,7 @@ test("only tests that are here are marked as run beside others, whatever the mar
   });
   assert.deepEqual((await rows(p)).map((r) => r.notes), [[], ["Other tests were running"], []]);
   await p.click("Export CSV", LIST);
-  assert.deepEqual((await lastFile(p)).trim().split("\r\n").slice(1).map((r) => r.split(",").at(-1)), ["", "yes", ""]);
+  assert.deepEqual((await lastFile(p)).trim().split("\r\n").slice(1).map((r) => r.split(",")[15]), ["", "yes", ""]);
   await p.click("Back up", LIST);
   assert.deepEqual(JSON.parse(await lastFile(p)).crowded, [T - HOUR]);
   await p.close();
@@ -343,7 +343,7 @@ test("any name survives a backup, deleting everything and restoring", async () =
   await p.click("Delete all", LIST);
   assert.deepEqual(await p.saved(KEY), []);
   await restore(p, backup);
-  assert.equal(await status(p), "Added 300 tests.");
+  assert.equal(await status(p), "Added 300 tests. Undo");
   await p.click("Show 100 more of 300", LIST);
   await p.click("Show 100 more of 300", LIST);
   await p.click("Show all 300", LIST);

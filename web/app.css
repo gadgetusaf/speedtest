@@ -58,12 +58,12 @@ button.quiet {
 }
 button.quiet:disabled, button.quiet[aria-disabled="true"] { opacity: 0.5; cursor: default; }
 /* On a touch screen a hover color would stay after the tap. */
-@media (hover: hover) { button.quiet:not(:disabled):hover { background: var(--grid); } }
-button.quiet:not(:disabled):active { background: var(--axis); }
+@media (hover: hover) { button.quiet:not(:disabled, [aria-disabled="true"]):hover { background: var(--grid); } }
+button.quiet:not(:disabled, [aria-disabled="true"]):active { background: var(--axis); }
 /* The one next step. */
 button.quiet.go { color: var(--accent-ink); background: var(--accent); border-color: transparent; box-shadow: inset 0 0 0 1px var(--accent-edge); font-weight: 600; }
-@media (hover: hover) { button.quiet.go:not(:disabled):hover { background: var(--accent); opacity: 0.88; } }
-button.quiet.go:not(:disabled):active { background: var(--accent); opacity: 0.76; }
+@media (hover: hover) { button.quiet.go:not(:disabled, [aria-disabled="true"]):hover { background: var(--accent); opacity: 0.88; } }
+button.quiet.go:not(:disabled, [aria-disabled="true"]):active { background: var(--accent); opacity: 0.76; }
 /* What a tool found. "div" makes these win over a tool's own h3 and p. */
 div.verdict {
   --c: var(--axis); max-width: 46rem; margin-block: 0.75rem 1rem; padding: 1rem; overflow-wrap: anywhere;

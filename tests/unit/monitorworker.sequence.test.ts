@@ -72,9 +72,9 @@ class World {
   tell(m: ToMonitor): void {
     (globalThis as unknown as { onmessage: (e: unknown) => void }).onmessage({ data: m });
   }
-  /** The server or its proxy closes everything. */
-  kill(): void {
-    for (const s of this.live) s.die();
+  /** The server or its proxy closes everything, with this code. */
+  kill(code?: number): void {
+    for (const s of this.live) s.die(code);
   }
   get live(): Socket[] {
     return this.sockets.filter((s) => s.readyState < 2);
@@ -94,7 +94,7 @@ class Socket {
   readyState = 0;
   onopen: (() => void) | null = null;
   onmessage: ((e: unknown) => void) | null = null;
-  onclose: (() => void) | null = null;
+  onclose: ((e: { code: number }) => void) | null = null;
   url: string;
   made: number;
   closed = NaN;
@@ -128,14 +128,14 @@ class Socket {
     this.closed = this.w.time;
     this.w.later(0, () => this.gone());
   }
-  die(): void {
+  die(code?: number): void {
     if (this.readyState > 1) return;
     this.closed = this.w.time;
-    this.gone();
+    this.gone(code);
   }
-  gone(): void {
+  gone(code = 1006): void {
     this.readyState = 3;
-    this.onclose?.();
+    this.onclose?.({ code });
   }
 }
 
@@ -236,6 +236,64 @@ test("once connected, ten minutes without the server is a dropout and never a fa
   assert.equal(w.drops.length, 1);
   assert.equal(w.drops[0]!.start, BROKE);
   between(w.drops[0]!.end, 610_000, 612_000, "end of the dropout");
+});
+
+test("a server that says it stops and is back soon isn't a dropout", async (t) => {
+  const w = await settled(t);
+  w.door = "refuse";
+  w.kill(1001);
+  assert.equal(w.posts.at(-1)!.m.restarting, true, "said at once");
+  w.run(20_000);
+  assert.equal(w.watch.since, undefined);
+  w.door = "open";
+  w.run(5000);
+  assert.deepEqual([w.drops, w.posts.at(-1)!.m.restarting], [[], undefined]);
+  between(w.watch.paused, 20_000, 22_000, "time not watched");
+  assert.equal(w.live.length, 1, "connections open");
+});
+
+test("a server that says it stops and stays away for longer than a minute is a dropout from then on", async (t) => {
+  const w = await settled(t);
+  w.door = "refuse";
+  w.kill(1001);
+  w.run(100_000);
+  w.door = "open";
+  w.run(5000);
+  assert.equal(w.drops.length, 1);
+  between(w.drops[0]!.start, 69_000, 72_000, "start of the dropout");
+  between(w.drops[0]!.end, 110_000, 112_000, "end of the dropout");
+  between(w.watch.paused, 59_000, 61_000, "time not watched");
+});
+
+test("an outage soon after a restart of the site counts", async (t) => {
+  const w = await settled(t);
+  w.kill(1001);
+  w.run(5000);
+  assert.deepEqual(w.drops, []);
+  w.lost = true;
+  w.run(10_000);
+  w.lost = false;
+  w.run(5000);
+  assert.equal(w.drops.length, 1);
+  between(w.drops[0]!.end - w.drops[0]!.start, 8000, 13_000, "length of the dropout");
+});
+
+test("a goodbye while it is paused changes nothing", async (t) => {
+  const w = await settled(t);
+  w.tell("pause");
+  w.kill(1001);
+  w.run(10_000);
+  w.tell("resume");
+  w.run(5000);
+  assert.deepEqual(w.drops, []);
+  between(w.watch.paused, 9900, 10_100, "time not watched");
+});
+
+test("one report for each ping", async (t) => {
+  const w = await settled(t);
+  const before = w.posts.length;
+  w.run(60_000);
+  between(w.posts.length - before, 28, 31, "reports in a minute");
 });
 
 test("a server that opens and closes at once isn't hammered", async (t) => {

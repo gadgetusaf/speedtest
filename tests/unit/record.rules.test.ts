@@ -220,23 +220,25 @@ test("busy ping isn't given by name on a site that can't measure it fairly", () 
 // Spreadsheet export
 
 const HEADER = "time_utc,download_mbps,upload_mbps,ping_ms,jitter_ms,ping_max_ms,ping_spikes,ping_count," +
-  "ping_while_downloading_ms,ping_while_uploading_ms,busy_ping_grade,streaming,video_calls,online_games,name,other_tests_running";
+  "ping_while_downloading_ms,ping_while_uploading_ms,busy_ping_grade,streaming,video_calls,online_games,name,other_tests_running,ping_usual_low_ms,ping_usual_high_ms,time_local,utc_offset";
+/** A row without the local time at its end, which depends on where this runs. */
+const fixed = (row = "") => row.split(",").slice(0, -2).join();
 
 test("an export of no tests is just the column names", () => assert.equal(toCsv([]), `${HEADER}\r\n`));
 
 test("an export keeps busy pings in their own columns", () => {
   // 40 ms added is a B, and 60 ms when busy is over what suits games.
   const rows = toCsv([entry(AT, 100, 20, { down: steady(35.126), up: steady(60) })]).split("\r\n");
-  assert.equal(rows[1], "2026-01-02T03:04:05.006Z,100,20,20,0,20,0,20,35.13,60,B,Good,Good,Fair,,");
+  assert.equal(fixed(rows[1]), "2026-01-02T03:04:05.006Z,100,20,20,0,20,0,20,35.13,60,B,Good,Good,Fair,,,,");
 });
 
 test("an export leaves out busy pings that the site can't measure fairly", () => {
   const e = entry(AT, 100, 20, { down: steady(500), up: steady(600) });
-  withoutBusyPing(() => assert.equal(toCsv([e]).split("\r\n")[1], "2026-01-02T03:04:05.006Z,100,20,20,0,20,0,20,,,,Good,Good,Good,,"));
+  withoutBusyPing(() => assert.equal(fixed(toCsv([e]).split("\r\n")[1]), "2026-01-02T03:04:05.006Z,100,20,20,0,20,0,20,,,,Good,Good,Good,,,,"));
 });
 
 for (const [name, cell] of [["+1", `"'+1"`], ["-1", `"'-1"`], ["@A1", `"'@A1"`], ["Up-stairs = @home", `"Up-stairs = @home"`]] as const) {
   test(`the name ${name} is exported as ${cell}`, () => {
-    assert.ok(toCsv([entry(AT, 100, 20, { name })]).endsWith(`,Good,${cell},\r\n`), toCsv([entry(AT, 100, 20, { name })]));
+    assert.ok(fixed(toCsv([entry(AT, 100, 20, { name })])).endsWith(`,Good,${cell},,,`), toCsv([entry(AT, 100, 20, { name })]));
   });
 }

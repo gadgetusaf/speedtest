@@ -399,9 +399,13 @@ test("HTTP/2 and 3 share a connection, drafts and unencrypted ones included", as
 });
 
 test("an old, hidden or misleading protocol name doesn't count as shared", async () => {
-  for (const p of ["http/1.1", "http/1.0", "", undefined, null, "unknown", "h1", "xh2", "\nh2", "http/1.1, h2"]) {
+  for (const p of ["http/1.1", "http/1.0", "h1", "xh2", "\nh2", "http/1.1, h2"]) {
     protocol(p);
     assert.deepEqual(await shares(), { state: "resolved", value: false }, String(p));
+  }
+  for (const p of ["", undefined, null, "unknown"]) {
+    protocol(p);
+    assert.deepEqual(await shares(), { state: "resolved", value: null }, String(p));
   }
 });
 
@@ -679,7 +683,7 @@ test("a refusal crosses over whole, markup and all", async () => {
 test("a server answering nonsense is an error, not a refusal", async () => {
   for (const [body, status] of [["<h1>Bad gateway</h1>", 502], ["", 200], ["null", 200], ['{"id":7}', 201], ['{"id":"1"', 201], ['{"reason":{}}', 429]] as const) {
     const { end } = await runWorker({ open: () => new Response(body, { status }) });
-    assert.deepEqual(end, { type: "error", message: `The server answered HTTP ${status}`, refusal: undefined }, body);
+    assert.deepEqual(end, { type: "error", message: `The server answered HTTP ${status}`, refusal: undefined, ...(status >= 400 && { failure: "site" }) }, body);
   }
 });
 
@@ -693,7 +697,7 @@ test("something thrown that isn't an Error still reaches the page as words", asy
 test("a ping failing halfway ends the test there, with the reason", async () => {
   // 1 checks the protocol, 2 opens the connection, 3 is the first that counts.
   const { calls, end, progress } = await runWorker({ ping: (n) => (n === 4 ? new Response("gone", { status: 404 }) : undefined) });
-  assert.deepEqual(end, { type: "error", message: "Ping failed: HTTP 404", refusal: undefined });
+  assert.deepEqual(end, { type: "error", message: "Ping failed: HTTP 404", refusal: undefined, failure: "site" });
   assert.deepEqual(progress, [{ type: "progress", progress: { phase: "ping", value: 4, t: 0 } }]);
   assert.deepEqual(calls.filter((c) => /load$/.test(c)), []);
 });

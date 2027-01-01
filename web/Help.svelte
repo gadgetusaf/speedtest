@@ -100,7 +100,10 @@
         message = done ? "All done. You don't see their tests any more." : early ? "Canceled. That code doesn't work any more." : ENDED.helper[why];
         void focus();
       },
-      onpeer: (peer) => set({ peer }),
+      onpeer: (peer) => {
+        set({ peer });
+        void focus(); // the buttons for the link go away
+      },
       greet: () => (kept?.step && pending ? [{ t: "step", n: kept.n, step: kept.step }] : []),
       hear,
     }));
@@ -118,6 +121,8 @@
     else if (m.t === "result") { seen = add(seen, fromMsg(m)); live = null; failed = false; }
     else if (m.t === "did" && kept && m.n === kept.n) set({ did: m.n });
   }
+  /** For `aria-disabled`, as a button that is really off loses the keyboard's place. */
+  const off = (s: StepName) => link !== "connected" || pending === "done" || (live !== null && s !== "done");
   function ask(step: StepName) {
     if (!kept) return;
     failed = false;
@@ -204,7 +209,7 @@
           <button class={canShare ? "quiet" : "main"} onclick={copy}>Copy link</button>
           <button class="quiet" onclick={() => line?.stop()}>Cancel</button>
         </div>
-        {#if message}<p class="note" role="status">{message}</p>{/if}
+        <p class="note" role="status">{message}</p>
         {#if showLink}<input class="link" readonly value={address} aria-label="Link for the person you help" onfocus={(e) => e.currentTarget.select()} />{/if}
         <p class="note">Only to the person you talk to. You can leave this page to send it, then come back.</p>
         <h3>Or read them the code</h3>
@@ -228,19 +233,21 @@
         <h3 id="help-steps">Ask them to…</h3>
         <ul class="steps" aria-labelledby="help-steps">
           {#each STEP_NAMES as s (s)}
-            <li><button class={["quiet", { next: next === s }]} disabled={link !== "connected" || pending === "done"} aria-disabled={live !== null && s !== "done"} aria-pressed={pending === s} aria-describedby={next === s ? "help-next" : undefined} onclick={() => { if (live === null || s === "done") ask(s); }}>{stepOf(s).pick}</button>{#if next === s}<span id="help-next" class="note">A good next step</span>{/if}</li>
+            <li><button class={["quiet", { next: next === s }]} aria-disabled={off(s)} aria-pressed={pending === s} aria-describedby={next === s ? "help-next" : undefined} onclick={() => { if (!off(s)) ask(s); }}>{stepOf(s).pick}</button>{#if next === s}<span id="help-next" class="note">A good next step</span>{/if}</li>
           {/each}
         </ul>
       </div>{/if}
     </div>
     <h3>Wi-Fi or provider?</h3>
-    {#if found.verdict}
-      <div class="verdict" role="status">
+    <!-- Always here, so that screen readers hear what appears in it. -->
+    <div role="status">{#if found.verdict}
+      <div class="verdict">
         <h3>{found.verdict.headline}</h3>
         {#each found.verdict.notes as n (n)}<p>{n}</p>{/each}
         <p class="note">Here, “you” is the person you help.</p>
       </div>
-    {:else}<p class="note">{found.need}</p>{/if}
+    {/if}</div>
+    {#if !found.verdict}<p class="note">{found.need}</p>{/if}
     {#if meaning}
       <h3>Their tests, newest first</h3>
       <ol class="tests">

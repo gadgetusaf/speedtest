@@ -273,7 +273,7 @@ const [WifiCheck, Repeat, PlanForm] = await Promise.all(["WifiCheck.svelte", "Re
 const html = (what: unknown, props: object) => render(what as Parameters<typeof render>[0], { props }).body.replace(/<!--.*?-->/g, "");
 const plain = (s: string) => s.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
 /** Each button's words, and whether it can be pressed. */
-const buttons = (page: string) => [...page.matchAll(/<button([^>]*)>(.*?)<\/button>/gs)].map((m) => `${plain(m[2]!)}${/\sdisabled/.test(m[1]!) ? " (off)" : ""}`);
+const buttons = (page: string) => [...page.matchAll(/<button([^>]*)>(.*?)<\/button>/gs)].map((m) => `${plain(m[2]!)}${/\s(disabled|aria-disabled="true")/.test(m[1]!) ? " (off)" : ""}`);
 
 const HISTORY = [entry(4000, 110), entry(3000, 90), entry(2000, 520), entry(1000, 480)];
 /** The Wi-Fi check as it opens with `storage` as the browser's session. */

@@ -30,14 +30,18 @@ export interface Watch {
   pings: number;
   /** Usual ping, ms; 0 until there is one. */
   usual: number;
-  /** Time not watched: speed tests, sleep and waking up. */
+  /** Time not watched: speed tests, sleep and waking up, and restarts of the site. */
   paused: number;
   drops: Drop[];
   /** A dropout that hasn't ended yet began here. */
   since?: number;
   /** When the person said "It just froze". */
   froze?: number[];
+  /** What the events that didn't fit when this was saved came to. They were the earliest. */
+  cut?: Cut;
 }
+/** Times are in ms. `own` are those dropouts when the device itself had no network. */
+export interface Cut { dropouts: number; spikes: number; time: number; own: number; ownTime: number; worst: number }
 
 /** The device's clock, but one that is set back goes on from where it was. */
 export function steady(): () => number {
@@ -58,7 +62,8 @@ export class DropLog {
   private heard = 0; // last reply
   private ticked = 0;
   private offline = false;
-  private woke = 0; // when the device woke, until the first reply after it
+  private woke = 0; // when the device woke or the site restarted, until the first reply after it
+  private restart = false; // it was the site
   private excused = false; // a question is asked anew only once
 
   constructor(now: number) {
@@ -134,6 +139,21 @@ export class DropLog {
     this.woke = now;
     return true;
   }
+  /** The server said that it stops, as it does for an update. Silence until the next answer
+   * isn't the connection's fault, unless it lasts as long as after sleep. Returns true if
+   * the device slept, like tick(). */
+  restarted(now: number): boolean {
+    const w = this.watch;
+    if (this.slept(now)) return true;
+    this.ticked = w.end = now;
+    if (this.woke) return false; // the time already runs
+    // What was silent until now was a dropout.
+    if (this.sent && now - this.sent >= LOST) w.since = this.began();
+    this.skip(0);
+    this.woke = now;
+    this.restart = true;
+    return false;
+  }
   /** The person pressed "It just froze". Two quick presses are one. */
   froze(now: number): void {
     const all = this.watch.froze ?? [];
@@ -145,7 +165,11 @@ export class DropLog {
   }
   /** Awake again, but nothing has answered since, which doesn't count yet. */
   get waking(): boolean {
-    return this.woke > 0;
+    return this.woke > 0 && !this.restart;
+  }
+  /** The same after the site restarted. */
+  get restarting(): boolean {
+    return this.woke > 0 && this.restart;
   }
   /** Time that wasn't watched. An open dropout ends where it was last seen. */
   skip(ms: number): void {
@@ -156,7 +180,7 @@ export class DropLog {
     if (this.woke) w.paused += Math.max(0, w.end - ms - this.woke);
     this.woke = 0;
     this.sent = this.heard = 0;
-    this.excused = this.offline = false;
+    this.excused = this.offline = this.restart = false;
   }
   /** Back from a pause, during which nothing ticked. */
   resume(now: number): void {
@@ -203,18 +227,42 @@ export function frozeText(w: Watch, at: number): string {
 }
 /** "3 of 5 freezes matched trouble here." `outages` are what the problem finder saw. */
 export function frozeCount(w: Watch, outages: { start: number; end: number }[] = []): string {
-  const all = w.froze ?? [];
+  // Nobody knows any more what happened around those before the events that were kept.
+  const first = w.cut && w.drops[0];
+  const all = (w.froze ?? []).filter((at) => !first || at >= first.start);
   if (!all.length) return "";
   const hit = all.filter((at) => seenAt(w, at) || outages.some((o) => o.start <= at + AFTER && o.end >= at - LOOK)).length;
   return `${hit} of ${all.length} ${all.length === 1 ? "freeze" : "freezes"} matched trouble here.`;
 }
 
 const KEY = "speedtest.watches";
-const MAX_WATCHES = 20;
+export const MAX_WATCHES = 20;
 const MAX_DROPS = 300;
+/** How much watching a crash may lose, if nothing happened in that time. */
+const SAVE_EVERY = 30_000;
 type Store = Pick<Storage, "getItem" | "setItem">;
 
 const once = <T>(xs: T[], key: (x: T) => unknown) => [...new Map(xs.toReversed().map((x) => [key(x), x])).values()].reverse();
+
+/** Only the latest events fit, so the others are added up. */
+function trim(all: Drop[], had?: Cut): Pick<Watch, "drops" | "cut"> {
+  const gone = all.slice(0, -MAX_DROPS);
+  if (!gone.length) return { drops: all, ...(had && { cut: had }) };
+  const cut = { ...(had ?? { dropouts: 0, spikes: 0, time: 0, own: 0, ownTime: 0, worst: 0 }) };
+  for (const d of gone) {
+    if (d.kind === "spike") {
+      cut.spikes++;
+      cut.worst = Math.max(cut.worst, d.worst ?? 0);
+      continue;
+    }
+    cut.dropouts++;
+    cut.time += d.end - d.start;
+    if (!d.offline) continue;
+    cut.own++;
+    cut.ownTime += d.end - d.start;
+  }
+  return { drops: all.slice(-MAX_DROPS), cut };
+}
 
 /** Files and storage can hold anything, so only what makes sense is copied. */
 export function cleanWatches(from: unknown): Watch[] {
@@ -228,12 +276,19 @@ export function cleanWatches(from: unknown): Watch[] {
       return d.kind === "dropout" ? [{ kind: d.kind, start: d.start, end: d.end, ...(d.offline === true && { offline: true }) }] : [];
     });
     const froze = Array.isArray(w.froze) ? w.froze.filter((t) => num(t) && t >= w.start && t <= w.end + ASLEEP).slice(-MAX_FROZE) : [];
-    return [{ start: w.start, end: w.end, pings: w.pings, usual: w.usual, paused: w.paused, drops: once(drops, (d) => d.start + d.kind).slice(-MAX_DROPS), ...(froze.length && { froze }) }];
+    const c = w.cut;
+    const sane = c && [c.dropouts, c.spikes, c.time, c.own, c.ownTime, c.worst].every(num) && c.dropouts + c.spikes > 0 && c.own <= c.dropouts && c.ownTime <= c.time;
+    const had = sane ? { dropouts: c.dropouts, spikes: c.spikes, time: c.time, own: c.own, ownTime: c.ownTime, worst: c.worst } : undefined;
+    return [{ start: w.start, end: w.end, pings: w.pings, usual: w.usual, paused: w.paused, ...trim(once(drops, (d) => d.start + d.kind), had), ...(froze.length && { froze }) }];
   });
   return once(watches, (w) => w.start);
 }
 /** As they are saved and backed up. */
-export const packWatches = (watches: Watch[]) => watches.slice(0, MAX_WATCHES).map(({ since: _, ...w }) => ({ ...w, drops: w.drops.slice(-MAX_DROPS) }));
+export const packWatches = (watches: Watch[]) => watches.slice(0, MAX_WATCHES).map(({ since: _, ...w }) => ({ ...w, ...trim(w.drops, w.cut) }));
+/** Saving is slow and wakes other tabs, so a session under way is saved when something
+ * happened in it, and otherwise only now and then. `saved` is how it was the last time. */
+export const worthSaving = (saved: Watch | undefined, now: Watch): boolean =>
+  saved?.start !== now.start || saved.drops.length !== now.drops.length || saved.froze?.at(-1) !== now.froze?.at(-1) || now.end - saved.end >= SAVE_EVERY;
 /** Adds those that aren't here yet, as far as they fit. Newest first. */
 export function addWatches(mine: Watch[], more: Watch[]): Watch[] {
   const here = new Set(mine.map((w) => w.start));
@@ -265,11 +320,39 @@ export function lasted(ms: number): string {
 
 export const dropouts = (ws: Watch[]) => ws.flatMap((w) => w.drops.filter((d) => d.kind === "dropout"));
 
+/** How many events there were, also those that are no longer listed. Times are in ms. */
+export function tally(ws: Watch[]): { dropouts: number; spikes: number; time: number; worst: number } {
+  const all = { dropouts: 0, spikes: 0, time: 0, worst: 0 };
+  for (const { drops, cut } of ws) {
+    for (const d of drops) {
+      if (d.kind === "spike") {
+        all.spikes++;
+        all.worst = Math.max(all.worst, d.worst ?? 0);
+      } else {
+        all.dropouts++;
+        all.time += d.end - d.start;
+      }
+    }
+    if (!cut) continue;
+    all.dropouts += cut.dropouts;
+    all.spikes += cut.spikes;
+    all.time += cut.time;
+    all.worst = Math.max(all.worst, cut.worst);
+  }
+  return all;
+}
+/** Says so if the earliest events of a saved session aren't listed. Older versions of this
+ * page cut them without a word, so a full list is suspect. `when` writes a time. */
+export function cutText(w: Watch, when: (at: number) => string): string {
+  const first = w.drops[0];
+  if (!first) return "";
+  if (w.cut) return `Only the latest ${w.drops.length} of ${w.drops.length + w.cut.dropouts + w.cut.spikes} events are listed. The others were before ${when(first.start)}, and are counted above.`;
+  return w.drops.length === MAX_DROPS ? `Only the latest ${MAX_DROPS} events are kept. There may have been more before ${when(first.start)}.` : "";
+}
+
 export function watchText(ws: Watch[]): string {
   const watched = ws.reduce((t, w) => t + Math.max(0, w.end - w.start - w.paused), 0);
-  const out = dropouts(ws);
-  const spikes = ws.reduce((n, w) => n + w.drops.length, 0) - out.length;
+  const all = tally(ws);
   const count = (n: number, one: string) => `${n || "no"} ${one}${n === 1 ? "" : "s"}`;
-  const total = out.reduce((t, d) => t + d.end - d.start, 0);
-  return `Watched for ${lasted(watched)}: ${count(out.length, "dropout")}${out.length ? ` (${lasted(total)} in total)` : ""} and ${count(spikes, "lag spike")}.`;
+  return `Watched for ${lasted(watched)}: ${count(all.dropouts, "dropout")}${all.dropouts ? ` (${lasted(all.time)} in total)` : ""} and ${count(all.spikes, "lag spike")}.`;
 }

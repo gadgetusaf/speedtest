@@ -16,9 +16,13 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"syscall"
 	"time"
+	_ "time/tzdata" // the Docker image has no files but this program
+
+	"speedtest/version"
 )
 
 //go:embed all:static
@@ -36,6 +40,7 @@ func main() {
 	flag.BoolVar(&c.TrustProxy, "trust-proxy", true, "take visitors' addresses from X-Forwarded-For; turn off if visitors can connect without a proxy")
 	trustedProxies := flag.String("trusted-proxies", "", "believe X-Forwarded-For only from these addresses or ranges, such as 172.20.0.5 (default whoever connects)")
 	flag.BoolVar(&c.HideBusyPing, "hide-busy-ping", false, "leave out ping under load; for when a proxy in front adds delay of its own")
+	flag.BoolVar(&c.LongTest, "long-test", false, "offer a test of one minute that shows if the speed lasts; it can move about 7.5 GB at 1000 Mbps")
 	flag.Float64Var(&c.MaxDownload, "max-download", 0, "the most a visitor can download through this server, in Mbps; results near it read \"at least\" (default unknown)")
 	flag.Float64Var(&c.MaxUpload, "max-upload", 0, "the same for upload")
 	flag.StringVar(&c.SiteName, "site-name", "", "name shown on the page (default \"Speed test\")")
@@ -48,12 +53,16 @@ func main() {
 	logDays := flag.Int("log-days", 0, "keep a record of each test for this many days; 0 to keep none")
 	logAddresses := flag.String("log-addresses", "full", "what those records keep of visitors' addresses: full, short or none")
 	logMaxMB := flag.Int64("log-max-mb", 500, "the most room for them, in MB; then the oldest days are deleted first")
+	timeZone := flag.String("time-zone", "", "time zone for the hours in Trends, such as America/New_York (default UTC)")
 	linkDays := flag.Int("link-days", 0, "let visitors make short links to results, kept for this many days; 0 for none")
 	flag.IntVar(&c.MaxHomes, "homes", 0, fmt.Sprintf("let people watch their homes here: the most homes, up to %d; 0 for none", maxHomes))
 	dataDir := flag.String("data-dir", "", "folder for all that is kept over a restart (default nothing is)")
 	bench := flag.Bool("bench", false, "serve /bench, which logs results here (dev only)")
 	health := flag.String("health", "", "check that the server at this URL answers, then exit")
 	flag.Parse()
+	if *health == "" { // before anything that can stop it, as that may be new in this version
+		log.Printf("version %s", version.Long())
+	}
 	if flag.NArg() > 0 {
 		log.Fatalf("unexpected argument %q", flag.Arg(0))
 	}
@@ -75,6 +84,9 @@ func main() {
 		log.Fatal("-trusted-proxies needs -trust-proxy")
 	}
 
+	if c.Zone, err = readTimeZone(*timeZone); err != nil {
+		log.Fatalf("-time-zone: %v", err)
+	}
 	if err := c.tidyBrand(); err != nil {
 		log.Fatal(err)
 	}
@@ -171,7 +183,7 @@ func main() {
 	}
 
 	ended := make(chan struct{})
-	srv.RegisterOnShutdown(func() { tests.stop(); close(ended) })
+	srv.RegisterOnShutdown(func() { tests.stop(); tests.monitorsGone(1500 * time.Millisecond); close(ended) })
 	stop, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	failed := make(chan error, 1)
@@ -191,7 +203,7 @@ func main() {
 	if err := srv.Shutdown(wait); errors.Is(err, context.DeadlineExceeded) {
 		log.Print("stopped with requests still running")
 	}
-	<-ended // Shutdown doesn't wait for it, and the log needs the tests it cut off
+	<-ended // Shutdown doesn't wait for it, and the log needs the tests and monitors it cut off
 	// The log comes last, as it can take seconds, and Docker is about to lose patience.
 	close(keeping)
 	select {
@@ -248,6 +260,10 @@ func (c *Config) openData(dir string, logDays int, logMaxMB int64, logAddresses 
 		log.Printf("nothing will be kept over a restart, as -data-dir can't be written: %v", err)
 		return nil
 	}
+	now := time.Now()
+	if c.clock = checkClock(dir, now); c.clock.odd(now) {
+		log.Printf("warning: the clock says %s, but %s was last used at %s. In case the clock is wrong, nothing old is deleted for the first hour", now.UTC().Format(time.DateTime), dir, c.clock.last.UTC().Format(time.DateTime))
+	}
 	if logDays != 0 {
 		if err := logAllowed(*c, metricsAddr, password); err != nil {
 			return err
@@ -259,6 +275,9 @@ func (c *Config) openData(dir string, logDays int, logMaxMB int64, logAddresses 
 			return err
 		}
 		log.Printf("each test is logged in %s for up to %s (addresses: %s)", dir, c.Log.period(), logAddresses)
+		if slices.ContainsFunc(c.Names.ranges(), func(n namedRange) bool { return fuller(plainRange(n.Range), logAddresses) }) {
+			log.Printf("warning: -log-addresses is %s, but names.json has names for fuller addresses than that. They stay until you delete them, at /names", logAddresses)
+		}
 		if metricsAddr == "" {
 			log.Print("there is no page to read the test log on: set -metrics-addr for that")
 		}
@@ -294,8 +313,11 @@ func (c *Config) openData(dir string, logDays int, logMaxMB int64, logAddresses 
 
 // sweepData deletes what is over: blocks, links and notes. The log does its own.
 func (c *Config) sweepData(now time.Time) {
+	c.Links.sweep(now) // looks at the clock itself
+	if c.clock.odd(now) {
+		return
+	}
 	c.Blocks.sweep(now)
-	c.Links.sweep(now)
 	if c.Log != nil && c.Names != nil {
 		c.Names.sweep(c.Log.oldest(now))
 		c.Names.dropDamaged(now, max(1, c.Log.days))

@@ -6,8 +6,8 @@ import { afterEach, beforeEach, mock, test as plain } from "node:test";
 
 const ORIGIN = "https://speed.test";
 const GLOBALS = ["self", "caches", "fetch", "location"] as const;
-const BASICS = ["/", "/icon-192.png", "/icon.svg", "/index.js", "/privacy", "/site.webmanifest"];
-const PAGE = '<script src="/index.js"></script><link href="/assets/index-A1.css">';
+const BASICS = ["/", "/icon-192.png", "/icon.svg", "/privacy", "/site.webmanifest"];
+const PAGE = '<script src="/assets/page-A1.js"></script><link href="/assets/index-A1.css">';
 
 /** An answer that never comes fails its test instead of hanging the run. */
 const test = (name: string, run: () => Promise<void>) => plain(name, { timeout: 5000 }, run);
@@ -82,7 +82,7 @@ afterEach(() => {
 async function start(replies: Record<string, Reply> = {}) {
   const storage = new Storage();
   const server: Record<string, Reply> = Object.assign(Object.create(null), {
-    "/": PAGE, "/index.js": "app()", "/assets/index-A1.css": "body{}",
+    "/": PAGE, "/assets/page-A1.js": "app()", "/assets/index-A1.css": "body{}",
     "/privacy": "policy", "/icon.svg": "<svg/>", "/icon-192.png": "png", "/site.webmanifest": "{}", ...replies,
   });
   const fetched: string[] = [];
@@ -146,7 +146,7 @@ function seeded(seed: number) {
   const below = (n: number) => Math.floor(next() * n);
   return { below, pick: <T>(list: readonly T[]) => list[below(list.length)] };
 }
-const nameOf = (page: string, script: string) => `page-${createHash("sha256").update(page + script).digest("hex").slice(0, 16)}`;
+const nameOf = (page: string) => `page-${createHash("sha256").update(page).digest("hex").slice(0, 16)}`;
 
 // Addresses made to look like something else.
 
@@ -308,7 +308,7 @@ test("invariant: answers within 4 seconds are used, later ones aren't", async ()
 
 // Damaged or hostile pages while saving.
 
-for (const [path, code] of [["/", 503], ["/index.js", 404], ["/assets/index-A1.css", 403]] as const) {
+for (const [path, code] of [["/", 503], ["/assets/page-A1.js", 404], ["/assets/index-A1.css", 403]] as const) {
   test(`a ${code} for ${path} stops the save, says so, and leaves the old version alone`, async () => {
     const w = await start({ [path]: status(code) });
     w.storage.seed("page-old", { "/": "old page" });
@@ -318,7 +318,7 @@ for (const [path, code] of [["/", 503], ["/index.js", 404], ["/assets/index-A1.c
 }
 
 test("a page cut off halfway is not saved", async () => {
-  const w = await start({ "/index.js": cutOff });
+  const w = await start({ "/assets/page-A1.js": cutOff });
   w.storage.seed("page-old", { "/": "old page" });
   await assert.rejects(w.install(), { message: "connection lost" });
   assert.deepEqual(w.storage.names(), ["page-old"]);
@@ -330,7 +330,7 @@ test("only takes plain script and style names from the page, always from this si
       "https://evil.example/assets/ours-1.js", "//evil.example/assets/ours-2.css", "assets/../api/move/x.js", "assets/%2e%2e/api/a.js",
       "myassets/no.js", "assets/deep/er.js", "assets/.js/", "assets/photo.png", "ASSETS/loud.js", "assets/\u202Egnp.js", "assets/ sp.js",
     ].join("\n"),
-    "/index.js": "", "/assets/ours-1.js": "1", "/assets/ours-2.css": "2",
+    "/assets/ours-1.js": "1", "/assets/ours-2.css": "2",
   });
   await w.install();
   assert.deepEqual([...w.storage.only().keys()].sort(), ["/assets/ours-1.js", "/assets/ours-2.css", ...BASICS].sort());
@@ -339,7 +339,7 @@ test("only takes plain script and style names from the page, always from this si
 
 test("keeps the whole name of files with dots, dashes and underscores", async () => {
   const names = ["/assets/index-D_x-9.min.css", "/assets/_-.worker.js", "/assets/a.css.js"];
-  const w = await start({ "/": "", "/index.js": names.map((n) => `"${n}"`).join(), ...Object.fromEntries(names.map((n) => [n, `is ${n}`])) });
+  const w = await start({ "/assets/page-A1.js": names.map((n) => `"${n}"`).join(), ...Object.fromEntries(names.map((n) => [n, `is ${n}`])) });
   await w.install();
   w.goOffline();
   for (const n of names) assert.equal(await w.read(n), `is ${n}`, n);
@@ -352,7 +352,7 @@ test("a file named ten thousand times is fetched once", async () => {
 });
 
 test("finds a file named at the very end of a 4 MB page", async () => {
-  const w = await start({ "/index.js": `${"assets/".repeat(600_000)}"assets/last.js"`, "/assets/last.js": "last" });
+  const w = await start({ "/assets/page-A1.js": `${"assets/".repeat(600_000)}"assets/last.js"`, "/assets/last.js": "last" });
   await w.install();
   w.goOffline();
   assert.equal(await w.read("/assets/last.js"), "last");
@@ -360,9 +360,9 @@ test("finds a file named at the very end of a 4 MB page", async () => {
 
 test("saves bytes that aren't valid text exactly as they came", async () => {
   const odd = new Uint8Array([0xef, 0xbb, 0xbf, 0x00, 0xff, 0xfe, 0xc3, 0x28, 0xed, 0xa0, 0x80]);
-  const w = await start({ "/": odd, "/index.js": odd, "/icon-192.png": odd });
+  const w = await start({ "/assets/page-A1.js": odd, "/privacy": odd, "/icon-192.png": odd });
   await w.install();
-  for (const p of ["/", "/index.js", "/icon-192.png"]) assert.deepEqual(w.storage.only().get(p), odd, p);
+  for (const p of ["/assets/page-A1.js", "/privacy", "/icon-192.png"]) assert.deepEqual(w.storage.only().get(p), odd, p);
 });
 
 test("invariant: a version is named by its content, 16 hex digits, and holds exactly what was served", async () => {
@@ -371,15 +371,14 @@ test("invariant: a version is named by its content, 16 hex digits, and holds exa
   const w = await start();
   for (let i = 0; i < 200; i++) {
     const make = () => Array.from({ length: r.below(12) }, () => r.pick(bits)).join("") + " ";
-    const [page, script] = [make() + i, make()];
+    const page = make() + i;
     // Names the random text happens to form are served too.
-    for (const [name] of (page + script).matchAll(/assets\/[.\w]+/g)) w.server[`/${name}`] = "chance";
+    for (const [name] of page.matchAll(/assets\/[.\w]+/g)) w.server[`/${name}`] = "chance";
     w.server["/"] = page;
-    w.server["/index.js"] = script;
     await w.install();
-    const input = `#${i} ${JSON.stringify([page, script])}`;
-    assert.deepEqual(w.storage.names(), [nameOf(page, script)], input);
-    assert.deepEqual([...w.storage.only()].filter(([p]) => p === "/" || p === "/index.js").sort(), [["/", bytes(page)], ["/index.js", bytes(script)]], input);
+    const input = `#${i} ${JSON.stringify(page)}`;
+    assert.deepEqual(w.storage.names(), [nameOf(page)], input);
+    assert.deepEqual(w.storage.only().get("/"), bytes(page), input);
   }
 });
 
@@ -404,7 +403,7 @@ const full = () => { throw new DOMException("no room", "QuotaExceededError"); };
 test("when storage fills up, the old version still opens offline with its own files", async () => {
   const w = await start();
   w.storage.seed("page-old", { "/": "old page", "/assets/old.js": "old script" });
-  w.storage.trouble = (step, what) => { if (step === "put" && what === "/index.js") full(); };
+  w.storage.trouble = (step, what) => { if (step === "put" && what === "/assets/page-A1.js") full(); };
   await assert.rejects(w.install(), { name: "QuotaExceededError" });
   w.goOffline();
   assert.deepEqual([await w.read("/"), await w.read("/assets/old.js")], ["old page", "old script"]);
@@ -443,7 +442,7 @@ for (const [address, body] of [["/", PAGE], ["/assets/index-A1.css", "body{}"]])
 
 test("clears out every other version, however oddly it is named", async () => {
   const w = await start();
-  const name = nameOf(PAGE, "app()");
+  const name = nameOf(PAGE);
   for (const old of ["", "__proto__", "page-", name.slice(0, -1), `${name}0`, name.toUpperCase(), ` ${name}`, "v1", "\u{1F4A9}"]) w.storage.seed(old, { "/": "old" });
   await w.install();
   assert.deepEqual(w.storage.names(), [name]);

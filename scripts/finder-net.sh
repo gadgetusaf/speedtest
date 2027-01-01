@@ -1,14 +1,17 @@
 #!/bin/sh
 # Checks the problem finder on a small network inside Docker: home, router,
-# provider and internet, each cut for 3 and 10 seconds. In "silent", one public
+# provider and internet, each cut for 6 and 10 seconds. Under about 5 the finder may say
+# nothing, as it gives a full line 3 seconds to answer. In "silent", one public
 # service that is also the first name server never answers. In "loss-" 3% of pings
 # get lost at that place, and in "lag-" it adds 100 ms. In "loss-inside" that is the
 # line, but the router also drops a fifth of the pings to itself. In "names-slow" the usual
 # name service takes 100 ms longer than the public ones, in "names-dead" it stops answering,
-# and in "names-blocked" the public ones never answer lookups. Takes about a minute.
+# and in "names-blocked" the public ones never answer lookups. In "big-lost" the line takes only
+# 1400 bytes and nobody says so, in "big-told" the router says so, as it should, in "big-one"
+# one service ignores long pings, and in "big-fine" all get through. Takes about a minute.
 # Needs Docker and Go; changes nothing outside its containers.
 set -eu
-cuts=${CUTS:-home unplugged line beyond dns one silent loss- loss-home loss-line loss-beyond loss-inside lag-home lag-line lag-beyond names-slow names-dead names-blocked}
+cuts=${CUTS:-home unplugged line beyond dns one silent loss- loss-home loss-line loss-beyond loss-inside lag-home lag-line lag-beyond names-slow names-dead names-blocked big-lost big-told big-one big-fine}
 
 if [ "${1:-}" != inside ]; then
   cd "$(dirname "$0")/../server"
@@ -114,6 +117,30 @@ case $cut in
     else echo "BAD  $cut"; cat /results.txt; fi
     exit ;;
 esac
+case $cut in big-*)
+  case $cut in big-lost|big-told)
+    at router ip link set to-provider mtu 1400; at provider ip link set to-router mtu 1400 ;;
+  esac
+  [ "$cut" != big-lost ] || at router iptables -I OUTPUT -p icmp --icmp-type fragmentation-needed -j DROP
+  [ "$cut" != big-one ] || at internet iptables -I INPUT -d 8.8.8.8 -p icmp -m length --length 1000: -j DROP
+  lines=0; [ "$cut" != big-lost ] || lines=1
+  verdict=ok
+  # Twice, so that what the system learned the first time changes nothing. Then with the other kind
+  # of socket, which Docker's own image has to use.
+  for how in user user raw; do
+    if [ $how = raw ]; then
+      at home sysctl -qw net.ipv4.ping_group_range="1 0"
+      run="at home setpriv --bounding-set=-all,+net_raw --inh-caps=-all"
+    fi
+    $run /f/finder check -no-router >/results.txt 2>&1 || verdict=BAD
+    grep -q "3 of 3 services answer" /results.txt || verdict=BAD
+    [ "$(grep -c "^Large packets  may get lost: 3 of 3 services" /results.txt)" = $lines ] || verdict=BAD
+    [ "$(grep -c "^Large packets" /results.txt)" = $lines ] || verdict=BAD
+    [ $verdict = ok ] || { echo "BAD  $cut, $how"; cat /results.txt; exit; }
+  done
+  echo "ok   $cut"
+  exit ;;
+esac
 case $cut in
   names-slow)
     at provider tc qdisc add dev to-router root handle 1: prio
@@ -141,7 +168,7 @@ case $cut in names-*)
   exit ;;
 esac
 expected=
-lengths="3 10"
+lengths="6 10"
 [ "$cut" = dns ] && lengths=30 # lookups are only checked every 20 s
 for length in $lengths; do
   from=$(date +%s%3N); change -I; sleep $length

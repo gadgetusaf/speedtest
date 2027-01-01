@@ -73,7 +73,7 @@ test("marks of crowded tests are kept apart, backed up and exported", () => {
   assert.deepEqual(restore(file, [])!.crowded, [es[1]!.at]);
   assert.deepEqual(restore(file.replace(/"crowded":\[[^\]]*\]/, '"crowded": "<b>"'), [])!.crowded, []);
   assert.deepEqual(restore(toBackup(es, NO_PLAN).replace(/"crowded":\[\],/, ""), [])!.entries, es); // an older backup
-  assert.deepEqual(toCsv(es, c).split("\r\n").map((l) => l.split(",").at(-1)), ["other_tests_running", "", "yes", "", ""]);
+  assert.deepEqual(toCsv(es, c).split("\r\n").map((l) => l.split(",")[15]), ["other_tests_running", "", "yes", "", undefined]);
 });
 
 test("a full history stays quick and fits", () => {

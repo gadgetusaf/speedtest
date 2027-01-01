@@ -43,7 +43,7 @@ To put it on the internet, use [Compose behind a proxy](#running-it-with-docker)
 - **Data:** it counts what tests use, and can ask before passing a monthly limit.
 - **As an app:** it can be installed, and opens offline to saved tests.
 - **For whoever runs the site**, and off at first: a [log of all tests](#test-log) with trends, a
-  [block list](#block-list), [short links](#short-links) and [other homes](#my-homes) to look after.
+  [block list](#block-list), [short links](#short-links), a [test of one minute](#limits) that shows if the speed lasts, and [other homes](#my-homes) to look after.
 
 [docs/wave-14.md](docs/wave-14.md) has the latest changes.
 
@@ -96,12 +96,15 @@ server doesn't start, and `docker compose logs` says why.
 | `TESTS_PER_HOUR` | `-tests-per-hour` | 30 | Tests per visitor (IPv4 address or IPv6 /64) per hour. Also allows only 3 at once each. An IPv6 /48 gets 4 times that an hour, and 6 at once. |
 | `DAILY_GB` | `-daily-gb` | 0 | Stops starting tests after this much data in a UTC day. Without `-data-dir`, restarting resets the count. |
 | `VISITOR_GB` | `-visitor-gb` | a quarter of `DAILY_GB` | The same for each visitor, so that one can't use up everyone's. An IPv6 /48 counts as one visitor here. `0` lifts it. Restarting resets it. |
+| `LONG_TEST` | `-long-test` | false | Offers "Does the speed last?", which tests one way for 60 seconds. Each run moves about 750 MB at 100 Mbps and 7.5 GB at a gigabit, and holds one of `MAX_TESTS` for over a minute. All limits here count it. Set `DAILY_GB` if your traffic costs money. |
 | `TRUST_PROXY` | `-trust-proxy` | true | Reads visitors' addresses from `X-Forwarded-For`. Use `false` if visitors connect without a proxy, or they can fake their address and dodge the limits. |
 | `TRUSTED_PROXIES` | `-trusted-proxies` | whoever connects | Believes `X-Forwarded-For` only from these addresses or ranges, with commas between. See [the proxy's address](#before-putting-it-on-the-internet). |
 
 `0` turns a limit off. Limits apply when a test starts, and one under way may finish. Only a
-test that goes on for longer than any of this site's, once the data of the day is used up, is cut off.
-A test moves 10 to 20 seconds' worth of the visitor's connection: roughly
+test that moves data for more than 35 seconds, once the data of the day is used up, is cut off. Of this site's
+own tests, only the one of `LONG_TEST` takes that long. Without it, a minute is no more than the server lets
+any test take; the setting only decides whether the page offers it.
+A usual test moves 10 to 20 seconds' worth of the visitor's connection: roughly
 130 to 260 MB at 100 Mbps each way, and 1.3 to 2.6 GB at a gigabit each way. Each direction
 ends once its speed and ping have held still for 3 seconds, and after 10 seconds at the latest.
 
@@ -112,7 +115,7 @@ ends once its speed and ping have held still for 3 seconds, and after 10 seconds
 | `SITE_NAME` | `-site-name` | Speed test | The site's name, up to 40 characters. |
 | `ACCENT` | `-accent` | blue | The color of the Start button, other main buttons and the icon, such as `'#0a7d4f'`. Keep the quotes. |
 | `HIDE_BUSY_PING` | `-hide-busy-ping` | false | Leaves out ping under load, its grade and the advice based on it. For a [proxy that adds delay](#before-putting-it-on-the-internet). |
-| `MAX_DOWNLOAD`, `MAX_UPLOAD` | `-max-download`, `-max-upload` | 0, unknown | The most Mbps a visitor can get through this server, proxy included. Results of 90% of that or more then read "at least". |
+| `MAX_DOWNLOAD`, `MAX_UPLOAD` | `-max-download`, `-max-upload` | 0, unknown | The most Mbps a visitor can get through this server, proxy included. Results of 90% of that or more then read "at least". With both set, a test is only marked as slowed by others if all tests together reached half of one of them. |
 | `SIGNAL_SHORTCUT` | `-signal-shortcut` | none | The iCloud link of a shortcut for [Wi-Fi signal on iPhone](#wi-fi-signal-on-iphone). |
 
 To find the most your server can deliver, take the best of a few tests from a line that is surely faster,
@@ -140,8 +143,9 @@ All off at first.
 | `SECUREADMIN` | none, see below | off | `1` takes that password off. Only behind a proxy with a sign-in; [read this first](#monitoring). |
 | `ADMIN_HOSTS` | `-admin-hosts` | empty | The only names that pages without a password answer to, such as `status.example.com`, separated by commas. IP addresses and local names always work. See [Monitoring](#monitoring). |
 | `LOG_DAYS` | `-log-days` | 0, off | Keeps a record of each test for up to this many days, at most 400. See [Test log](#test-log). |
-| `LOG_ADDRESSES` | `-log-addresses` | full | What the records keep of visitors' addresses: `full`, `short` (the first part, a /24 or /48) or `none`. |
+| `LOG_ADDRESSES` | `-log-addresses` | full | What the records keep of visitors' addresses: `full`, `short` (the first part, a /24 or /48) or `none`. Changing it [doesn't change older records](#test-log). |
 | `LOG_MAX_MB` | `-log-max-mb` | 500 | The most room for the records. Then the oldest days are deleted first. One visitor can fill a 200th of it a day, or 0.5 MB if that is more. |
+| `TIME_ZONE` | `-time-zone` | empty, UTC | Your time zone for the hours in [Trends](#test-log), such as `America/New_York`. |
 | `LINK_DAYS` | `-link-days` | 0, off | Lets visitors make [short links](#short-links) to their results, kept for this many days, at most 365. |
 | `HOMES` | `-homes` | 0, off | The most [homes](#my-homes) that can be watched here, up to 100. |
 
@@ -159,7 +163,7 @@ running programs. With `docker run`, your pages need a port and a password:
 | `PROXY_NETWORK` | none | `artifacts_netbird` | The Docker network the proxy is on. |
 | `BIND_IP` | none | `0.0.0.0` | Where the site listens: all of this machine's IPv4 addresses, or `127.0.0.1` for itself only. |
 | `PORT` | none | 8080 | The port on that address. |
-| `IMAGE` | none | `ghcr.io/gadgetusaf/speedtest:latest` | With a commit's full number instead of `latest`, stays on one version, or goes back. |
+| `IMAGE` | none | `ghcr.io/gadgetusaf/speedtest:latest` | With a commit's full number instead of `latest`, stays on one version, or [goes back](#security-updates). |
 | none | `-addr` | `127.0.0.1:8080`, all addresses in Docker | Where the server listens. |
 | none | `-data-dir` | `/data` in Docker, else none | Folder for all that is [kept over a restart](#what-is-kept). The test log, short links and homes need it. |
 
@@ -209,17 +213,35 @@ running programs. With `docker run`, your pages need a port and a password:
 ### Security updates
 
 GitHub rebuilds and publishes the image every Monday with the latest Go fixes, after
-checking for known vulnerabilities. Your server gets it when you run
+checking for known vulnerabilities. First note which version you have, in case you want
+to go back: the full number under "Version" on the [status page](#monitoring), or in the log:
+
+    docker compose logs | grep version
+
+Then get the new one:
 
     docker compose pull && docker compose up -d
 
+With `docker run`, restarting isn't enough. Get the new image, remove the container, and then repeat the whole
+`docker run` command that you started it with. What is in the volume (`-v`) stays:
+
+    docker pull ghcr.io/gadgetusaf/speedtest
+    docker stop speedtest && docker rm speedtest
+
+To go back to an older version, set [`IMAGE`](#addresses-and-folders) to `ghcr.io/gadgetusaf/speedtest:` and the number
+you noted, and run `docker compose up -d`. First take settings
+that version doesn't have yet out of `.env`, or it won't start; `docker compose logs` then names the first one. If your
+`compose.yaml` is from before January 2027, get the newest one too, as it passed every setting, also unused ones.
+
 GitHub pauses the weekly build after 60 days without a commit; the Actions tab has a
-button to turn it back on.
+button to turn it back on. A weekly build without other changes has the same number; only the Go version under
+"Version" is newer. An image you build yourself calls itself a development build, unless you add
+`--build-arg COMMIT=… --build-arg COMMIT_DATE=…`.
 
 ### Monitoring
 
 With [`STATUS_ADDR`](#owners-pages-and-what-is-stored) set, a status page shows tests, data used and refusals, since the
-last restart and since counting began. It has no password. The test log, block list, short links and homes are at the same address, behind
+last restart and since counting began, and which version runs. It reloads every 15 seconds until you choose Stop refreshing. It has no password. The test log, block list, short links and homes are at the same address, behind
 `ADMIN_PASSWORD`. The safest address is `127.0.0.1:9090`, opened
 from your computer with
 
@@ -253,7 +275,7 @@ use the address and **the whole site stays down**. Other containers on the proxy
 network can reach the status page too, and with `SECUREADMIN=1` all of these pages.
 
 `/healthz` answers `ok`; Docker checks it every 30 s. `/metrics` is in Prometheus
-format. Worth an alert:
+format, and names the version in `speedtest_build_info`. Worth an alert:
 
 - the site is down, or `/healthz` fails
 - `speedtest_tests_refused_total{reason="busy"}` keeps rising: the server is too small
@@ -269,7 +291,8 @@ below does, if you turn it on.
 With `LOG_DAYS` set, the server keeps a record of every test: when it ran and how it ended,
 the visitor's IP address and browser, the data moved, and the speeds and pings the browser measured. Refused
 tests and drop monitor connections are recorded too. Names, plan speeds, dropouts
-and problem finder results stay in the visitor's browser, and tests from before can't be added.
+and problem finder results stay in the visitor's browser, and tests from before can't be added. A comparison with a single download
+and the test of one minute are recorded as such, without their speeds.
 
     LOG_DAYS=90
     ADMIN_PASSWORD='a long password'
@@ -285,20 +308,34 @@ the matches as CSV or JSON lines, and delete a test or everything from an addres
   the privacy policy says what is kept, why and for how long. An IP address is personal data in many countries,
   so have the policy checked first. If someone asks for their records, search for their address
   and save the matches; if they want them deleted, use the link below the list.
+- **Record numbers.** After a test, the page shows the number of its record under "All the numbers", and
+  the visitor's browser keeps it with the test. Enter it on `/tests` to open that record, whatever
+  `LOG_ADDRESSES` is. It gives visitors no access. It also doesn't prove whose test it was, as anyone can pass it on.
+  A record can still be missing if the disk was full.
 - **Results come from visitors' browsers**, so they can be made up. A result that needs more data
   than the server moved is marked "doesn't add up".
 - The page and the port have no HTTPS. Use the SSH tunnel, or a VPN.
 - If the disk is full or too slow, tests go on without a record. The status page and
   `speedtest_log_dropped_total` count those.
-- Refusals are counted per visitor and hour, and written when the hour is over.
+- Refusals are counted per visitor and hour, and written when the hour is over. Until then the list of refused tests
+  shows them separately, and saved files leave them out.
 - The records are one file per day in the data folder; see [What is kept](#what-is-kept).
+- **Keeping less of addresses** with `LOG_ADDRESSES` only changes new records, as the server never rewrites old ones.
+  While older ones still have more, it warns at each start and on `/tests`, and the privacy policy says so. They
+  go when their time is over. To delete them sooner, search `/tests` for `0.0.0.0/0` and use "Delete everything
+  from", then do the same with `::/0`. That deletes all records with an address, whole and from all days; with `short`, also
+  the new ones. Names stay until you delete them at `/names`.
 - **Turning it off** stops new records but leaves the old ones, and the policy then says that none
-  are kept. Until you delete them, the server warns at each start. If your folder is called `speedtest`, this does it:
+  are kept. Until you delete them, the server warns at each start. This deletes all records, names and notes for good,
+  and lists the files that are left. None should start with `tests-` or `names`:
 
-      docker run --rm -v speedtest_data:/data alpine sh -c 'rm -f /data/tests-*.jsonl /data/names.json'
+      docker run --rm --volumes-from "$(docker compose ps -aq speedtest)" alpine sh -c 'rm -f /data/tests-*.jsonl* /data/names.json*; ls /data'
+
+  Run it in the folder with your `compose.yaml`. With `docker run`, it is `--volumes-from speedtest` instead.
 
 **Trends**, at `/trends`, shows typical speeds by hour, weekday, browser and network, and names the
-slowest hour and day if they stand out. Enter how many hours you are ahead of UTC to see your own time. Different people test at
+slowest hour and day if they stand out. The hours are in UTC unless
+you set `TIME_ZONE`, which also knows when the clocks change. You can enter a fixed difference in hours on the page instead. Different people test at
 different hours, so a slow hour can also mean slow visitors.
 
 **Names and notes.** On a test's own page you can name its address or a range, such as "Office", and write a
@@ -309,7 +346,7 @@ until you delete them, at `/names`.
 
 With `ADMIN_PASSWORD` and `STATUS_ADDR` set, `/blocks` on the status page's address blocks an address or range for
 1 to 365 days. The test log isn't needed. Blocked visitors can read the page, but can't run tests, watch for drops,
-move their history, make short links, help someone or use My homes. The privacy policy then says that you may save blocked addresses.
+move their history, make short links, help someone or use My homes. A drop monitor or help session that is already open ends within about a minute. The privacy policy then says that you may save blocked addresses.
 
 - Many homes can share one address, and one block then stops them all.
 - If the proxy doesn't pass on visitors' addresses, everybody looks the same, and one block stops everybody.
@@ -318,10 +355,11 @@ move their history, make short links, help someone or use My homes. The privacy 
 ### Short links
 
 With `LINK_DAYS` set, "Make a short link" under a result gives an address such as
-`https://speedtest.example.com/r/k7f3qw2m`. The server keeps that result, without a name or address, for
+`https://speedtest.example.com/r/k7f3qw2m`. The server keeps that result and the day the link was made, without a name or address, for
 that many days or until the visitor deletes it, and the policy says so. Nothing but results can be stored.
 Each visitor can make 20 an hour and have 100, and there can be 10,000 at a time. A restart forgets who made which, so the 100 then start again. To delete one for someone, use `/links` on
-the status page's address. The long link still works for ever and stores nothing.
+the status page's address. It also shows how many were made each day, and can delete all of a day, for when somebody fills the
+list. The server's log says once when it is full. The long link still works for ever and stores nothing.
 
 ### My homes
 
@@ -339,12 +377,13 @@ Open `/homes` on the status page's address and make an invitation. It works once
 Use `sudo` for a finder that is installed on Linux, and `docker exec -it finder /finder pair …` with Docker.
 If the answer gets lost, run it again: the invitation still works. It shows a link and a QR code; open it on your phone or computer. Everyone with the link can see the home,
 and delete it, but not change what it says. The server can't read names, speeds or outages, but sees when a home sends something and
-how much. A home counts as silent after 5 minutes: that can be an outage, a power cut or just a computer
+how much. Under Details, the page says from which month the finder there is. A home counts as silent after 5 minutes: that can be an outage, a power cut or just a computer
 that is off. It is deleted after 90 days without contact. A server that stands in the home it watches can't
 tell anyone when that home is offline. Setting `HOMES=0` deletes nothing; delete the `homes` folder in the
 data folder yourself.
 
-`./finder pair` shows the link again. `./finder unpair` deletes the home on the site; with `-force` it only
+`./finder pair` shows the link again. If the home was deleted on the site, `./finder pair -invite=CODE` with a new
+invitation pairs it again and makes a new link. `./finder unpair` deletes the home on the site; with `-force` it only
 forgets it here, and the site keeps what it has for up to 90 days. Removing the finder doesn't unpair it. A
 paired finder uses roughly 70 MB a month for this.
 
@@ -397,6 +436,9 @@ With `docker run`, use `docker stop speedtest`, `--volumes-from speedtest` and `
 second command replaces files of the same name and leaves the others. Don't use `docker compose cp` for this: the
 files would belong to another user than the server's, 65532, and then it can't read them and doesn't start.
 
+If the clock looks wrong when the server starts, more than an hour behind the last use of this folder or more than 2 days
+ahead of it, the server says so and deletes nothing old for up to an hour. That also happens after a break of more than 2 days.
+
 The time limits don't reach copies, so delete those yourself. A file with damaged contents is renamed to
 `.damaged`, and the server starts without it.
 
@@ -433,15 +475,18 @@ On Windows, in PowerShell:
 For Windows on an Arm processor, it is `finder-windows-arm64.exe`.
 
 On Linux, `sudo ./finder install` takes along the results, alerts and pairing that you had without `sudo`, but stop that finder first.
+Installing as administrator on Windows does the same.
 
 On Windows, open PowerShell with "Run as administrator" to install it for the computer. It then starts with Windows
 and runs while nobody is logged in, under an account with few rights. `report`, `alert` and the like need such a
-PowerShell too. Results from an earlier install are taken over. Installed without admin rights, it only runs while you are logged in.
+PowerShell too. Installed without admin rights, it only runs while you are logged in.
 For tests inside your home, install it with `-home`: that also lets your devices through Windows' firewall.
 
 Then `./finder report` prints what it found in the last 30 days (`-days=90` for all), and `./finder export` writes the file to open on the
 page. On Linux both need `sudo`. `uninstall` removes it and keeps the results. Installing
-again with a newer download updates it; repeat any options.
+again with a newer download updates it. `./finder version` says which version a download is; the log of an installed one says it at each start. Without options it keeps those from before and shows them. With any option, only
+the ones you give count, and it says what changed or was dropped. `install -fresh` clears them all, and so does `uninstall`.
+Going from an install for yourself to one as administrator on Windows, give them again.
 
 Linux home servers can use Docker instead. Docker on a Mac or Windows computer can't see
 the home network, so use the program there.
@@ -451,6 +496,21 @@ the home network, so use the program there.
       ghcr.io/gadgetusaf/speedtest-finder
     docker exec finder /finder report
     docker exec finder /finder export -o - > finder-results.json
+
+Options go at the end, after the word `run`. Without that word it watches nothing:
+
+    docker run -d --name finder --restart unless-stopped --network host \
+      --cap-drop ALL --cap-add NET_RAW -e TZ=America/New_York -v finder:/data \
+      ghcr.io/gadgetusaf/speedtest-finder run -site=https://speedtest.example.com -tests=4 -monthly-gb=20
+
+To update it or change options, run these two, then the whole `docker run` command again. The results stay:
+
+    docker pull ghcr.io/gadgetusaf/speedtest-finder
+    docker stop finder && docker rm finder
+
+To stay on one version or go back, put `:` and a commit's full number after the image's name. `docker exec finder /finder version`
+shows the one you have, to note before an update. Versions from before
+January 2027 don't have one.
 
 ### What it can tell
 
@@ -475,10 +535,16 @@ It can also test your speed at random moments, and tell whether slow hours were 
   each test, so there are then fewer a day, spread over the whole month. About 20 GB allow one a day at 500 Mbps
   each way. A little is kept for tests after an outage or a low result.
 - After an outage of 2 minutes or more, the next test comes within about half an hour of the internet's return, to see
-  if the line is as fast as before. That happens at most every 3 hours.
+  if the line is as fast as before. That happens at most every 3 hours, and not
+  once the month's data is used up.
 - A result under 80% of what is usual is tested once more after 10 minutes before it counts as low.
+  [Alerts](#alerts) can tell you about those.
+- Each result says if the computer was on a cable or Wi-Fi, and how fast its network port runs, if the system tells.
+  In a virtual machine or through a VPN that stays unknown. Where Wi-Fi or the port may be the reason for a low
+  result, the report says so, and the report for your provider leaves out tests over Wi-Fi if there are others.
 - Many routers count their traffic and tell it over UPnP. If yours does, the finder reads the totals
   every 10 seconds and changes nothing. If it doesn't, the report leaves this out. `-no-router` turns it off.
+- If the site is far away, with a ping of 80 ms or more, the upload can read a few percent lower than on the page.
 - `./finder check` says whether your router counts. This hasn't been tried with many routers yet.
 
 ### Tests inside your home
@@ -486,7 +552,7 @@ It can also test your speed at random moments, and tell whether slow hours were 
 To find out whether Wi-Fi or the internet line is the limit, test inside your home:
 
     ./finder home -site=https://speedtest.example.com
-    docker exec -it finder /finder home        # with Docker; -site goes after `run` when you start it
+    docker exec -it finder /finder home        # with Docker, if it was started with `run -site=...`
 
 It opens a page on port 7575 for 15 minutes and shows a link and a QR code. A phone in your Wi-Fi tests
 to this computer, which then tests its own line, and the page says which is slower. You can walk around
@@ -495,22 +561,29 @@ and compare rooms. `-home` with `run` or `install` keeps the page open, and `-po
 - It is most useful with this computer on a cable. The page says if it isn't, or if that isn't known.
 - Only devices in your home that have the link can use it. The link isn't encrypted on its way, so
   someone who can listen in on your network could use it too, to run tests.
-- The line tests count towards `-monthly-gb`, and there are at most four an hour.
+- The line tests count towards `-monthly-gb`, and there are at most four an hour. Their results are kept with the
+  finder's others, and go wherever those go. They help it learn how fast your line is, but don't count as usual or low.
 
 ### Alerts
 
-To get a message after an outage, set up alerts. They work with [ntfy](https://ntfy.sh), Slack,
+To get a message after an outage, or when the internet gets slow, set up alerts. They work with [ntfy](https://ntfy.sh), Slack,
 Discord and Home Assistant; other addresses get plain text:
 
     ./finder alert                             # on Linux with sudo once it is installed
     docker exec -it finder /finder alert       # with Docker
 
 It asks for the address, sends a test message, and a running finder uses it within a minute.
+Run it again to see what is on, or to change it: pressing Enter keeps the address.
 `./finder alert -off` stops the alerts and deletes the address.
 
 - During an outage nothing can be sent, so the message comes when the internet is back. Outages
   under 2 minutes are left out; `-after=10m` changes that. If you watch your own site, you hear
   after 2 minutes that it is down, and again when it is back.
+- Messages about slow internet are off unless you say yes when asked. They need the finder's own [speed tests](#speed-tests),
+  so `-tests`. You get one when two tests in a row were under 80% of usual, and one when a test is back at 80% or more.
+  Tests while your home or others used the line or the site don't count as low, nor do those that someone asked for.
+  The message says if the computer was on Wi-Fi, or if it isn't known what else your home was doing. If it stays slow
+  for 30 days, that becomes the usual speed and no second message comes.
 - There is at most one message every 15 minutes, with everything since the last one. If it can't
   be sent, it is tried again for a day, also after a restart.
 - To hear about an outage while it lasts, or about a power cut, enter a second address when asked,
@@ -519,8 +592,8 @@ It asks for the address, sends a test message, and a running finder uses it with
 - The address works like a password, so the finder never prints, logs or exports it. It is
   kept in `alert.json` beside the results, where only the finder and administrators can read it.
   It must start with `https://`, unless it is inside your home network.
-- The service learns your home's internet address and when the internet was out. Messages don't
-  contain names or addresses.
+- The service learns your home's internet address and when the internet was out, and with messages about
+  slow internet also your speeds. Messages don't contain names or addresses.
 
 ### Good to know
 
@@ -530,6 +603,8 @@ It asks for the address, sends a test message, and a running finder uses it with
 - Use a cable if you can: over Wi-Fi it can't tell bad Wi-Fi from a broken router.
 - `check` also says if there may be a second router in a row, or if your provider seems to share your address among
   several homes. Those are hints, as providers use such addresses inside their networks too.
+- On a Mac or Linux, `check` also says if packets of full size seem to vanish on their way without an error, which can make
+  some sites hang. That is a hint too, as some networks block long pings. It tries this over IPv4 only.
 - If the computer sends its internet traffic through a VPN, the provider is hidden and
   the finder says so.
 - `-site=https://speedtest.example.com/healthz` after `install`, `run` or `check` also
@@ -543,6 +618,9 @@ It asks for the address, sends a test message, and a running finder uses it with
 - Results are updated once a minute and kept for 90 days.
 - The programs aren't signed. Downloaded with a browser instead of the commands above,
   macOS and Windows warn about them. `SHA256SUMS` beside the downloads has their checksums.
+- To check that a download was built from this project's code on GitHub, use [GitHub's `gh`](https://cli.github.com), signed in:
+  `gh attestation verify finder --repo gadgetusaf/speedtest`, with the file's name instead of `finder` if it differs.
+  Downloads from before January 2027 fail this check.
 - `./finder run` watches without installing. On Linux that may need
   `sudo sysctl -w net.ipv4.ping_group_range="0 2147483647"` first.
 - It watches over IPv4, and checks IPv6 beside it every 20 seconds if the computer has a usable address
@@ -580,6 +658,7 @@ in the terminal. Anyone on the same network can reach it while it runs.
   and the finder's downloads
 - `server/cmd/finder/`: the problem finder; `scripts/finder-net.sh` tests it on a small
   simulated network in Docker, and `scripts/finder-build.sh` builds the downloads
+- `scripts/page-starts.sh` and `scripts/finder-image.sh`: try both Docker images before they are published
 - `tests/`: more unit tests, and tests of the page in Chrome
 - `scripts/mutate.mjs FILE`: puts small faults in a file and lists those no test notices
 - `server/cmd/throttle/`: proxy that imitates a slower link, dev only
@@ -598,7 +677,7 @@ History is kept in the browser's local storage. A share link holds the whole
 result after the `#`, which browsers don't send to the server, so nothing is
 stored there, unless they choose a short link (`server/links.go`). Anyone can edit such a link, and the page says so. With the test log on, the page also
 sends the result of each new test to the server: `server/testlog.go` keeps them, and `server/admin.go`
-shows them.
+shows them. The server answers with the record's number, which `web/number.ts` keeps in the browser.
 
 `web/answer.ts` picks the one answer on the first screen, from the best evidence saved in the browser.
 `web/diagnose.ts` turns a result into the grade, ratings and advice. Its limits
@@ -609,8 +688,9 @@ and where they come from are at the top of the file.
 - 5 parallel HTTP/1.1 connections, 2 s warm-up discarded, then an average over 3 to 8 s:
   it ends once the speed and ping have settled.
 - If the browser reaches the site over HTTP/2 or 3, requests would all share one
-  connection, so the data goes over WebSockets instead: each has its own. If a
-  proxy blocks those, the test shares one connection and the page says so.
+  connection, so the data goes over WebSockets instead: each has its own. Over HTTPS
+  that also happens if the browser doesn't say which version it uses. If a
+  proxy blocks them on HTTP/2 or 3, the test shares one connection and the page says so.
 - Download is counted in the browser as bytes arrive.
 - Upload is counted on the server as bytes arrive, and each ping brings the
   count back. It is sent in 4 MB pieces because Safari loads each piece into

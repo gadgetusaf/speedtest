@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 )
@@ -172,4 +173,71 @@ func TestCrowded(t *testing.T) {
 	if !g.crowded(c) {
 		t.Error("shared upload wasn't noticed")
 	}
+}
+
+// With a known maximum, company only counts if there may not have been room for everyone.
+func TestCrowdedNeedsAFullServer(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		down, up   float64 // the most, Mbps
+		upload     bool    // which way the data goes
+		own, other int64   // Mbps
+		want       bool
+	}{
+		{"plenty of room", 1000, 1000, false, 5, 100, false},
+		{"just under half", 1000, 1000, false, 5, 490, false},
+		{"over half", 1000, 1000, false, 5, 500, true},
+		{"only the other way's maximum is known", 0, 1000, false, 5, 100, true},
+		{"upload, plenty of room", 10, 1000, true, 5, 100, false},
+		{"upload, over half", 1e6, 200, true, 5, 100, true},
+		{"full, but alone", 100, 100, false, 90, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := newRegistry(Limits{})
+			now := time.Now()
+			id, _ := g.begin("a", now)
+			s := g.tests[id]
+			g.down.most, g.up.most = tc.down*1e6/8, tc.up*1e6/8 // only now, so that nothing else measures
+			past := g.measure(nil, now)
+			for range 20 {
+				now = now.Add(paceEvery)
+				own, all := &s.sent, &g.sent
+				if tc.upload {
+					own, all = &s.received, &g.received
+				}
+				own.Add(tc.own * 1e6 / 8 / 4)
+				all.Add((tc.own + tc.other) * 1e6 / 8 / 4)
+				past = g.measure(past, now)
+			}
+			if got := g.crowded(s); got != tc.want {
+				t.Errorf("crowded: %v", got)
+			}
+			// What came before a test is none of its business.
+			id, _ = g.begin("b", now.Add(time.Second))
+			late := g.tests[id]
+			g.sent.Add(1000)
+			g.received.Add(1000)
+			if got, want := g.crowded(late), tc.down == 0; got != want {
+				t.Errorf("a later test: %v", got)
+			}
+		})
+	}
+}
+
+func TestPaceIsWatchedWhileThereAreTests(t *testing.T) {
+	c := serve(t, Config{MaxDownload: 8, MaxUpload: 8}, nil)
+	test := c.begin()
+	crowded := func() bool { _, _, body := c.do("GET", test, nil); return strings.Contains(body, "crowded") }
+	c.reg.sent.Add(1000)
+	if crowded() {
+		t.Error("crowded by a kilobyte")
+	}
+	c.reg.sent.Add(1e8)
+	eventually(t, "a full server is noticed", crowded)
+	c.do("DELETE", test, nil)
+	eventually(t, "the watch ends with the last test", func() bool {
+		c.reg.mu.Lock()
+		defer c.reg.mu.Unlock()
+		return !c.reg.pacing
+	})
 }

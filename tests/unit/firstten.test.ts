@@ -153,6 +153,12 @@ test("drops that the monitor saw count, also if the finder saw no outage", () =>
   assert.equal(beside.next.go, "walk");
   assert.match(ask({ found: quiet(48 * HOUR), watches: [watch([])] }).says, /saw no outage, so it may be one/);
 });
+test("dropouts that are no longer listed still count in the guide", () => {
+  const w = watch([drop(2 * HOUR)]);
+  const cut = { dropouts: 40, spikes: 0, time: 9000, own: 0, ownTime: 0, worst: 0 };
+  assert.match(ask({ watches: [{ ...w, cut }] }).evidence.join(" "), /: 41 dropouts in/);
+  assert.match(ask({ watches: [{ ...w, cut: { ...cut, own: 30, ownTime: 9000 } }] }).evidence.join(" "), /^30 of 41 dropouts/);
+});
 test("the guide doesn't put it all on the Wi-Fi either", () => {
   const entries = [1, 2, 3].map((d) => ({ at: NOW - d * DAY, result: line({ download: 25 }) }));
   const slow = (wifi: KeptCheck) => guide("slow", { entries, crowded: new Set(), plan: PLAN, watches: [], found: null, wifi, now: NOW });

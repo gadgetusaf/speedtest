@@ -91,6 +91,31 @@ func TestAdminPassword(t *testing.T) {
 	}
 }
 
+func TestAdminFindsANumber(t *testing.T) {
+	const number = "ABCDEFGHIJKLMNOPQRSTUVWX27"
+	o := newOwner(t, at(today(0), "one"), at(today(3), number))
+	for _, typed := range []string{number, strings.ToLower(number), "  ABCDE FGHIJ-KLMNO\u00a0PQRST UVWX27.\n", "\u200babcdefghijklmnopqrstuvwx27"} {
+		w := o.ask("GET", "/tests/find?number="+url.QueryEscape(typed), "")
+		if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/tests/"+number {
+			t.Fatalf("%q: %d %s", typed, w.Code, w.Header().Get("Location"))
+		}
+	}
+	if w := o.ask("GET", "/tests/"+number, ""); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), number) {
+		t.Errorf("the record: %d", w.Code)
+	}
+	for _, typed := range []string{"", "one", number + "A", number[:25] + "1", "../names", "<b>"} {
+		if w := o.ask("GET", "/tests/find?number="+url.QueryEscape(typed), ""); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "a record number") {
+			t.Errorf("%q: %d", typed, w.Code)
+		}
+	}
+	if w := o.ask("GET", "/tests/"+strings.Repeat("A", 26), ""); w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "may have been deleted, as all are after 30 days") {
+		t.Errorf("unknown: %d %s", w.Code, w.Body)
+	}
+	if w := o.ask("GET", "/tests", ""); !strings.Contains(w.Body.String(), `action="/tests/find"`) {
+		t.Error("the list has no field for it")
+	}
+}
+
 func TestAdminGuessingIsSlow(t *testing.T) {
 	a := newAdmin(Config{Log: newLog(t, "full"), Names: &names{&saved[label]{}}}, testPassword)
 	for range cap(a.wrong) {
@@ -492,5 +517,55 @@ func TestAdminSearchOutlastsThePort(t *testing.T) {
 	res.Body.Close()
 	if res.StatusCode != http.StatusOK {
 		t.Errorf("%d", res.StatusCode)
+	}
+}
+
+// Refusals are only written when their hour is over. Until then the owner has to find them too.
+func TestAdminShowsThisHoursRefusals(t *testing.T) {
+	o := newOwner(t)
+	b, err := openBlocks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.h = newAdmin(Config{Log: o.l, Names: o.n, Blocks: b, SiteName: "Site"}, testPassword).handler()
+	now := time.Now()
+	for range 7 {
+		o.l.addRefused(visitor{key: "203.0.113.7", address: "203.0.113.7", agent: "<script>"}, "hourly", now)
+	}
+	o.l.addRefused(visitor{key: "10.0.0.1", address: "10.0.0.1"}, "busy", now)
+	const head, link = "This hour, still counting", `href="/blocks?address=203.0.113.7"`
+	body := o.ask("GET", "/tests?kind=refused", "").Body.String()
+	if !strings.Contains(body, head) || !strings.Contains(body, link) || !strings.Contains(body, `data-l="Times">7<`) || strings.Contains(body, "Nothing") || strings.Contains(body, "<script>") || strings.Contains(body, `href="/tests/"`) {
+		t.Error(body)
+	}
+	if body := o.ask("GET", "/tests?kind=refused&address=10.0.0.1", "").Body.String(); !strings.Contains(body, head) || strings.Contains(body, link) {
+		t.Error("the search doesn't apply to them")
+	}
+	for _, other := range []string{"/tests", "/tests?kind=refused&to=" + today(1), "/tests?kind=refused&page=2"} {
+		if strings.Contains(o.ask("GET", other, "").Body.String(), head) {
+			t.Errorf("shown at %s", other)
+		}
+	}
+
+	const address = "address=203.0.113.7"
+	if body := o.ask("GET", "/tests/delete?"+address, "").Body.String(); !strings.Contains(body, "Delete 1 record from 203.0.113.7?") {
+		t.Errorf("asking: %s", body)
+	}
+	if body := o.ask("POST", "/tests/delete", address).Body.String(); !strings.Contains(body, "Deleted 1 record<") {
+		t.Errorf("deleting: %s", body)
+	}
+	if rs := o.l.logged(t); len(rs) != 1 || rs[0].Address != "10.0.0.1" {
+		t.Errorf("written at the end of the hour: %+v", rs)
+	}
+}
+
+func TestAdminShowsOnlySomeOfManyRefusals(t *testing.T) {
+	o := newOwner(t)
+	for i := range perPage + 5 {
+		o.l.addRefused(visitor{address: fmt.Sprintf("10.0.0.%d", i)}, "busy", time.Now())
+	}
+	body := o.ask("GET", "/tests?kind=refused", "").Body.String()
+	if n := strings.Count(body, `class="address"`); n != perPage || !strings.Contains(body, "5 more aren't shown.") {
+		t.Errorf("%d rows", n)
 	}
 }

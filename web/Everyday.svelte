@@ -1,8 +1,10 @@
 <script lang="ts">
   import type { Result } from "../engine/index.ts";
   import { everyday } from "./everyday.ts";
+  import { bytesNote } from "./limit.ts";
 
   let { result, mine }: { result: Result; mine: boolean } = $props();
+  const bytes = $derived(bytesNote("this download speed", result.download));
 </script>
 
 <section aria-labelledby="everyday">
@@ -12,6 +14,7 @@
       <li><span>{e.what}</span><b>{e.takes}</b><small>{e.size}</small></li>
     {/each}
   </ul>
+  {#if bytes}<p>{bytes}</p>{/if}
 </section>
 
 <style>
@@ -21,6 +24,7 @@
   li { display: grid; align-content: start; gap: 0.125rem; padding: 0.75rem 0.875rem; border: 1px solid var(--grid); border-radius: 0.875rem; }
   span, small { font-size: 0.875rem; line-height: 1.35; color: var(--ink-2); }
   b { font-size: 1.125rem; font-weight: 600; line-height: 1.35; }
+  p { margin-top: 0.625rem; font-size: 0.875rem; line-height: 1.35; color: var(--ink-2); }
   @media (max-width: 40rem) { ul { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem; } }
   @media (max-width: 16rem) { ul { grid-template-columns: minmax(0, 1fr); } } /* very large text */
 </style>

@@ -49,7 +49,7 @@ const status = (p: Page) => p.eval((s) => [...document.querySelectorAll<HTMLElem
 const has = async (p: Page, where: string, text: string) => (await p.text(where)).includes(text);
 const enabled = (p: Page, where: string, name: string) => p.eval((w, n) => {
   const e = [...document.querySelectorAll<HTMLButtonElement>(`${w} button`)].find((x) => x.textContent!.trim() === n);
-  return e ? !e.disabled : null;
+  return e ? !e.disabled && e.ariaDisabled !== "true" : null;
 }, where, name);
 const finish = (p: Page, more: Partial<Result> = {}) => p.tell("engine", { type: "done", result: result(more) });
 /** The timer goes off, and the test that this starts finishes. */

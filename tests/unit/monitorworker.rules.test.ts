@@ -12,7 +12,7 @@ let copies = 0;
 class Socket {
   onopen: (() => void) | null = null;
   onmessage: ((e: unknown) => void) | null = null;
-  onclose: (() => void) | null = null;
+  onclose: ((e: { code: number }) => void) | null = null;
   url: string;
   made: number;
   sent: { at: number; data: Uint8Array }[] = [];
@@ -32,7 +32,7 @@ class Socket {
   close() {
     if (this.closed) return;
     this.closed = true;
-    this.world.later(0, () => this.onclose?.());
+    this.world.later(0, () => this.onclose?.({ code: 1006 }));
   }
   // What the network does:
   open() {

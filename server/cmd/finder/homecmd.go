@@ -297,7 +297,7 @@ func (c homeCommand) run(ctx context.Context) error {
 	if r, err := load(c.dir, time.Now()); err == nil {
 		b.past.add(r.Tests...)
 	}
-	t := &tester{most: c.monthly, dir: c.dir, b: b, say: func(string, ...any) {}, test: func(ctx context.Context, most int64) (speedTest, int64, int64, error) {
+	t := &tester{most: c.monthly, dir: c.dir, b: b, say: func(string, ...any) {}, save: func(r speedTest) { addTest(c.dir, r) }, how: ownConnection, test: func(ctx context.Context, most int64) (speedTest, int64, int64, error) {
 		return measure(ctx, c.site, most, nil)
 	}}
 	until := time.Now().Add(c.open)
@@ -309,6 +309,20 @@ func (c homeCommand) run(ctx context.Context) error {
 	h.serve(ctx, ln, until)
 	fmt.Fprintln(c.out, "Closed. The link doesn't work any more.")
 	return nil
+}
+
+// addTest adds a test to the log of a finder that isn't running. The folder may be someone
+// else's than root's, so a new log is given to its owner, and a link isn't written through.
+func addTest(dir string, r speedTest) {
+	info, err := os.Lstat(filepath.Join(dir, logName))
+	if errors.Is(err, fs.ErrNotExist) {
+		err = savePrivately(dir, logName, nil)
+	} else if err == nil && !info.Mode().IsRegular() {
+		return
+	}
+	if err == nil {
+		(&store{dir: dir, shown: func(string) {}}).speed(r)
+	}
 }
 
 // ask lets the finder that runs here open it.

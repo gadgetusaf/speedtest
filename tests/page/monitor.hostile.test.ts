@@ -181,7 +181,7 @@ describe("the monitor and the chart, given bad data", { concurrency: 6 }, () => 
     await visit({ storage: { [KEY]: [session(T, 2 * HOUR, drops)] } }, async (p) => {
       const pings = async () => (await read(p)).rows.map((r) => r[1]);
       const latest = (n: number) => Array.from({ length: n }, (_, i) => `Ping up to ${(4099 - i).toLocaleString("en-US")} ms`);
-      assert.equal((await read(p)).text, "Watched for 2 h: no dropouts and 300 lag spikes. Usual ping 15 ms.");
+      assert.equal((await read(p)).text, "Watched for 2 h: no dropouts and 4000 lag spikes. Usual ping 15 ms.");
       assert.deepEqual(await pings(), latest(8));
       await p.click("Show all 300", MONITOR);
       assert.deepEqual(await pings(), latest(300));

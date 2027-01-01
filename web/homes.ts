@@ -1,4 +1,5 @@
 import type { Fault, Found, Outage } from "./finder.ts";
+import { HOME, homeFrom as fromLink, HOMES_KEY, LETTERS, readKey } from "./codes.ts";
 import { MAX_FINDER_FILE, readFinderFile, sideOf } from "./finder.ts";
 import { dateTime } from "./format.ts";
 import { gunzip } from "./move.ts";
@@ -6,8 +7,7 @@ import { gunzip } from "./move.ts";
 /** Homes whose problem finder reports to this site. What it sends is sealed with a key that
  * is only in the home's link, after the #. server/homes.go has the whole protocol. */
 
-const LETTERS = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-const HASH = "#home=";
+export { fromLink, HOMES_KEY, readKey };
 export const MAX_HOMES = 50;
 const MAX_NAME = 40;
 
@@ -18,16 +18,8 @@ export function fromBase64(s: string): Bytes {
   return Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
 }
 
-/** A key as it is kept: 26 letters and numbers. Null if it isn't one. */
-export function readKey(typed: string): string | null {
-  const from = typed.lastIndexOf(HASH); // people paste the whole link too
-  const key = (from < 0 ? typed : typed.slice(from + HASH.length)).toUpperCase().replace(/[\s\-–—]/g, "").replace(/O/g, "0").replace(/[IL]/g, "1");
-  return key.length === 26 && [...key].every((c) => LETTERS.includes(c)) && key[0]! <= "7" ? key : null;
-}
 export const showKey = (key: string) => key.match(/.{1,4}/g)!.join("-");
-export const toLink = (page: string, key: string) => page + HASH + key;
-/** Undefined if the address has no key; null if it has a broken one. */
-export const fromLink = (hash: string) => (hash.startsWith(HASH) ? readKey(hash) : undefined);
+export const toLink = (page: string, key: string) => page + HOME + key;
 
 function rawKey(key: string): Bytes {
   let n = [...key].reduce((sum, c) => sum * 32n + BigInt(LETTERS.indexOf(c)), 0n);
@@ -63,9 +55,12 @@ export interface HomeState {
   /** Of the last results that this site took: their version, and when they were made. */
   results: number;
   made: number;
+  /** The date of the finder's version, such as 2027-01-31. Older and self-built ones don't say. */
+  finder?: string;
 }
 const FAULTS: Record<Fault, true> = { home: true, line: true, outside: true, beyond: true, unclear: true, dns: true, site: true, ipv4: true, ipv6: true };
 const time = (v: unknown): v is number => typeof v === "number" && v > 0 && v <= 8.64e15;
+const day = (v: unknown): v is string => typeof v === "string" && /^2\d{3}-\d\d-\d\d$/.test(v) && !Number.isNaN(Date.parse(v));
 const goodVersion = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) > 0;
 
 /** Whoever has the link could have written it, so it is read as strictly as a file. */
@@ -77,7 +72,7 @@ export function readState(data: Bytes): HomeState | null {
       if (!time(o?.start) || typeof o.fault !== "string" || !Object.hasOwn(FAULTS, o.fault)) throw new Error("not an outage"); // leaving it out would look fine
       return { start: o.start, fault: o.fault, ...(o.offline === true && { offline: true }), ...(o.vpn === true && { vpn: true }) };
     });
-    return { at: s.at, open, results: goodVersion(s.results) ? s.results : 0, made: time(s.made) ? s.made : 0 };
+    return { at: s.at, open, results: goodVersion(s.results) ? s.results : 0, made: time(s.made) ? s.made : 0, ...(day(s.finder) && { finder: s.finder }) };
   } catch {
     return null;
   }
@@ -113,7 +108,6 @@ export interface Home {
 }
 export const nameOf = (h: Home) => h.name || h.given || "Home";
 
-export const HOMES_KEY = "speedtest.homes";
 type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 export function loadHomes(store: Pick<Storage, "getItem">): Home[] {
   let from: unknown;
@@ -255,6 +249,12 @@ export function clock(at: number, now = Date.now()): string {
   const d = new Date(at);
   return d.toDateString() === new Date(now).toDateString() ? d.toLocaleTimeString(undefined, { timeStyle: "short" }) : dateTime(at);
 }
+
+/** How old the finder there is. Nobody here knows which one is the newest, so it doesn't say. */
+export const finderText = (s: HomeState): string =>
+  s.finder
+    ? `The finder there is from ${new Date(s.finder).toLocaleDateString(undefined, { month: "long", year: "numeric", timeZone: "UTC" })}.`
+    : "The finder there doesn't say which version it is, so it may be an old one.";
 
 export interface Mood {
   text: string;

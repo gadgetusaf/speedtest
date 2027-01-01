@@ -1,8 +1,9 @@
 import { median } from "../engine/stats.ts";
+import { culprit } from "./answer.ts";
 import { alone, type Crowded, isUnsure, surest, type Unsure } from "./crowded.ts";
 import { diagnose, distant, fair, heldUp, unsteady } from "./diagnose.ts";
-import { dropouts, lasted, type Watch } from "./drops.ts";
-import { type Found, foundText, namesText, realOutages, type Side, sideOf, since, troubles } from "./finder.ts";
+import { dropouts, lasted, tally, type Watch } from "./drops.ts";
+import { type Found, foundText, namesText, providerUse, realOutages, type Side, sideOf, since, slowUse, troubles } from "./finder.ts";
 import { ms, speed } from "./format.ts";
 import { NO_SLOW, slowTimesHere } from "./hours.ts";
 import { atLimit, least } from "./limit.ts";
@@ -94,18 +95,23 @@ export function guide(choice: Choice, k: Known): Answer {
     return those.length * 2 >= recent.length && those.length > 0 ? those : null;
   };
   const shown = (those: Entry[]) => `${those.length} of ${tests(recent.length)} from ${span(recent.map((e) => e.at))}`;
-  /** Trouble with delay. In the order of answer.ts, so that both name the same thing:
-   * a full line makes pings jump as well, and that isn't the Wi-Fi's doing. */
-  const delay = (): Answer | null => {
+  /** Big transfers hold up everything else, if most tests show it. */
+  const filled = (): Answer | null => {
     const busy = most((e) => {
       const b = diagnose(e.result).busy;
       return b && heldUp(e.result, b);
     });
-    if (busy) return {
+    return busy && {
       says: "Likely big transfers: they hold up everything else on your line.",
       evidence: [`Ping rose by 60 ms or more during ${shown(busy)}.`],
       next: { text: "Look for “Smart Queue” or “QoS” in your router's settings, turn it on and test again.", button: "Run a test", go: "run" },
     };
+  };
+  /** Trouble with delay. In the order of answer.ts, so that both name the same thing:
+   * a full line makes pings jump as well, and that isn't the Wi-Fi's doing. */
+  const delay = (): Answer | null => {
+    const full = filled();
+    if (full) return full;
     const far = most((e) => distant(e.result, diagnose(e.result).busy));
     if (far) return { says: "Likely the distance: ping is high even when nothing else is going on.", evidence: [`Usually ${ms(median(recent.map((e) => e.result.ping.median)))} ms in ${tests(recent.length)} from ${span(recent.map((e) => e.at))}.`], next: { text: "Turn off any VPN and test again.", button: "Run a test", go: "run" } };
     const jumpy = most((e) => unsteady(fair(e.result)));
@@ -140,8 +146,10 @@ export function guide(choice: Choice, k: Known): Answer {
     const lag = delay();
     const slowed = lag && { ...lag, evidence: [...evidence, ...lag.evidence] };
     if (slowed && !weak.some((key) => usual(key) < NEEDS[key])) return slowed;
-    if (weak.some((key) => !k.plan[key]) && wifi?.kind === "lost") return { says: "Your Wi-Fi is likely part of it.", evidence: [...evidence, ...checked], next: WALK };
-    if (weak.some((key) => !k.plan[key])) return { says: `Your ${weak.join(" and ")} ${weak.length > 1 ? "are" : "is"} low, but that may be what you pay for.`, evidence, next: { text: "Enter your plan's speeds to compare.", button: "Enter my plan", go: "plan" } };
+    const unplanned = weak.filter((key) => !k.plan[key]);
+    // Only if it explains most of these tests: some may be from beside the router, or as fast as it was there.
+    if (most((e) => unplanned.some((key) => e.result[key] < COMFORT[key] && culprit(e, k, null, wifi, key)?.who === "wifi"))) return { says: "Your Wi-Fi is likely part of it.", evidence: [...evidence, ...checked], next: WALK };
+    if (unplanned.length) return { says: `Your ${weak.join(" and ")} ${weak.length > 1 ? "are" : "is"} low, but that may be what you pay for.`, evidence: wifi?.kind === "same" ? [...evidence, ...checked] : evidence, next: { text: "Enter your plan's speeds to compare.", button: "Enter my plan", go: "plan" } };
     const short = weak.filter((key) => usual(key) / k.plan[key] < CLOSE_SHARE);
     if (short.length && !(wifi?.kind === "same" && wifi.cable)) return {
       says: "You get most of what you pay for, but not all. Wi-Fi often takes that much.",
@@ -163,14 +171,15 @@ export function guide(choice: Choice, k: Known): Answer {
   }
 
   if (choice === "drops") {
-    const { watches, own } = withoutOwn(watchedWithin(k.watches, DAYS, k.now).filter((w) => w.pings > 0));
+    const { watches, own, left } = withoutOwn(watchedWithin(k.watches, DAYS, k.now).filter((w) => w.pings > 0));
     const out = dropouts(watches);
+    const others = tally(watches).dropouts; // also those that are only counted
     // The finder sees more than a page can, so it comes first.
     if (found && watched) {
       // A site that was down is no drop of this connection.
       const outages = realOutages(found.outages).filter((o) => o.fault !== "site");
-      const others = realOutages(found.outages).length - outages.length;
-      const evidence = [`Problem finder, ${span(found.hours.map((h) => h.at))}: ${foundText({ ...found, outages })}`, ...(others ? [`Not counted: ${others} ${others === 1 ? "time" : "times"} when only the site it watches had trouble.`] : [])];
+      const site = realOutages(found.outages).length - outages.length;
+      const evidence = [`Problem finder, ${span(found.hours.map((h) => h.at))}: ${foundText({ ...found, outages })}`, ...(site ? [`Not counted: ${site} ${site === 1 ? "time" : "times"} when only the site it watches had trouble.`] : [])];
       const sides = outages.map(sideOf);
       const where = side(sides);
       if (where === "home") return { says: "Likely at home: this computer's connection, or the router.", evidence, next: { text: "See each outage and what failed.", button: "Open the problem finder", go: "finder" } };
@@ -187,8 +196,8 @@ export function guide(choice: Choice, k: Known): Answer {
       if (watched >= DAY && !seen.length) return { says: "The problem finder saw no outage, so it may be one device's Wi-Fi.", evidence, next: { ...MONITOR, text: "Let the drop monitor watch on the device that drops out." } };
     }
     const total = watches.reduce((t, w) => t + Math.max(0, w.end - w.start - w.paused), 0);
-    if (own.length > out.length) return { says: "Likely this device's own connection: it said it had no network.", evidence: [`${own.length} of ${own.length + out.length} dropouts from ${span([...own, ...out].map((d) => d.start))} were like that.`], next: { text: "See where the Wi-Fi is bad.", button: "Open the Wi-Fi walk", go: "walk" } };
-    if (out.length) return { says: "The drops are real, but a page can't tell where they come from.", evidence: [`Drop monitor, ${span(out.map((d) => d.start))}: ${out.length} ${out.length === 1 ? "dropout" : "dropouts"} in ${lasted(total)} of watching.`], next: FINDER };
+    if (left.dropouts > others) return { says: "Likely this device's own connection: it said it had no network.", evidence: [`${left.dropouts} of ${left.dropouts + others} dropouts from ${span([...own, ...out].map((d) => d.start))} were like that.`], next: { text: "See where the Wi-Fi is bad.", button: "Open the Wi-Fi walk", go: "walk" } };
+    if (out.length) return { says: "The drops are real, but a page can't tell where they come from.", evidence: [`Drop monitor, ${span(out.map((d) => d.start))}: ${others} ${others === 1 ? "dropout" : "dropouts"} in ${lasted(total)} of watching.`], next: FINDER };
     if (total) return { says: "No drop has been seen here yet.", evidence: [`The drop monitor watched for ${lasted(total)}, last on ${date(Math.max(...watches.map((w) => w.end)))}.`], next: MONITOR };
     return { says: "Nothing has watched your connection yet.", evidence: [], next: MONITOR };
   }
@@ -200,6 +209,13 @@ export function guide(choice: Choice, k: Known): Answer {
       const evidence = [`Problem finder, ${span(found.hours.map((h) => h.at))}: ${bad.kind === "lag" ? "slow" : "lost"} pings in ${bad.hours.length} of ${found.hours.length} hours.`];
       const see = { text: "See when and where.", button: "Open the problem finder", go: "finder" } as const;
       if (where === "home") return { says: "Likely at home: Wi-Fi, or something busy on your network.", evidence, next: see };
+      if (where && bad.kind === "lag") {
+        // The router's counter knows best whether the home filled the line itself.
+        const use = slowUse(found, k.found!);
+        if (use.quiet >= (use.known + use.unknown) * MOST) return { says: "Likely on the line or at your provider, as it was also slow while your home was quiet.", evidence: [...evidence, providerUse(found, k.found!)], next: REPORT };
+        const full = filled();
+        if (full) return { ...full, evidence: [...evidence, ...full.evidence] };
+      }
       if (where) return { says: "Likely on the line or at your provider, unless big transfers at home fill it.", evidence, next: see };
     }
     if (!recent.length) return { says: "There's no recent test to go by.", evidence: [], next: { ...RUN, text: "Run a test first. It takes 15 to 30 seconds." } };

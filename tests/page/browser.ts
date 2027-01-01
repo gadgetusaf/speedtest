@@ -31,6 +31,10 @@ export interface PageOptions {
   dark?: boolean;
   /** Use the real speed test or drop monitor. Default: fakes, driven with `tell`. */
   real?: ("engine" | "monitor")[];
+  /** Don't wait for the tools, which load after the page itself. */
+  early?: boolean;
+  /** Requests that wait for `held`, such as "*later-*.js". */
+  hold?: string;
   /** JavaScript to run before the page's own. */
   before?: string;
 }
@@ -58,6 +62,10 @@ export class Page {
   readonly send: (method: string, params?: object) => Promise<any>;
   /** Chrome's id for the storage and permissions of this page. */
   context = "";
+  /** As in PageOptions. */
+  early = false;
+  private how: "wait" | "pass" | "fail" | "gone" = "wait";
+  private waiting: string[] = [];
   private looking = new Set<(method: string, params: any) => void>();
   constructor(url: string, send: Page["send"]) {
     this.url = url;
@@ -77,8 +85,22 @@ export class Page {
       this.looking.add(look);
     });
   }
+  /** What becomes of the requests that `hold` names, now and from now on: "fail" is a lost
+   * connection, and "gone" a server that no longer has the file. */
+  async held(how: Page["how"]): Promise<void> {
+    this.how = how;
+    if (how === "wait") return;
+    await Promise.all(this.waiting.splice(0).map((requestId) =>
+      how === "pass" ? this.send("Fetch.continueRequest", { requestId })
+      : how === "fail" ? this.send("Fetch.failRequest", { requestId, errorReason: "ConnectionReset" })
+      : this.send("Fetch.fulfillRequest", { requestId, responseCode: 404 })));
+  }
   /** Chrome sent an event about this page. */
   heard(method: string, params: any): void {
+    if (method === "Fetch.requestPaused") {
+      this.waiting.push(params.requestId);
+      void this.held(this.how).catch(() => {}); // the page may be gone
+    }
     if (method === "Runtime.exceptionThrown") this.errors.push(params.exceptionDetails.exception?.description ?? params.exceptionDetails.text);
     if (method === "Log.entryAdded" && params.entry.level === "error") this.errors.push(`${params.entry.text} ${params.entry.url ?? ""}`);
     for (const look of [...this.looking]) look(method, params);
@@ -183,7 +205,7 @@ export class Page {
   }
   async ready(): Promise<void> {
     for (let i = 0; i < 400; i++) {
-      if (await this.eval(() => !(window as any).__left && document.readyState === "complete" && !!document.querySelector("main")).catch(() => false)) return void (await this.settle());
+      if (await this.eval((early) => !(window as any).__left && !!document.querySelector("main") && (early || (document.readyState === "complete" && !document.querySelector(".coming"))), this.early).catch(() => false)) return void (await this.settle());
       await sleep(15);
     }
     throw new Error(`The page never opened: ${this.errors.join("\n")}`);
@@ -319,6 +341,7 @@ export async function browser(...siteArgs: string[]) {
     const { sessionId } = await call("Target.attachToTarget", { targetId, flatten: true });
     const p = new Page(base + (o.path ?? "/"), (method, params) => call(method, params, sessionId));
     p.context = browserContextId;
+    p.early = o.early ?? false;
     pages.set(sessionId, p);
     const text = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v));
     const local = { ...(o.open === null ? {} : { "speedtest.open": o.open ?? ALL, "speedtest.layers": ["numbers", "tools"] }), ...o.storage };
@@ -333,6 +356,7 @@ export async function browser(...siteArgs: string[]) {
       p.size(o.width ?? 1200),
       p.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: o.dark ? "dark" : "light" }] }),
       p.send("Page.addScriptToEvaluateOnNewDocument", seed),
+      ...(o.hold ? [p.send("Fetch.enable", { patterns: [{ urlPattern: o.hold }] })] : []),
     ]);
     await p.send("Page.navigate", { url: p.url });
     await p.ready();

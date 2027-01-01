@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"net/http"
 	"strings"
+	"sync"
 )
 
 // privacyPage fills in the policy built from web/privacy.html, so that what it
@@ -29,15 +30,34 @@ func privacyPage(static fs.FS, c Config) http.Handler {
 	if c.Links != nil {
 		linkDays = daysText(c.Links.days)
 	}
-	var page bytes.Buffer
 	t := template.Must(template.New("privacy").Parse(string(text)))
-	if err := t.Execute(&page, map[string]any{
-		"Name": c.SiteName, "Named": c.SiteName != defaultName, "Operator": c.Operator, "Contact": c.Contact, "ContactLink": link, "Hosting": c.Hosting, "PerHour": c.PerHour, "PerVisitor": c.VisitorBytes > 0,
-		"Proxied": c.TrustProxy, "ProxyLogs": c.ProxyLogs,
-		"LinkDays": linkDays, "Homes": c.Homes != nil, "HomeMessages": c.Homes != nil && c.Homes.push != nil, "Blocks": c.Blocks != nil, "LogDays": keeps, "LogAddresses": addresses,
-	}); err != nil {
-		panic(err)
+	// What is left from other settings goes while the server runs, and the policy must follow.
+	type left struct{ older, named bool }
+	now := func() left {
+		return left{c.Log != nil && c.Log.mayHoldOlder(), c.Names != nil && len(c.Names.ranges()) > 0}
 	}
-	a := newAsset("text/html; charset=utf-8", page.Bytes())
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { a.serve(w, r, cacheAsk) })
+	fill := func(has left) asset {
+		var page bytes.Buffer
+		if err := t.Execute(&page, map[string]any{
+			"OlderAddresses": has.older, "Names": has.named,
+			"Name": c.SiteName, "Named": c.SiteName != defaultName, "Operator": c.Operator, "Contact": c.Contact, "ContactLink": link, "Hosting": c.Hosting, "PerHour": c.PerHour, "PerVisitor": c.VisitorBytes > 0,
+			"Proxied": c.TrustProxy, "ProxyLogs": c.ProxyLogs,
+			"LongTest": c.LongTest, "LinkDays": linkDays, "Homes": c.Homes != nil, "HomeMessages": c.Homes != nil && c.Homes.push != nil, "Blocks": c.Blocks != nil, "LogDays": keeps, "LogAddresses": addresses,
+		}); err != nil {
+			panic(err)
+		}
+		return newAsset("text/html; charset=utf-8", page.Bytes())
+	}
+	var mu sync.Mutex
+	has := now()
+	a := fill(has)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		if is := now(); is != has {
+			has, a = is, fill(is)
+		}
+		page := a
+		mu.Unlock()
+		page.serve(w, r, cacheAsk)
+	})
 }

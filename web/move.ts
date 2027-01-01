@@ -1,28 +1,22 @@
 import { anySignal } from "../engine/compat.ts";
 import { MAX_FILE } from "./backup.ts";
+import { LETTERS, MOVE, moveFrom as fromLink, readCode } from "./codes.ts";
+
+export { fromLink, readCode };
 
 /** Sends a backup straight to another device. Both have the code; the server only
  * gets the name of a room, made from it one way, and passes on encrypted data. */
 
 export const LIFE = 10 * 60_000;
-/** No I, L, O or U, which are easily misread. 16 of these are 80 random bits. */
-const LETTERS = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-const HASH = "#move=";
-
+/** 16 letters are 80 random bits. */
 export const newCode = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => LETTERS[b & 31]).join("");
 export const showCode = (code: string) => code.match(/.{4}/g)!.join("-");
-export function readCode(typed: string): string | null {
-  const code = typed.toUpperCase().replace(/[\s\-–—]/g, "").replace(/O/g, "0").replace(/[IL]/g, "1");
-  return code.length === 16 && [...code].every((c) => LETTERS.includes(c)) ? code : null;
-}
 /** The part after # is never sent to the server. */
-export const toLink = (page: string, code: string) => page + HASH + code;
-/** Undefined if the address has no code; null if it has a broken one. */
-export const fromLink = (hash: string) => (hash.startsWith(HASH) ? readCode(hash.slice(HASH.length)) : undefined);
+export const toLink = (page: string, code: string) => page + MOVE + code;
 /** A code as typed, or the whole link pasted in its place. */
 export function readTyped(typed: string): string | null {
-  const at = typed.indexOf(HASH);
-  return readCode(at < 0 ? typed : typed.slice(at + HASH.length));
+  const at = typed.indexOf(MOVE);
+  return readCode(at < 0 ? typed : typed.slice(at + MOVE.length));
 }
 
 type Why = "expired" | "nothing" | "busy" | "blocked" | "lost" | "unreadable";

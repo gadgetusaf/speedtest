@@ -1,7 +1,9 @@
 package main
 
 import (
+	"fmt"
 	"math"
+	"net/http"
 	"slices"
 	"testing"
 	"testing/synctest"
@@ -205,4 +207,29 @@ func TestAShortTestInAQuietHome(t *testing.T) {
 			t.Errorf("%s: %+v", name, r)
 		}
 	}
+}
+
+// One quick ping just before the upload doesn't make a distant site a near one.
+func TestAQuickPingIsNoNearSite(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := &fakeSite{down: 100, up: 40, ping: 90 * time.Millisecond}
+		quick := 0
+		f.odd = func(w http.ResponseWriter, r *http.Request, what string) bool {
+			f.mu.Lock()
+			loaded := slices.Contains(f.asked, "GET /0123abcd/download") && !slices.Contains(f.asked, "POST /0123abcd/upload")
+			f.mu.Unlock()
+			if what != "GET /0123abcd" || !loaded || f.busy.Load() > 0 {
+				return false
+			}
+			quick++
+			fmt.Fprintf(w, `{"t":%v,"bytes":0}`, float64(f.since().Microseconds())/1000)
+			return true
+		}
+		if _, _, _, err := measure(t.Context(), "http://x.example", 0, f.dial(t)); err != nil {
+			t.Fatal(err)
+		}
+		if seconds := float64(f.received.Load()) * 8 / 1e6 / 40; quick == 0 || seconds < 8 {
+			t.Errorf("%d quick pings, uploaded for only %.1f seconds", quick, seconds)
+		}
+	})
 }

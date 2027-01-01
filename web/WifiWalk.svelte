@@ -420,9 +420,9 @@
   {/if}
 </div>
 
-{#if on}
-  <div class="live">
-    <p class="here" role="status">Now: {here}. {left ? "Stay here for now." : "That's enough here. Go on to the next room, or visit the worst one again."}</p>
+<div class={{ live: on }}>
+  <p class="here" role="status">{#if on}Now: {here}. {left ? "Stay here for now." : "That's enough here. Go on to the next room, or visit the worst one again."}{/if}</p>
+  {#if on}
     <svg class="stay" viewBox="0 0 100 1" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0H{Math.max(0, 100 - (left * 100_000) / ENOUGH)}V1H0z" /></svg>
     {#if left}<p class="note">{left} more {left === 1 ? "second" : "seconds"}.</p>{/if}
     <p class={["now", { bad: waited >= GAP }]}>{status}</p>
@@ -431,7 +431,9 @@
         <rect class={{ bad: v >= GAP }} x={(BARS - recent.length + i) * 5} width="4" y={40 - Math.min(40, 3 + v / 25)} height={Math.min(40, 3 + v / 25)} />
       {/each}
     </svg>
-  </div>
+  {/if}
+</div>
+{#if on}
   <div class="row rooms" role="group" aria-label="The room you're in">
     {#each choices as c (c)}<button class={["quiet", { done: enough.has(c) }]} aria-pressed={c === here} onclick={() => move(c)}>{c}</button>{/each}
   </div>

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { changes, optionText } from "./compare.ts";
+  import { fair } from "./diagnose.ts";
   import type { Entry } from "./record.ts";
 
   /** Newest first; at least two. */
@@ -10,10 +11,11 @@
   let second = $state<number | null>(null);
   // A picked test may have been deleted, so fall back to the two newest.
   const after = $derived(entries.find((e) => e.at === second) ?? entries.find((e) => e.at !== first)!);
-  const before = $derived(entries.find((e) => e.at === first) ?? entries.find((e) => e !== after)!);
+  // Unless picked, it is the one just before, so that the table never runs backwards by itself.
+  const before = $derived(entries.find((e) => e.at === first) ?? entries.find((e) => e.at < after.at) ?? entries.find((e) => e !== after)!);
   /** Both lists show the same, and writing thousands of dates takes a while. */
   const options = $derived(entries.map((e) => ({ at: e.at, text: optionText(e) })));
-  const rows = $derived(changes(before.result, after.result));
+  const rows = $derived(changes(fair(before.result), fair(after.result)));
 </script>
 
 <details bind:open>

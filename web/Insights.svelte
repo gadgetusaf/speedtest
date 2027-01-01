@@ -3,7 +3,7 @@
   import { dateTime, ms, speed } from "./format.ts";
   import { anyAtLimit } from "./limit.ts";
   import { dropouts, lasted, type Watch, watchText } from "./drops.ts";
-  import { faultText, type Found, lowTests, providerOutages, providerTroubles, providerUse, since, testNote, testsText } from "./finder.ts";
+  import { fairTests, faultText, type Found, lowTests, plannedTests, providerOutages, providerTests, providerTroubles, providerUse, since, testNote } from "./finder.ts";
   import { alone, type Crowded, isUnsure, SURE, surest, type Unsure } from "./crowded.ts";
   import HoursChart from "./HoursChart.svelte";
   import { slowTimes, soFar } from "./hours.ts";
@@ -50,13 +50,16 @@
   const mixed = $derived(mixedNames(inReport));
   const all = $derived(withoutOwn(made ? watchedWithin(watches, days, made).filter((w) => w.pings > 0) : []));
   const watched = $derived(all.watches);
-  const own = $derived(all.own);
+  const own = $derived(all.left);
   const longest = $derived(dropouts(watched).sort((a, b) => b.end - b.start - (a.end - a.start)).slice(0, 5));
   const outages = $derived(made && found ? providerOutages(since(found, days, made, made)) : null);
   const afterRouter = $derived(made && found ? providerTroubles(since(found, days, made, made), found) : "");
   const homeUse = $derived(made && found ? providerUse(since(found, days, made, made), found) : "");
   const tested = $derived(made && found ? since(found, days, made, made) : null);
-  const finderTests = $derived(tested?.tests ?? []);
+  const fair = $derived(tested ? fairTests(tested) : null);
+  const finderTests = $derived(fair ? plannedTests(fair.found) : []);
+  /** Over Wi-Fi, a low result is no sign that the line is slow. */
+  const lowOnes = $derived(fair && !fair.wifi ? lowTests(fair.found) : []);
   const judged = $derived(telling(inReport, crowded, unsure));
   const lines = $derived(judged.length ? summarize(judged, plan) : []);
   const claim = $derived(planSummary(lines, judged.length));
@@ -91,12 +94,12 @@
   {/if}
   {#if tested && finderTests.length}
     <h4>Automatic speed tests</h4>
-    <p>{testsText(tested)}</p>
-    {@render speeds(summarizeFinder(finderTests, plan), finderTests.length)}
-    {#if lowTests(tested).length}
+    <p>{providerTests(tested)}</p>
+    {@render speeds(summarizeFinder(finderTests, fair?.wifi ? { download: 0, upload: 0 } : plan), finderTests.length)}
+    {#if lowOnes.length}
       <div class="scroll"><table>
         <thead><tr><th scope="col">Low twice in 10 minutes</th><th scope="col">Down Mbps</th><th scope="col">Up Mbps</th><th scope="col">Notes</th></tr></thead>
-        <tbody>{#each lowTests(tested).slice(-5).toReversed() as t (t.at)}<tr><th scope="row">{dateTime(t.at)}</th><td>{speed(t.down)}</td><td>{speed(t.up)}</td><td>{testNote({ ...t, low: false, again: false })}</td></tr>{/each}</tbody>
+        <tbody>{#each lowOnes.slice(-5).toReversed() as t (t.at)}<tr><th scope="row">{dateTime(t.at)}</th><td>{speed(t.down)}</td><td>{speed(t.up)}</td><td>{testNote({ ...t, low: false, again: false })}</td></tr>{/each}</tbody>
       </table></div>
     {/if}
     <p class="note">Measured by a program on a computer at home, with the same steps as the tests in the browser.</p>
@@ -167,7 +170,7 @@
       <HoursChart entries={surest(alone(inReport, crowded), unsure)} table={false} />
       {#if watched.length}
         <h4>Dropouts</h4>
-        <p>{watchText(watched)}{#if own.length}{" "}{own.length} more {own.length === 1 ? "is" : "are"} left out ({lasted(own.reduce((t, d) => t + d.end - d.start, 0))} in total), as this device itself had no network then.{/if}</p>
+        <p>{watchText(watched)}{#if own.dropouts}{" "}{own.dropouts} more {own.dropouts === 1 ? "is" : "are"} left out ({lasted(own.time)} in total), as this device itself had no network then.{/if}{#if longest.length && watched.some((w) => w.cut)}{" "}There were too many to keep the times of all, so the list has the longest of the later ones.{/if}</p>
         {#if longest.length}
           <div class="scroll"><table>
             <thead><tr><th scope="col">Longest dropouts</th><th scope="col">Lasted</th></tr></thead>

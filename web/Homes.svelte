@@ -4,7 +4,7 @@
   import FinderView from "./FinderView.svelte";
   import { dateTime } from "./format.ts";
   import { canPush, isApple, OUTCOME, rename, renew, turnOff, turnOn } from "./homenews.ts";
-  import { changeHomes, clock, deleteHome, getResults, type Home, HomeError, HOMES_KEY, homesNews, loadHomes, look, MAX_HOMES, moodNow, moodOf, nameOf, NO_NEWS, readKey, type Secrets, secrets, showKey, tidyHomeName, toLink, type Trouble, updateHome, type View } from "./homes.ts";
+  import { changeHomes, clock, deleteHome, finderText, getResults, type Home, HomeError, HOMES_KEY, homesNews, loadHomes, look, MAX_HOMES, moodNow, moodOf, nameOf, NO_NEWS, readKey, type Secrets, secrets, showKey, tidyHomeName, toLink, type Trouble, updateHome, type View } from "./homes.ts";
   import { qr } from "./qr.ts";
   import Qr from "./Qr.svelte";
   import type { State } from "./tools.ts";
@@ -219,7 +219,9 @@
     message = kept ? say : `${say} ${UNSAVED}`;
     void focusOn(".add");
   }
+  // These buttons are never off, only faded, so that the keyboard doesn't lose its place.
   async function remove(home: Home) {
+    if (busy) return;
     busy = true;
     message = "Removing…"; // telling the site can take a while
     const s = known[home.key]?.s ?? (await secrets(home.key));
@@ -228,6 +230,7 @@
     busy = false;
   }
   async function removeForAll(home: Home) {
+    if (busy) return;
     busy = true;
     message = "Deleting…";
     try {
@@ -399,8 +402,9 @@
     {:else if !k?.unread && !k?.missed}
       <p class="note">{k?.view?.results ? "Getting its results…" : k?.view ? "No results yet. The first come after about an hour." : ""}</p>
     {/if}
+    {#if k?.view?.state}<p class="note">{finderText(k.view.state)} <a href="https://github.com/gadgetusaf/speedtest#installing-it">Where to get the newest</a></p>{/if}
     {#if k?.view?.push && canPush()}
-      <div class="row"><button class="quiet" disabled={busy} aria-pressed={!!home.push} onclick={() => messages(home)}>Messages when this home goes silent{home.push ? ": on" : ""}</button></div>
+      <div class="row"><button class="quiet" aria-disabled={busy} aria-pressed={!!home.push} onclick={() => messages(home)}>Messages when this home goes silent{home.push ? ": on" : ""}</button></div>
     {/if}
     <div class="row">
       <button class="quiet" aria-expanded={panel === "name"} onclick={() => openPanel("name", home)}>Rename</button>
@@ -432,10 +436,10 @@
           <div class="row">{#if canShare}<button class="main" onclick={() => share(homeLink(home.key))}>Send link…</button>{/if}<button class={canShare ? "quiet" : "main"} onclick={() => copy(homeLink(home.key))}>Copy link</button><button class="quiet" onclick={() => closePanel()}>Done</button></div>
         {:else if panel === "remove"}
           <p>This browser forgets the link. You need the link to add the home again{home.push ? ", and messages about it stop here" : ""}.</p>
-          <div class="row"><button class="quiet" disabled={busy} onclick={() => remove(home)}>Remove</button><button class="quiet" onclick={() => closePanel()}>Keep it</button></div>
+          <div class="row"><button class="quiet" aria-disabled={busy} onclick={() => remove(home)}>Remove</button><button class="quiet" onclick={() => closePanel()}>Keep it</button></div>
         {:else}
           <p>This deletes everything that this site has about {nameOf(home)}, for everyone who looks after it. It can't be undone. The finder there keeps its own results, but has to be paired again.</p>
-          <div class="row"><button class="quiet danger" disabled={busy} onclick={() => removeForAll(home)}>Delete for everyone</button><button class="quiet" onclick={() => closePanel()}>Keep it</button></div>
+          <div class="row"><button class="quiet danger" aria-disabled={busy} onclick={() => removeForAll(home)}>Delete for everyone</button><button class="quiet" onclick={() => closePanel()}>Keep it</button></div>
         {/if}
       </div>
     {/if}

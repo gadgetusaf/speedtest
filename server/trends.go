@@ -115,6 +115,18 @@ func readZone(s string) (hours float64, err error) {
 	return hours, nil
 }
 
+// readTimeZone takes a name such as America/New_York. Go's own list of them is built in: see main.go.
+func readTimeZone(name string) (*time.Location, error) {
+	if name = strings.TrimSpace(name); name == "" {
+		return nil, nil
+	}
+	zone, err := time.LoadLocation(name)
+	if err != nil || name == "Local" { // which in Docker is UTC, whatever the computer's own is
+		return nil, fmt.Errorf("%q isn't the name of a time zone, such as America/New_York", name)
+	}
+	return zone, nil
+}
+
 func (a *admin) trends(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	for _, k := range []string{"kind", "end", "browser", "slower"} {
@@ -157,7 +169,10 @@ func (a *admin) trends(w http.ResponseWriter, r *http.Request) {
 	}
 	namer := a.names.namer()
 	all, doubtful := &group{}, 0
-	shift := time.Duration(zone * float64(time.Hour))
+	where, local := time.FixedZone("", int(math.Round(zone*3600))), ""
+	if a.zone != nil && strings.TrimSpace(q.Get("zone")) == "" {
+		where, local = a.zone, a.zone.String() // knows when the clocks change
+	}
 	for _, day := range a.log.between(f.From, f.To) {
 		if err := a.read(r, day, func(x record) bool {
 			if !f.match(x) || x.Result == nil {
@@ -167,7 +182,7 @@ func (a *admin) trends(w http.ResponseWriter, r *http.Request) {
 				doubtful++
 				return true
 			}
-			at := x.Start.UTC().Add(shift)
+			at := x.Start.In(where)
 			all.add(x)
 			hours.Groups[at.Hour()].add(x)
 			days.Groups[(int(at.Weekday())+6)%7].add(x)
@@ -215,7 +230,7 @@ func (a *admin) trends(w http.ResponseWriter, r *http.Request) {
 		t.finish(usual, nil)
 		tables = append(tables, t)
 	}
-	v := map[string]any{"F": f, "Hint": a.hint(f), "Zone": q.Get("zone"), "Spans": a.spans("/trends", url.Values{"address": {f.Address}, "zone": {q.Get("zone")}}, f, time.Now()), "Count": all.Count, "Doubtful": doubtful, "Down": median(all.down), "Up": median(all.up), "Ping": median(all.ping)}
+	v := map[string]any{"F": f, "Hint": a.hint(f), "Zone": q.Get("zone"), "TimeZone": a.zone, "Local": local, "Spans": a.spans("/trends", url.Values{"address": {f.Address}, "zone": {q.Get("zone")}}, f, time.Now()), "Count": all.Count, "Doubtful": doubtful, "Down": median(all.down), "Up": median(all.up), "Ping": median(all.ping)}
 	if all.Count > 0 {
 		v["Tables"] = tables
 	}

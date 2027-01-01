@@ -7,6 +7,13 @@ export function speed(mbps: number): string {
   return DIGITS[mbps < 0.995 ? 2 : mbps < 99.95 ? 1 : 0]!.format(mbps);
 }
 
+/** The same as download programs show it, in megabytes: "38 MB/s", "4.7 MB/s" or "120 KB/s". */
+export function megabytes(mbps: number, round = Math.round): string {
+  const mb = +(mbps / 8).toFixed(6);
+  if (mb < 0.995) return `${round(+(mb * 100).toFixed(4)) * 10} KB/s`;
+  return `${DIGITS[mb < 9.95 ? 1 : 0]!.format(mb < 9.95 ? round(+(mb * 10).toFixed(6)) / 10 : round(mb))} MB/s`;
+}
+
 export function ms(value: number): string {
   return value < 9.95 ? value.toFixed(1) : Math.round(value).toLocaleString("en-US");
 }
@@ -55,6 +62,19 @@ export function fileStamp(at: number): string {
   const d = new Date(at);
   const two = (n: number) => `${n}`.padStart(2, "0");
   return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}`;
+}
+
+/** Local time as spreadsheets read it: 2026-12-28 09:30:00. */
+export function localTime(at: number): string {
+  const d = new Date(at);
+  const two = (n: number) => `${n}`.padStart(2, "0");
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
+}
+/** How far that was from UTC: UTC-05:00. The letters keep spreadsheets from reading a time or a formula. */
+export function utcOffset(at: number): string {
+  const east = -new Date(at).getTimezoneOffset();
+  const m = Math.round(Math.abs(east));
+  return `UTC${east < 0 ? "-" : "+"}${`${Math.floor(m / 60)}`.padStart(2, "0")}:${`${m % 60}`.padStart(2, "0")}`;
 }
 
 export function refusalText({ reason, retryAfter }: Refusal): string {

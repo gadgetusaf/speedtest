@@ -310,10 +310,15 @@ func (h *homes) deliver(m message) {
 		// Nobody could be reached, so it is our own connection that is gone, and the home may
 		// be fine. Look again once we have been back for a while. Only this home is in doubt:
 		// its devices' addresses may be wrong, which says nothing about the others.
-		x.doubt, x.Told, changed = h.look(h.clock()), false, true
+		x.doubt, x.Told, x.Waiting, changed = h.look(h.clock()), false, nil, true
 	case len(again) > 0 && m.tries <= len(pushAgain):
 		m.to, m.due = again, h.look(h.clock()).Add(pushAgain[m.tries-1])
 		h.later = append(h.later, m)
+	default:
+		again = nil // delivered, or given up
+	}
+	if x != nil && x.Told && m.gone && m.news == x.news && !slices.Equal(x.Waiting, again) {
+		x.Waiting, changed = slices.Clone(again), true
 	}
 	h.mu.Unlock()
 	if changed {

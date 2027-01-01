@@ -7,10 +7,12 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/netip"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -136,7 +138,7 @@ func (realProber) six(second bool) (has, ok bool) {
 	answers := make(chan bool, len(publicServices6))
 	for _, a := range publicServices6 {
 		go func() {
-			_, ok := ask(a, second, 443)
+			_, ok := askService(a, second, 443)
 			answers <- ok
 		}()
 	}
@@ -189,7 +191,7 @@ func (realProber) router(a netip.Addr, second bool) (time.Duration, bool) {
 	return ask(a, second, 80, 443, 53)
 }
 func (realProber) public(i int, second bool) (time.Duration, bool) {
-	return ask(publicService(i), second, 443)
+	return askService(publicService(i), second, 443)
 }
 
 // stopwatch starts one. Windows has its own.
@@ -200,10 +202,20 @@ var stopwatch = func() (elapsed func() time.Duration) {
 
 var sendPing = ping // tests delay it
 
-// ask pings. A second try decides if there is an outage, so it also connects, and waits longer,
-// or a full upload would look like one. Being refused is an answer too. It pings each second,
-// to notice soon when an outage ends.
+// ask is for a router. Being refused is an answer too: it is there.
 func ask(a netip.Addr, second bool, ports ...uint16) (time.Duration, bool) {
+	return try(a, second, true, ports)
+}
+
+// askService is for a public service. These don't refuse, so a refusal comes from something on the
+// way that blocks this computer, such as a router or a VPN, and nothing opens then.
+func askService(a netip.Addr, second bool, ports ...uint16) (time.Duration, bool) {
+	return try(a, second, false, ports)
+}
+
+// try pings. A second try decides if there is an outage, so it also connects, and waits longer,
+// or a full upload would look like one. It pings each second, to notice soon when an outage ends.
+func try(a netip.Addr, second, refusalCounts bool, ports []uint16) (time.Duration, bool) {
 	if !a.IsValid() {
 		return 0, false
 	}
@@ -242,7 +254,7 @@ func ask(a netip.Addr, second bool, ports ...uint16) (time.Duration, bool) {
 				if err == nil {
 					c.Close()
 				}
-				answers <- answer{elapsed(), err == nil || refused(err)}
+				answers <- answer{elapsed(), err == nil || refusalCounts && refused(err)}
 			}()
 		}
 	}
@@ -259,9 +271,15 @@ func refused(err error) bool {
 	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.Errno(10061))
 }
 
+// step also takes the service's own answer: then traffic gets through for sure. A device at home
+// can answer there if the way changes, as with a backup box, and says nothing about the provider.
 func (realProber) step(n int) (time.Duration, bool) {
-	r, err := ping(publicService(0), n, pingWait)
-	return r.rtt, err == nil
+	to := publicService(0)
+	r, err := sendPing(to, n, pingWait)
+	if err != nil || r.expired && !outside(r.from, homeRange(to)) {
+		return 0, false
+	}
+	return r.rtt, true
 }
 
 // Addresses that providers use inside their own network.
@@ -271,21 +289,32 @@ var providerInside = netip.MustParsePrefix("100.64.0.0/10")
 // a home this many or more.
 const homeBits = 56
 
-func (realProber) findProvider(router netip.Addr) int {
-	var found [farthest + 1]bool
-	var home netip.Prefix // over IPv6, a second router at home has a public address too
-	to := publicService(0)
+// homeRange holds the home's own addresses on the way to a service over IPv6, where a second router
+// at home has a public address too. Over IPv4 it is invalid, and contains none.
+func homeRange(to netip.Addr) (home netip.Prefix) {
 	if to.Is6() {
 		if from, ok := wayOut6(net.Dial); ok {
 			home, _ = from.Prefix(homeBits)
 		}
 	}
+	return home
+}
+
+// outside says if an address on the way can be the provider's. A private one may be a second
+// router at home, so it isn't used.
+func outside(a netip.Addr, home netip.Prefix) bool {
+	return (!a.IsPrivate() || providerInside.Contains(a)) && !a.IsLinkLocalUnicast() && !home.Contains(a)
+}
+
+func (realProber) findProvider(router netip.Addr) int {
+	var found [farthest + 1]bool
+	to := publicService(0)
+	home := homeRange(to)
 	var wg sync.WaitGroup
 	for n := 2; n <= farthest; n++ { // step 1 is the router
 		wg.Go(func() {
 			r, err := ping(to, n, pingWait)
-			// A private address may be a second router at home, so it isn't used.
-			found[n] = err == nil && r.expired && r.from != router && (!r.from.IsPrivate() || providerInside.Contains(r.from)) && !r.from.IsLinkLocalUnicast() && !home.Contains(r.from)
+			found[n] = err == nil && r.expired && r.from != router && outside(r.from, home)
 		})
 	}
 	wg.Wait()
@@ -402,12 +431,41 @@ func resolves(resolver *net.Resolver, name string) bool {
 	return err == nil || errors.As(err, &no) && no.IsNotFound
 }
 
+// visitor is a prober that can tell a site that is down from one whose name can't be looked up.
+// Without `known`, the visit says nothing about the site.
+type visitor interface {
+	visit() (ok, known bool)
+}
+
+func visitSite(p prober) (ok, known bool) {
+	if v, is := p.(visitor); is {
+		return v.visit()
+	}
+	return p.site(), true
+}
+
 func (p realProber) site() bool {
-	client := http.Client{Timeout: slowWait, Transport: &http.Transport{DisableKeepAlives: true}}
-	res, err := client.Get(p.siteURL)
+	ok, _ := p.visit()
+	return ok
+}
+
+func (p realProber) visit() (ok, known bool) {
+	var unnamed atomic.Bool // a lookup failed, or never ended
+	ctx := httptrace.WithClientTrace(context.Background(), &httptrace.ClientTrace{
+		DNSStart: func(httptrace.DNSStartInfo) { unnamed.Store(true) },
+		DNSDone:  func(d httptrace.DNSDoneInfo) { unnamed.Store(d.Err != nil) },
+	})
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.siteURL, nil)
 	if err != nil {
-		return false
+		return false, true
+	}
+	client := http.Client{Timeout: slowWait, Transport: &http.Transport{DisableKeepAlives: true}}
+	res, err := client.Do(req)
+	if err != nil {
+		// If other names can be looked up, the site's own name is broken, which is its fault. Some
+		// systems say "no such name" in both cases, so the error itself doesn't tell.
+		return false, !unnamed.Load() || p.lookup()
 	}
 	res.Body.Close()
-	return res.StatusCode < 500
+	return res.StatusCode < 500, true
 }

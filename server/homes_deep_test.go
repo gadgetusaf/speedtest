@@ -1,8 +1,10 @@
 package main
 
 import (
+	"errors"
 	"net/http"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -128,4 +130,86 @@ func TestResultsThatCannotBeRead(t *testing.T) {
 	if status := get(); status != http.StatusServiceUnavailable {
 		t.Errorf("with a disk that fails: %d, as if there were none", status)
 	}
+}
+
+// Told is saved at once, so without more a restart would lose a message that didn't get through.
+func TestRestartKeepsAMessageThatIsOwed(t *testing.T) {
+	silence := func(t *testing.T) (*homeSite, *testFinder) {
+		s := newHomeSite(t, 1)
+		f := s.paired()
+		f.messages(aPhone, true)
+		f.messages(aLaptop, true)
+		s.steady(f)
+		s.answer = func(e string) (int, error) {
+			if e == aPhone {
+				return http.StatusServiceUnavailable, nil
+			}
+			return http.StatusCreated, nil
+		}
+		s.pass(silentAfter + homeTick)
+		if !s.h.all[f.id].Told || len(s.pushed) < 2 {
+			t.Fatalf("not told: %v", s.pushed)
+		}
+		s.h.close()
+		s.answer, s.pushed = nil, nil
+		s.start(1)
+		return s, f
+	}
+
+	t.Run("still silent", func(t *testing.T) {
+		s, f := silence(t)
+		s.pass(settling - homeTick)
+		if len(s.pushed) != 0 {
+			t.Errorf("told before we can tell: %v", s.pushed)
+		}
+		s.pass(time.Hour)
+		if len(s.pushed) != 1 || s.pushed[0] != aPhone {
+			t.Errorf("got %v, not one for the phone", s.pushed)
+		}
+		if b, _ := os.ReadFile(s.h.path(f.id)); strings.Contains(string(b), "waiting") {
+			t.Error("the file still says it is owed")
+		}
+		s.start(1)
+		s.pass(2 * time.Hour)
+		if len(s.pushed) != 1 {
+			t.Errorf("told again after another restart: %v", s.pushed)
+		}
+	})
+
+	t.Run("no network at first", func(t *testing.T) {
+		s, _ := silence(t)
+		s.answer = func(string) (int, error) { return 0, errors.New("no route to host") }
+		s.pass(settling)
+		s.answer, s.pushed = nil, nil
+		s.pass(time.Hour)
+		if len(s.pushed) != 1 || s.pushed[0] != aPhone {
+			t.Errorf("got %v, not one for the phone", s.pushed)
+		}
+	})
+
+	t.Run("back meanwhile", func(t *testing.T) {
+		s, f := silence(t)
+		f.state()
+		s.deliver()
+		n := len(s.pushed)
+		for range 30 {
+			s.pass(time.Minute)
+			f.state()
+		}
+		if n != 2 || len(s.pushed) != n || s.h.all[f.id].Waiting != nil {
+			t.Errorf("%d messages about the return, then %v", n, s.pushed)
+		}
+	})
+
+	t.Run("turned off meanwhile", func(t *testing.T) {
+		s, f := silence(t)
+		f.messages(aPhone, false)
+		if b, _ := os.ReadFile(s.h.path(f.id)); strings.Contains(string(b), aPhone) {
+			t.Error("the address of a device without messages is still stored")
+		}
+		s.pass(time.Hour)
+		if len(s.pushed) != 0 {
+			t.Errorf("got %v", s.pushed)
+		}
+	})
 }

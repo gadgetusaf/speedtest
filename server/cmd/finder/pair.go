@@ -229,6 +229,12 @@ func loadPairState(dir string) (s pairState) {
 	return s
 }
 
+// about says if it is about this home, and not one that was paired before.
+func (s pairState) about(p pairing) bool {
+	k, err := p.keys()
+	return err == nil && s.Home == k.id
+}
+
 func (s pairState) save(dir string) error {
 	b, err := json.Marshal(s)
 	if err == nil {
@@ -258,6 +264,7 @@ func pairClient(site string) *http.Client {
 type siteRefusal struct {
 	status int
 	reason string        // one that the protocol knows
+	gone   bool          // the site itself says that it has no such home
 	after  time.Duration // how long to wait; 0 if it didn't say
 	higher int64         // than which a version must be
 }
@@ -347,7 +354,8 @@ func askSite(ctx context.Context, c *http.Client, site string, a siteAsk, into a
 			Version int64
 		}
 		json.Unmarshal(b, &said)
-		no := siteRefusal{status: res.StatusCode, after: retryAfter(res.Header.Get("Retry-After"), clock()), higher: said.Version}
+		// A proxy can say 404 too, in other words.
+		no := siteRefusal{status: res.StatusCode, gone: res.StatusCode == http.StatusNotFound && string(bytes.TrimSpace(b)) == "no such home", after: retryAfter(res.Header.Get("Retry-After"), clock()), higher: said.Version}
 		if said.Reason == "invite" || said.Reason == "full" {
 			no.reason = said.Reason
 		}
@@ -405,9 +413,24 @@ func (c pairCommand) pair(ctx context.Context) error {
 	if found && site != "" && site != have.Site {
 		return fmt.Errorf("this home is paired with %s. Use \"finder unpair\" first, which deletes it there", have.Site)
 	}
-	if found && have.Invite == "" {
-		if c.invite != "" {
+	again := false // the site deleted the home, and there is a new invitation
+	if found && have.Invite == "" && c.invite != "" {
+		err := stillThere(ctx, have)
+		var no siteRefusal
+		switch again = errors.As(err, &no) && no.gone; {
+		case again:
+			fmt.Fprintf(c.out, "This home was paired before, but it was deleted on %s. The old link doesn't work any more.\n", have.Site)
+		case err != nil:
+			fmt.Fprintf(c.out, "This home was paired already, so the invitation wasn't used. It isn't certain that the link below still works: %v.\n", err)
+		default:
 			fmt.Fprintln(c.out, "This home was paired already, so the invitation wasn't used.")
+		}
+	}
+	if found && have.Invite == "" && !again {
+		if c.invite == "" {
+			if s := loadPairState(c.dir); s.Trouble != "" && s.about(have) {
+				fmt.Fprintf(c.out, "Nothing gets through to %s now: %s. If the home was deleted there, its link doesn't work any more; \"finder pair\" with a new invitation makes a new one.\n", have.Site, s.Trouble)
+			}
 		}
 		if c.name != "" && c.name != have.Name {
 			have.Name = c.name
@@ -420,7 +443,10 @@ func (c pairCommand) pair(ctx context.Context) error {
 	}
 
 	next := have
-	if !found {
+	if again { // with a new key, as whoever has the old link may not be meant to see the new home
+		site = have.Site
+	}
+	if !found || again {
 		if site == "" {
 			if site, err = pairSite(loadPairState(c.dir).Watched); err != nil {
 				return errors.New("pairing needs the site and an invitation from its owner, such as: finder pair -site=https://speedtest.example.com -invite=ABCD-EFGH-JKMN-PQRS")
@@ -429,7 +455,7 @@ func (c pairCommand) pair(ctx context.Context) error {
 		key, write := make([]byte, 16), make([]byte, 32)
 		rand.Read(key)
 		rand.Read(write)
-		next = pairing{Site: site, Key: showHomeKey(key), Write: hex.EncodeToString(write)}
+		next = pairing{Site: site, Key: showHomeKey(key), Write: hex.EncodeToString(write), Name: have.Name}
 	}
 	if c.invite != "" {
 		next.Invite = strings.TrimSpace(c.invite)
@@ -452,6 +478,13 @@ func (c pairCommand) pair(ctx context.Context) error {
 	}
 	fmt.Fprintf(c.out, "Pairing with %s…\n", next.Site)
 	if err := register(ctx, next, k); err != nil {
+		if again && !maybeThere(err) {
+			// The old one still says which home this was, and the next try finds out the same.
+			if e := have.save(c.dir); e != nil {
+				return fmt.Errorf("%w. The old pairing couldn't be put back either: %v", err, e)
+			}
+			return err
+		}
 		if !found && !maybeThere(err) || found && refusedForGood(err) {
 			// Nothing of it is on the site, so another try can start afresh.
 			os.Remove(filepath.Join(c.dir, pairName))
@@ -479,6 +512,22 @@ var (
 	errFull       = errors.New("the site has no room for another home. Ask its owner; the invitation can still be used")
 	errNoHomes    = errors.New("this site doesn't offer \"My homes\", or the address is wrong")
 )
+
+// stillThere asks the site if it has the home.
+func stillThere(ctx context.Context, c pairing) error {
+	k, err := c.keys()
+	if err != nil {
+		return err
+	}
+	client := pairClient(c.Site)
+	defer client.CloseIdleConnections()
+	var alive struct{ Now int64 }
+	_, err = askSite(ctx, client, c.Site, siteAsk{method: http.MethodGet, path: "/api/home/alive", k: k, wait: 2 * sendWait}, &alive)
+	if err == nil && alive.Now <= 0 {
+		err = siteRefusal{status: http.StatusOK}
+	}
+	return err
+}
 
 func register(ctx context.Context, c pairing, k homeKeys) error {
 	body, err := json.Marshal(map[string]string{"invite": c.Invite, "write": hashOf(k.write), "read": hashOf(k.read), "delete": hashOf(k.drop)})
@@ -601,7 +650,7 @@ func pairLine(dir string, now time.Time) string {
 		return fmt.Sprintf("Pairing this home with %s isn't finished. \"finder pair\" tries again.", p.Site)
 	}
 	s := loadPairState(dir)
-	if k, err := p.keys(); err != nil || s.Home != k.id {
+	if !s.about(p) {
 		s = pairState{}
 	}
 	line := fmt.Sprintf("This home is paired with %s, which last heard from it at %s.", p.Site, when(s.Last.time(), now))

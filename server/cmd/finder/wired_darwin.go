@@ -5,11 +5,15 @@ import (
 	"net"
 	"os/exec"
 	"strings"
+	"syscall"
 	"time"
 )
 
 // connected asks two of the system's own tools, which need no rights.
 func connected(i *net.Interface) connection {
+	if inside, err := syscall.SysctlUint32("kern.hv_vmm_present"); err == nil && inside == 1 {
+		return connection{How: unsure} // a virtual machine doesn't know what the computer around it uses
+	}
 	ask := func(name string, args ...string) string {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()

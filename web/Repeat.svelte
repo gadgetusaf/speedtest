@@ -7,7 +7,7 @@
   import { speed } from "./format.ts";
   import type { Plan } from "./plan.ts";
   import type { State } from "./tools.ts";
-  import { CHOICES, dataText, HOURS } from "./repeat.ts";
+  import { askAgain, CHOICES, dataText, HOURS, type Missed, missedText } from "./repeat.ts";
 
   interface Props {
     /** Newest first: to estimate data use and suggest a limit. */
@@ -17,8 +17,8 @@
     running: boolean;
     /** Something else is using the connection. */
     blocked: boolean;
-    /** Runs a test; null if it didn't finish. */
-    run: () => Promise<Entry | null>;
+    /** Runs a test, or says why it didn't finish; null if the whole series was stopped. */
+    run: () => Promise<Entry | Missed | null>;
     active: boolean;
     /** Why it stopped by itself, if it did. */
     stopped: string;
@@ -46,11 +46,15 @@
   let next = $state(0);
   let ends = $state(0);
   let awake = $state(false);
-  /** The tests of this series, oldest first. */
-  let series = $state.raw<Entry[]>([]);
-  let done = $state(0);
+  /** The turns of this series, oldest first: a test, or why there is none. */
+  let turns = $state.raw<(Entry | (Missed & { at: number }))[]>([]);
+  const series = $derived(turns.filter((t) => "result" in t));
+  const gaps = $derived(turns.filter((t) => "why" in t));
+  const [done, failed] = $derived([series.length, gaps.length]);
+  /** The next test makes up for the last turn, which was refused. */
+  let again = false;
+  let turn = 0; // when it goes on as usual after that
   let waited = 0; // since when a due test has had no network
-  let failed = $state(0);
   let finished = $state(false);
   const time = (at: number) => new Date(at).toLocaleTimeString(undefined, { timeStyle: "short" });
 
@@ -59,9 +63,9 @@
     if (!active) return;
     ends = Date.now() + HOURS * 3_600_000;
     next = Date.now();
-    done = failed = 0;
     slow = [];
-    series = [];
+    turns = [];
+    again = false;
     finished = false;
     waited = 0;
     stopped = "";
@@ -86,6 +90,7 @@
     const now = Date.now();
     // If the clock was set back, don't wait for the old time.
     next = Math.min(next, now + minutes * 60_000);
+    turn = Math.min(turn, now + minutes * 60_000);
     ends = Math.min(ends, now + HOURS * 3_600_000);
     if (now < next || running) return;
     if (now >= ends) {
@@ -100,14 +105,19 @@
       if (Math.abs(now - waited) < 60_000) return;
     }
     waited = 0;
-    next = now + minutes * 60_000;
+    const retry = again;
+    again = false;
+    next = retry && turn > now ? turn : now + minutes * 60_000;
     const e = await run();
-    if (!e) {
-      if (active) failed++;
+    if (!e) return;
+    if ("why" in e) {
+      if (!active) return;
+      turns = [...(retry ? turns.slice(0, -1) : turns), { ...e, at: now }];
+      const soon = askAgain(e, retry, Date.now(), next);
+      if (soon) [again, turn, next] = [true, next, soon];
       return;
     }
-    done++;
-    series = [...series, e];
+    turns = [...(retry ? turns.slice(0, -1) : turns), e];
     // Others testing at the same time can slow one down, which isn't news about this connection.
     if (alerting && !crowded.has(e.at) && isSlow(e.result, limit)) {
       slow = [...slow, e];
@@ -147,17 +157,23 @@
 </p>
 <div class="row">
   <label>Every <select bind:value={minutes} disabled={active}>{#each CHOICES as c (c)}<option value={c}>{c} minutes</option>{/each}</select></label>
-  <button class="quiet" disabled={blocked && !active} onclick={once(toggle)}>{active ? "Stop repeating" : "Start repeating"}</button>
+  <!-- Never off, only faded: after Stop during a test, the keyboard would lose its place. -->
+  <button class="quiet" aria-disabled={blocked && !active} onclick={once(() => { if (active || !blocked) toggle(); })}>{active ? "Stop repeating" : "Start repeating"}</button>
 </div>
 {#if !active && last}<p class="note">{dataText(last, minutes)}</p>{/if}
-{#if slow.length}<div class="slow" role="status"><b>Below your limit:</b> {slow.map((e) => `${time(e.at)}, ${speed(e.result.download)} Mbps`).join("; ")}</div>{/if}
+<!-- Always here, so that screen readers hear what appears in it. -->
+<div role="status">{#if slow.length}<div class="slow"><b>Below your limit:</b> {slow.map((e) => `${time(e.at)}, ${speed(e.result.download)} Mbps`).join("; ")}</div>{/if}</div>
 <p class="status" role="status">{status}</p>
-{#if series.length > 1}
-  <svg class="bars" width={series.length * 14} height="56" viewBox="0 0 {series.length * 14} 56" preserveAspectRatio="none" role="img" aria-label="Download speed of the {series.length} tests in this series, oldest first. The list of your tests has every value.">
-    {#each series as e, i}<rect class={{ shared: crowded.has(e.at), low: slow.includes(e) }} x={i * 14 + 1} y={56 - tall(e.result.download)} width="12" height={tall(e.result.download)} />{/each}
+{#if done && turns.length > 1}
+  <svg class="bars" width={turns.length * 14} height="56" viewBox="0 0 {turns.length * 14} 56" preserveAspectRatio="none" role="img" aria-label="Download speed of the {done} {done === 1 ? 'test' : 'tests'} in this series, oldest first{failed ? `, with a cross for each that couldn't run` : ''}. The list of your tests has every value.">
+    {#each turns as t, i}
+      {#if "why" in t}<path class="gap" d="M{i * 14 + 3} 46l8 8m0-8l-8 8" />
+      {:else}<rect class={{ shared: crowded.has(t.at), low: slow.includes(t) }} x={i * 14 + 1} y={56 - tall(t.result.download)} width="12" height={tall(t.result.download)} />{/if}
+    {/each}
   </svg>
-  <p class="note">{range}{#if others}{" "}Pale bars don't count, as others were testing at the same time.{/if}</p>
+  <p class="note">{range}{#if others}{" "}Pale bars don't count, as others were testing at the same time.{/if}{#if failed}{" "}A cross marks a test that couldn't run.{/if}</p>
 {/if}
+{#if failed}<p class="note">{missedText(gaps, time)}</p>{/if}
 <div class="row alerts">
   <label><input type="checkbox" checked={alerting} onchange={(e) => setAlerting(e.currentTarget.checked)} /> Alert me when download is below</label>
   <label><input class="limit" type="number" inputmode="decimal" min="0" step="any" value={limit || null} aria-label="Alert limit, Mbps" onchange={(e) => (chosen = e.currentTarget.valueAsNumber || 0)} /> Mbps</label>
@@ -176,6 +192,7 @@
   .bars rect { fill: var(--download); }
   .bars .low { fill: var(--fair); }
   .bars .shared { opacity: 0.35; }
+  .gap { fill: none; stroke: var(--poor); stroke-width: 2; }
   .limit { width: 7rem; min-height: 2.5rem; padding: 0.4rem 0.6rem; font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 0.5rem; }
   input[type="checkbox"] { width: 1.1rem; height: 1.1rem; flex: none; }
   .slow { max-width: 46rem; margin-block: 0.75rem; padding-left: 0.75rem; border-left: 4px solid var(--fair); }

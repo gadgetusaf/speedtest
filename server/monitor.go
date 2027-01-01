@@ -1,11 +1,15 @@
 package main
 
 import (
+	"cmp"
 	_ "embed"
 	"fmt"
 	"html/template"
 	"net/http"
+	"runtime"
 	"time"
+
+	"speedtest/version"
 )
 
 // totals is what the status page shows. Nothing in it is about a single visitor;
@@ -35,6 +39,8 @@ func (g *registry) metrics(w http.ResponseWriter, _ *http.Request) {
 	t := g.totals(time.Now())
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	metric := func(name, kind, help string) { fmt.Fprintf(w, "# HELP %s %s\n# TYPE %[1]s %[3]s\n", name, help, kind) }
+	metric("speedtest_build_info", "gauge", "Always 1. The commit this version was built from, and the Go it was built with.")
+	fmt.Fprintf(w, "speedtest_build_info{revision=%q,date=%q,goversion=%q} 1\n", cmp.Or(version.Commit, "unknown"), version.Day(), runtime.Version())
 	metric("speedtest_tests_active", "gauge", "Tests running now.")
 	fmt.Fprintf(w, "speedtest_tests_active %d\n", t.active)
 	metric("speedtest_monitors_active", "gauge", "Drop monitors connected now.")
@@ -76,7 +82,7 @@ func privateHandler(g *registry, name string) http.Handler {
 	since := time.Now()
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /metrics", g.metrics)
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		now := time.Now()
 		t := g.totals(now)
 		type refused struct {
@@ -90,6 +96,10 @@ func privateHandler(g *registry, name string) http.Handler {
 		}
 		if l := g.limits.DailyBytes; l > 0 {
 			v["Limit"], v["Percent"] = size(l), int64(float64(t.today)*100/float64(l))
+		}
+		v["Version"], v["Commit"], v["Go"] = version.Text(), version.Commit, runtime.Version()
+		if r.URL.Query().Has("still") {
+			v["Still"] = now.UTC().Format("15:04:05")
 		}
 		v["Owner"], v["Open"] = g.ownerPage, g.ownerOpen
 		if all := g.allTotals(now); !all.Since.IsZero() {

@@ -372,7 +372,11 @@ test("adding never changes its inputs, and everything here is still here after",
     const { next } = combine(have, freeze(open(toBackup(theirs), have.entries)));
     const why = `round ${i}: ${toBackup(have)} + ${toBackup(theirs)}`;
     assert.deepEqual(ats(next.entries), [...new Set([...ats(have.entries), ...ats(theirs.entries)])].sort((a, b) => b - a), why);
-    assert.ok(have.entries.every((e) => next.entries.includes(e)), why);
+    for (const e of have.entries) {
+      const same = next.entries.find((x) => x.at === e.at)!;
+      if (e.name) assert.equal(same, e, why);
+      else assert.deepEqual({ ...same, name: undefined }, { ...e, name: undefined }, why); // it may have got a name
+    }
     assert.ok(have.watches.every((w) => next.watches.includes(w)), why);
     assert.ok([...have.crowded].every((t) => next.crowded.has(t)), why);
     if (have.found) assert.ok(next.found!.id === have.found.id && have.found.hours.every((h) => next.found!.hours.some((n) => n.at === h.at)), why);

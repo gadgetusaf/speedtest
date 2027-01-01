@@ -58,7 +58,7 @@ func TestLogEachEnding(t *testing.T) {
 	}{
 		{"finished", endFinished, func(c client, test string) {
 			c.do("POST", test+"/upload", bytes.NewReader(make([]byte, 1<<20)))
-			if status, _, body := c.do("POST", test+"/result", strings.NewReader(goodResult)); status != http.StatusNoContent {
+			if status, _, body := c.do("POST", test+"/result", strings.NewReader(goodResult)); status != http.StatusOK {
 				t.Errorf("result: %d %s", status, body)
 			}
 			if status, _, _ := c.do("POST", test+"/result", strings.NewReader(goodResult)); status != http.StatusNotFound {
@@ -141,11 +141,57 @@ func TestLogEndsOnceUnderPressure(t *testing.T) {
 func TestLogOffChangesNothing(t *testing.T) {
 	c := serve(t, Config{}, nil)
 	test := c.begin()
-	if status, _, _ := c.do("POST", test+"/result", strings.NewReader(goodResult)); status == http.StatusNoContent {
+	if status, _, _ := c.do("POST", test+"/result", strings.NewReader(goodResult)); status < 400 {
 		t.Errorf("a result was accepted: %d", status)
 	}
 	if status, _, _ := c.do("GET", test, nil); status != http.StatusOK {
 		t.Error("and it ended the test")
+	}
+}
+
+// The page shows the number, so it must be the record's, and open nothing in public.
+func TestLogTellsTheRecordsNumber(t *testing.T) {
+	l := newLog(t, "none")
+	c := serve(t, Config{Log: l}, nil)
+	test := c.begin()
+	c.do("POST", test+"/upload", bytes.NewReader(make([]byte, 1000)))
+	status, _, body := c.do("POST", test+"/result", strings.NewReader(goodResult))
+	var v struct{ Record string }
+	if err := json.Unmarshal([]byte(body), &v); err != nil || status != http.StatusOK || !recordNumber.MatchString(v.Record) {
+		t.Fatalf("%d %q: %v", status, body, err)
+	}
+	if strings.Contains(test, v.Record) {
+		t.Error("it is the key of the test")
+	}
+	for _, path := range []string{"/tests/", "/tests/find?number=", "/api/test/", "/api/test/x/result?record=", "/r/", "/"} {
+		for _, method := range []string{"GET", "POST", "DELETE"} {
+			if status, _, _ := c.do(method, path+v.Record, nil); status < 400 && !(method == "DELETE" && path == "/api/test/") {
+				t.Errorf("%s %s: %d", method, path, status) // ending an unknown test always says it is done
+			}
+		}
+	}
+	if rs := l.logged(t); len(rs) != 1 || rs[0].ID != v.Record {
+		t.Errorf("%q isn't the record's: %+v", v.Record, rs)
+	}
+}
+
+func TestLogWithoutRoomTellsNoNumber(t *testing.T) {
+	full := &testLog{form: "full", queue: make(chan record), monitors: map[*record]struct{}{}, refused: map[refusedKey]*record{}}
+	c := serve(t, Config{Log: full}, nil)
+	status, _, body := c.do("POST", c.begin()+"/result", strings.NewReader(goodResult))
+	if status != http.StatusNoContent || body != "" {
+		t.Errorf("%d %q", status, body)
+	}
+	if full.dropped.Load() != 1 {
+		t.Error("it isn't counted as missing")
+	}
+	// A restart already logged this test, without its result.
+	g := newRegistry(Limits{})
+	g.log = newLog(t, "full")
+	id, _ := g.begin("x", time.Now())
+	g.stop()
+	if number, ok := g.finishAs(id, "", nil); number != "" || !ok {
+		t.Errorf("%q, %v", number, ok)
 	}
 }
 
@@ -446,6 +492,9 @@ func TestLogIsTold(t *testing.T) {
 		if !strings.Contains(page, `name="test-log" content=""`) || strings.Contains(policy, "The record of your test") {
 			t.Error("without a log, visitors are told of one")
 		}
+		if strings.Contains(policy, "number of each record") || strings.Contains(policy, "numbers of their records") || strings.Contains(policy, "its number") {
+			t.Error("without a log, the policy speaks of record numbers")
+		}
 		for i, p := range promises {
 			if (i == 1 && !proxied) || (i == 2 && proxied) {
 				continue
@@ -460,6 +509,10 @@ func TestLogIsTold(t *testing.T) {
 			_, _, policy := c.do("GET", "/privacy", nil)
 			if !strings.Contains(page, `name="test-log" content="`+form+`"`) {
 				t.Errorf("%s: the page isn't told", form)
+			}
+			if !strings.Contains(policy, "contact us with the number of each record") || !strings.Contains(policy, "the page shows its number") ||
+				strings.Contains(policy, "contact us with the IP address") != (form == "full") {
+				t.Errorf("%s: the policy is wrong about record numbers", form)
 			}
 			if !strings.Contains(policy, says) || !strings.Contains(policy, "deleted after 30 days at the latest") {
 				t.Errorf("%s: the policy doesn't say so", form)

@@ -63,3 +63,26 @@ test("whoever isn't on Wi-Fi can say so, and the answer follows", async () => {
   assert.equal(await p.count(LINK), 0);
   await p.close();
 });
+
+test("a failed test says whether this site or the connection is the likely trouble", async () => {
+  const p = await b.page({ open: null });
+  const fail = async (button: string, failure: string, message: string) => {
+    await p.click(button);
+    await p.tell("engine", { type: "error", message, failure });
+    return p.text(".meter [role=status]");
+  };
+  assert.match(await fail("Start test", "site", "The server answered HTTP 502"), /^This site answered with an error.*\(The server answered HTTP 502\)$/);
+  assert.match(await fail("Run again", "reach", "Failed to fetch"), /^The connection to this site failed\. If other sites open/);
+  assert.match(await fail("Run again", "stall", "Download stalled"), /^Data stopped moving/);
+  await p.eval(() => Object.defineProperty(navigator, "onLine", { value: false, configurable: true }));
+  assert.match(await fail("Run again", "reach", "Failed to fetch"), /^You're offline/);
+  await p.close();
+});
+
+test("the details explain when a connection counts as unsteady", async () => {
+  const p = await b.page();
+  await runs(p, { ...good, ping: { ...lat(12, 4), count: 50 } });
+  assert.match(await p.text(ANSWER), /unsteady/);
+  assert.match(await p.eval(() => document.body.textContent), /about 1 in 12, or 1 in 7 if there were fewer than 40/);
+  await p.close();
+});

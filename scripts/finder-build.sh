@@ -5,10 +5,16 @@ set -eu
 mkdir -p "$1"
 out=$(cd "$1" && pwd)
 cd "$(dirname "$0")/.."
+# Which version it is, unless it has changes that no commit has. Then it is a development build.
+COMMIT='' COMMIT_DATE=''
+if changes=$(git status --porcelain -- engine server web scripts package.json package-lock.json tsconfig.json 2>/dev/null) && [ -z "$changes" ]; then
+  COMMIT=$(git rev-parse HEAD)
+  COMMIT_DATE=$(git log -1 --format=%cs)
+fi
 npm run build:home
 cd server
 build() { # system processor name
-  CGO_ENABLED=0 GOOS=$1 GOARCH=$2 GOARM=6 go build -trimpath -buildvcs=false -ldflags="-s -w" -o "$out/finder-$3" ./cmd/finder
+  CGO_ENABLED=0 GOOS=$1 GOARCH=$2 GOARM=6 go build -trimpath -buildvcs=false -ldflags="-s -w -X speedtest/version.Commit=$COMMIT -X speedtest/version.Date=$COMMIT_DATE" -o "$out/finder-$3" ./cmd/finder
   grep -aq '<title>Test at home</title>' "$out/finder-$3" || { echo "finder-$3 has no page for tests at home" >&2; exit 1; }
 }
 build darwin arm64 macos-arm64

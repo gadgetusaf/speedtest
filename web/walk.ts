@@ -152,7 +152,7 @@ export const gapText = (r: Room) => (r.longest >= GAP ? lasted(r.longest) : "–
 // The walk is kept for a while: reading the signal on an iPhone can open the page
 // in a new tab, and phones drop pages from memory.
 
-export const WALK_KEY = "speedtest.walk";
+export { WALK_KEY } from "./codes.ts";
 /** How long after the last change. */
 export const KEEP = 3_600_000;
 const MOST_VISITS = 1000;

@@ -3,24 +3,35 @@ import { alone, type Crowded, SURE, surest, type Unsure } from "./crowded.ts";
 import { speed } from "./format.ts";
 import { atLimit } from "./limit.ts";
 import { DIRECTIONS, LOW_SHARE, type Plan } from "./plan.ts";
-import type { SpeedTest } from "./finder.ts";
+import { fillsPort, type SpeedTest } from "./finder.ts";
 import type { Entry } from "./record.ts";
 import type { Drop, Watch } from "./drops.ts";
 
 export const PERIODS = [{ days: 7, name: "Last 7 days" }, { days: 30, name: "Last 30 days" }, { days: 0, name: "All tests" }];
 export const within = (entries: Entry[], days: number, now: number) =>
   days ? entries.filter((e) => e.at > now - days * 86_400_000 && e.at <= now) : entries;
-/** A session that began before the period counts, but not its events from before. */
+/** A session that began before the period counts, but not its events from before. Nobody knows
+ * when those were that are only counted, so they are left out of such a session. */
 export function watchedWithin(watches: Watch[], days: number, now: number): Watch[] {
   if (!days) return watches;
   const from = now - days * 86_400_000;
-  return watches.filter((w) => w.end > from && w.start <= now).map((w) => ({ ...w, drops: w.drops.filter((d) => d.end > from) }));
+  return watches.filter((w) => w.end > from && w.start <= now).map(({ cut, ...w }) => ({ ...w, drops: w.drops.filter((d) => d.end > from), ...(cut && w.start > from && { cut }) }));
 }
 
-/** Dropouts while this device itself had no network say nothing about the provider. */
-export function withoutOwn(watches: Watch[]): { watches: Watch[]; own: Drop[] } {
+/** Dropouts while this device itself had no network say nothing about the provider. `left` counts
+ * them all, in ms, also those that are no longer in the list `own`. */
+export function withoutOwn(watches: Watch[]): { watches: Watch[]; own: Drop[]; left: { dropouts: number; time: number } } {
   const own = watches.flatMap((w) => w.drops.filter((d) => d.offline));
-  return { watches: own.length ? watches.map((w) => ({ ...w, drops: w.drops.filter((d) => !d.offline) })) : watches, own };
+  const left = {
+    dropouts: watches.reduce((n, w) => n + (w.cut?.own ?? 0), own.length),
+    time: watches.reduce((t, w) => t + (w.cut?.ownTime ?? 0), own.reduce((t, d) => t + d.end - d.start, 0)),
+  };
+  if (!left.dropouts) return { watches, own, left };
+  const others = ({ cut, ...w }: Watch): Watch => ({
+    ...w, drops: w.drops.filter((d) => !d.offline),
+    ...(cut && { cut: { ...cut, dropouts: cut.dropouts - cut.own, time: cut.time - cut.ownTime, own: 0, ownTime: 0 } }),
+  });
+  return { watches: watches.map(others), own, left };
 }
 
 /** The tests to judge the line by: a busy server says nothing against the provider, and
@@ -40,14 +51,17 @@ export interface Line {
   low: number | null;
 }
 export const summarize = (entries: Entry[], plan: Plan): Line[] => sumUp((key) => entries.map((e) => e.result[key]), plan);
-/** The same for the problem finder's own tests. */
-export const summarizeFinder = (tests: SpeedTest[], plan: Plan): Line[] => sumUp((key) => tests.map((t) => (key === "download" ? t.down : t.up)), plan);
-function sumUp(speeds: (key: keyof Plan) => number[], plan: Plan): Line[] {
+/** The same for the problem finder's own tests. One that its computer's port held back isn't low. */
+export const summarizeFinder = (tests: SpeedTest[], plan: Plan): Line[] => {
+  const of = (t: SpeedTest, key: keyof Plan) => (key === "download" ? t.down : t.up);
+  return sumUp((key) => tests.map((t) => of(t, key)), plan, (key, i) => fillsPort(tests[i]!, of(tests[i]!, key)));
+};
+function sumUp(speeds: (key: keyof Plan) => number[], plan: Plan, held = (_key: keyof Plan, _i: number) => false): Line[] {
   return DIRECTIONS.map((key) => {
     const v = speeds(key);
     return {
       name: key === "download" ? "Download" : "Upload", plan: plan[key], usual: median(v), slowest: Math.min(...v),
-      low: plan[key] > 0 ? v.filter((x) => x < plan[key] * LOW_SHARE && !atLimit(x, key)).length : null,
+      low: plan[key] > 0 ? v.filter((x, i) => x < plan[key] * LOW_SHARE && !atLimit(x, key) && !held(key, i)).length : null,
     };
   });
 }

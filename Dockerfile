@@ -13,7 +13,10 @@ ARG TARGETOS TARGETARCH
 WORKDIR /src
 COPY server .
 COPY --from=web /src/server/static static
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /speedtest .
+# Which version this is: a commit's full number and its date, such as 2027-01-31. Without them it
+# calls itself a development build. Down here, as what comes after them is built again for each commit.
+ARG COMMIT COMMIT_DATE
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X speedtest/version.Commit=$COMMIT -X speedtest/version.Date=$COMMIT_DATE" -o /speedtest .
 RUN mkdir -m 700 /empty
 
 # Only the program: no shell, no packages to keep patched, and not run as root.

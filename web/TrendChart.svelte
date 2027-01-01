@@ -60,13 +60,14 @@
       {#each shown as e, i (e.at)}<circle class={[s.key, { small }]} cx={x(i)} cy={y(e.result[s.key])} r={(small ? 2.5 : 4) + (hover === i ? 1.5 : 0)} />{/each}
     {/each}
   </svg>
-  {#if at && hover !== null}
-    <div class="tip" role="status" bind:offsetWidth={tip} style:left="{Math.max(tip / 2 + 1, Math.min(width - tip / 2 - 1, x(hover)))}px">
+  <!-- Always here, so that screen readers hear what appears in it. -->
+  <div class={{ tip: at }} role="status" bind:offsetWidth={tip} style:left="{Math.max(tip / 2 + 1, Math.min(width - tip / 2 - 1, x(hover ?? 0)))}px">
+    {#if at}
       <span>{dateTime(at.at)}</span>
       {#if at.name}<span class="name">{at.name}</span>{/if}
       {#each SERIES as s (s.key)}<span><i class={s.key}></i><b>{speed(at.result[s.key])}</b> {s.name}</span>{/each}
-    </div>
-  {/if}
+    {/if}
+  </div>
 </div>
 
 <style>
@@ -77,7 +78,7 @@
   /* Dashed, so that color is never the only difference. */
   i.upload { background: repeating-linear-gradient(90deg, var(--upload) 0 6px, transparent 6px 9px); }
   .plot { position: relative; margin-top: 0.5rem; min-width: 0; }
-  svg { display: block; max-width: 100%; touch-action: pan-y; }
+  svg { display: block; max-width: 100%; touch-action: pan-y pinch-zoom; }
   text { fill: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
   .ytick, .end { text-anchor: end; }
   .grid { stroke: var(--grid); }

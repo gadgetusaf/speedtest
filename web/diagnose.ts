@@ -41,10 +41,15 @@ const GAME_PING = { good: 50, fair: 150 };
 const GAME = { download: 3, upload: 1 };
 /**
  * Share of pings that spike before we call the connection unsteady: over the
- * whole test, or in the short idle phase alone. Steady links show none at all;
+ * whole test, or in the idle phase alone. Steady links show none at all;
  * a 300 ms dropout every 2 s shows up as about 7% overall.
  */
-const SPIKY = { overall: 0.05, idle: 0.15 };
+const SPIKY = { overall: 0.05, idle: 0.08, fewIdle: 0.15 };
+/** In a short idle phase, one or two spikes are already a big share. */
+export const MANY_IDLE = 40;
+/** The idle phase counts as at most this many pings overall, its length in older tests. Now it
+ * has up to 50, which would thin out the spikes of a busy connection. */
+const IDLE_WEIGHT = 20;
 
 const LEVELS: Level[] = ["Poor", "Fair", "Good"];
 const worst = (...levels: Level[]) => LEVELS[Math.min(...levels.map((l) => LEVELS.indexOf(l)))]!;
@@ -129,7 +134,10 @@ export function unsteady(r: Result): { spikes: number; count: number; max: numbe
   const sum = (key: "spikes" | "count") => pings.reduce((total, p) => total + p[key], 0);
   const spikes = sum("spikes");
   const count = sum("count");
-  if (spikes / count < SPIKY.overall && r.ping.spikes / r.ping.count < SPIKY.idle) return null;
+  const idle = r.ping;
+  const weight = Math.min(1, IDLE_WEIGHT / idle.count);
+  const overall = (spikes - idle.spikes * (1 - weight)) / (count - idle.count * (1 - weight));
+  if (overall < SPIKY.overall && idle.spikes / idle.count < (idle.count < MANY_IDLE ? SPIKY.fewIdle : SPIKY.idle)) return null;
   return { spikes, count, max: Math.max(...pings.filter((p) => p.spikes > 0).map((p) => p.max)) };
 }
 

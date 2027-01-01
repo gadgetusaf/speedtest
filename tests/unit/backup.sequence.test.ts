@@ -358,3 +358,36 @@ test("undo clears the mark of a test the file brought, not older or later marks"
   assert.deepEqual([...next.crowded], [1, 2]);
   assert.deepEqual([...takeBack({ ...next, crowded: new Set([...next.crowded, 3]) }, before, next).crowded], [1, 3]);
 });
+
+// Names given after the tests were first moved
+
+test("names given later reach tests that have none here, and one here still wins", () => {
+  const have = state({ entries: [entry(4), entry(3, "Mine"), entry(2), entry(1)] });
+  const named = file({ entries: [entry(4, "Kitchen"), entry(3, "Theirs"), entry(2, "Office"), entry(1)] });
+  const { next, text } = add(have, named);
+  assert.deepEqual(next.entries, [entry(4, "Kitchen"), entry(3, "Mine"), entry(2, "Office"), entry(1)]);
+  assert.equal(text, "Added names for 2 tests. 4 tests are already here.");
+  assert.equal(add(next, named).text, "Nothing new to add. 4 tests are already here.", "a second time");
+  assert.equal(add(have, file({ entries: [entry(5), entry(4, "Kitchen")] })).text, "Added 1 test and a name for 1 test. 1 test is already here.");
+  assert.deepEqual(takeBack(next, have, next), have);
+});
+
+test("a file without names takes none away", () => {
+  const have = state({ entries: [entry(1, "Mine")] });
+  const { next, news } = add(have, file({ entries: [entry(1)] }));
+  assert.deepEqual([next.entries, news], [have.entries, []]);
+});
+
+test("names reach tests here even if the list is full", () => {
+  const { next, news } = add(state({ entries: many(MAX_ENTRIES, 10_000) }), file({ entries: [entry(20_000, "New"), entry(10_000, "Desk")] }));
+  assert.deepEqual([next.entries.length, next.entries[0], news], [MAX_ENTRIES, entry(10_000, "Desk"), ["a name for 1 test"]]);
+});
+
+test("undo takes back only the names it gave that are still the same", () => {
+  const before = state({ entries: [entry(5, "Old"), entry(4), entry(3), entry(2), entry(1)] });
+  const { next } = add(before, file({ entries: [entry(4, "Kitchen"), entry(3, "Office"), entry(2, "Attic")] }));
+  // Since then, 5, 3 and 1 were named by hand, 2 was deleted, and all was read from storage again.
+  const names: Record<number, string> = { 5: "Newer", 4: "Kitchen", 3: "Study", 1: "Cellar" };
+  const now = { ...next, entries: [5, 4, 3, 1].map((at) => decode(encode(entry(at, names[at]), true))!) };
+  assert.deepEqual(takeBack(now, before, next).entries, [entry(5, "Newer"), entry(4), entry(3, "Study"), entry(1, "Cellar")]);
+});

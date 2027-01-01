@@ -27,7 +27,9 @@ if [ "$(uname -s)" = Linux ]; then
 fi
 
 echo "-- installing again must replace it, and keep the results"
-$admin $finder install | grep 'is running'
+$admin $finder install | tee install.txt
+grep 'is running' install.txt
+grep -F "Keeping the options from before: '-site=https://example.com/?a=1&b=%20'" install.txt
 report | grep 'Watched for'
 if [ -z "$admin" ]; then
   echo "-- on Windows it must run without anyone logged in, and come back after a crash"
@@ -50,4 +52,4 @@ $admin $finder uninstall
 if [ -n "$admin" ]; then ! pgrep -f '[s]peedtest-finder run'; else ! tasklist | grep -i speedtest-finder; fi
 report | grep 'Watched for'
 $admin $finder uninstall # nothing left to do is fine
-rm -f $finder report.txt
+rm -f $finder report.txt install.txt

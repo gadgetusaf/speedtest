@@ -355,7 +355,7 @@ on("time spent paused doesn't count as watched, also when stopped during the spe
   before: `{ const W = window.Worker; window.Worker = function (url, o) {
     if (!/monitor/.test(url)) return new W(url, o);
     const ready = import(url);
-    window.postMessage = (data) => this.onmessage({ data });
+    window.postMessage = (data) => this.onmessage({ data: structuredClone(data) }); // as a real one does
     this.postMessage = (data) => ready.then(() => window.onmessage({ data }));
     this.terminate = () => {};
   }; }`,

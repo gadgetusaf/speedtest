@@ -367,6 +367,25 @@ test("a step that changes under the finger does nothing for a moment, and doesn'
   await end(helper, helped);
 });
 
+test("the helper's keyboard keeps its place as the other person joins, and when they leave", async () => {
+  const { helper, code } = await offer();
+  const wrote = await helper.eval((s) => { const e = document.querySelector(`${s} .ways p.note[role=status]`); return e && e.textContent; }, HELP);
+  assert.equal(wrote, "", "the line that tells of copying is there before its text");
+  await helper.eval((s) => [...document.querySelectorAll<HTMLElement>(`${s} button`)].find((x) => x.textContent === "Copy link")!.focus(), HELP);
+  const helped = await open({ path: `/#help=${code}` });
+  await helped.click("Let them watch", CARD);
+  await says(helper, HELP, /Pick the first step/);
+  assert.ok(await helper.eval((s) => document.querySelector(s)!.contains(document.activeElement), HELP), "the link's buttons went away");
+  const first = `${HELP} .steps button`;
+  await helper.eval((s) => document.querySelector<HTMLElement>(s)!.focus(), first);
+  await helped.close(); // their page is gone, but may come back
+  await helper.until((s) => document.querySelector(s)!.ariaDisabled === "true", first);
+  await helper.key("Enter");
+  assert.ok(await helper.eval((s) => document.activeElement === document.querySelector(s), first), "the step keeps the focus");
+  assert.equal(await helper.eval((s) => document.querySelector(s)!.getAttribute("aria-pressed"), first), "false", "nothing was asked");
+  await end(helper);
+});
+
 test("a test that already ran when they agreed stays private", async () => {
   const { helper, code } = await offer();
   const helped = await open();

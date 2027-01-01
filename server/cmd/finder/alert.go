@@ -23,7 +23,7 @@ import (
 	"unicode"
 )
 
-// Outage alerts go to a service the owner already uses. Its address works like a
+// Alerts go to a service the owner already uses. Its address works like a
 // password, so it is never printed, logged or exported: errors about it are put in
 // our own words, as Go's name the address.
 
@@ -44,6 +44,8 @@ type alertSettings struct {
 	// Call is an address to visit every 5 minutes, which alerts when the visits stop.
 	Call  string `json:"call,omitempty"`
 	After ms     `json:"after"`
+	// Slow means that confirmed low speed tests are told too. Older settings are without.
+	Slow bool `json:"slow,omitempty"`
 }
 
 // alertAddress checks an address. Its errors don't repeat it.
@@ -235,17 +237,24 @@ func setUpAlerts(ctx context.Context, dir string, after time.Duration, in io.Rea
 	if after < 0 || after > alertLimit {
 		return errors.New("-after must be between 0 and 24h")
 	}
-	if _, err := loadAlertSettings(dir); err == nil {
-		fmt.Fprintln(out, "Alerts are on. What you enter now replaces the old address; press Enter to keep everything as it is.")
+	old, err := loadAlertSettings(dir)
+	have := err == nil
+	onOff := map[bool]string{true: "on", false: "off"}
+	if have {
+		fmt.Fprintf(out, "Alerts about outages are on. Alerts about slow internet are %s.\nA new address replaces the old ones. Press Enter to keep those, and change only the rest.\n", onOff[old.Slow])
 	}
 	lines := bufio.NewReader(io.LimitReader(in, 3*maxAddress))
-	ask := func(question string) (string, error) {
+	read := func(question string) (string, error) {
 		fmt.Fprint(out, question)
 		s, err := lines.ReadString('\n')
-		if s = strings.TrimSpace(s); s == "" {
-			return "", nil
+		if s = strings.TrimSpace(s); s == "" || errors.Is(err, io.EOF) {
+			err = nil
 		}
-		if err != nil && !errors.Is(err, io.EOF) {
+		return s, err
+	}
+	ask := func(question string) (string, error) {
+		s, err := read(question)
+		if s == "" || err != nil {
 			return "", err
 		}
 		_, err = alertAddress(s)
@@ -256,28 +265,56 @@ from Slack, Discord or Home Assistant. Anyone who has it can send you messages, 
 treat it like a password. The service will see this home's internet address and when
 the internet was out.
 `)
-	c := alertSettings{After: ms(after.Milliseconds())}
-	var err error
+	c := alertSettings{After: ms(after.Milliseconds()), Slow: old.Slow}
 	if c.Address, err = ask("Address: "); err != nil {
 		return err
 	}
-	if c.Address == "" {
+	keeps := c.Address == ""
+	switch {
+	case keeps && !have:
 		return errors.New("no address, so nothing was changed")
-	}
-	fmt.Fprint(out, `While the internet is down, only something outside can tell you. A service such as
+	case keeps:
+		c = old
+	default:
+		fmt.Fprint(out, `While the internet is down, only something outside can tell you. A service such as
 Healthchecks.io does that when calls stop coming, also in a power cut.
 `)
-	if c.Call, err = ask("Address to call every 5 minutes, or press Enter for none: "); err != nil {
+		if c.Call, err = ask("Address to call every 5 minutes, or press Enter for none: "); err != nil {
+			return err
+		}
+	}
+	fmt.Fprint(out, `Do you also want a message when the internet gets slow, and one when it is back to
+usual? That needs the finder's own speed tests (-tests), two of them low in a row.
+The service will then see your speeds too.
+`)
+	answer, err := read(fmt.Sprintf("y or n, or press Enter to leave it %s: ", onOff[c.Slow]))
+	if err != nil {
 		return err
 	}
-	fmt.Fprintln(out, "Sending a test message…")
-	if err := visit(ctx, c.Address, "This is a test. The problem finder can send you outage alerts."); err != nil {
-		return fmt.Errorf("the test message failed, so nothing was changed: %w", err)
+	switch strings.ToLower(answer) {
+	case "":
+	case "y", "yes":
+		c.Slow = true
+	case "n", "no":
+		c.Slow = false
+	default:
+		return errors.New("that is neither y nor n, so nothing was changed")
 	}
-	if c.Call != "" {
-		if err := visit(ctx, c.Call, ""); err != nil {
-			return fmt.Errorf("calling the second address failed, so nothing was changed: %w", err)
+	if have && c == old {
+		return errors.New("nothing was changed")
+	}
+	done := "Saved."
+	if !keeps {
+		fmt.Fprintln(out, "Sending a test message…")
+		if err := visit(ctx, c.Address, "This is a test. The problem finder can send you alerts."); err != nil {
+			return fmt.Errorf("the test message failed, so nothing was changed: %w", err)
 		}
+		if c.Call != "" {
+			if err := visit(ctx, c.Call, ""); err != nil {
+				return fmt.Errorf("calling the second address failed, so nothing was changed: %w", err)
+			}
+		}
+		done = "Sent. Check that it arrived."
 	}
 	b, err := json.Marshal(c)
 	if err != nil {
@@ -293,7 +330,11 @@ Healthchecks.io does that when calls stop coming, also in a power cut.
 	if running(dir) {
 		starts = "The running finder uses it within a minute."
 	}
-	fmt.Fprintf(out, "Sent. Check that it arrived. You'll hear about outages of at least %s. %s\n", lasted(max(1000, c.After)), starts)
+	slow := ""
+	if c.Slow {
+		slow = ", and when speed tests are low twice in a row"
+	}
+	fmt.Fprintf(out, "%s You'll hear about outages of at least %s%s. %s\n", done, lasted(max(1000, c.After)), slow, starts)
 	return nil
 }
 

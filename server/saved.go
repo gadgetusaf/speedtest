@@ -152,6 +152,32 @@ func (s *saved[V]) dropDamaged(now time.Time, days int) {
 	}
 }
 
+const (
+	clockSettles = time.Hour      // so long a clock that looks wrong keeps old things from being deleted
+	longBreak    = 48 * time.Hour // the totals are saved once a day at least
+)
+
+// clockCheck knows when the folder was last in use before this start. A computer without a battery
+// can start years off, and what such a clock deletes is gone for good.
+type clockCheck struct{ last, start time.Time }
+
+func checkClock(dir string, now time.Time) clockCheck {
+	f, err := os.Stat(filepath.Join(dir, totalsName))
+	if err != nil {
+		return clockCheck{}
+	}
+	return clockCheck{f.ModTime(), now}
+}
+
+// odd says if the clock looks wrong, so that deleting should wait. A long break looks the same,
+// so it only waits for a while: what was promised to be deleted must go.
+func (c clockCheck) odd(now time.Time) bool {
+	if c.last.IsZero() || now.Sub(c.start) >= clockSettles { // measured without the clock, which may be set meanwhile
+		return false
+	}
+	return now.Before(c.last.Add(-time.Hour)) || now.After(c.last.Add(longBreak))
+}
+
 // holdsData says if a file of a feature that is off still has something in it.
 func holdsData(path string) bool {
 	b, err := os.ReadFile(path)

@@ -271,7 +271,7 @@ test("what arrives is named first, added only after a yes, and can be taken back
     await answer(p, "receive", 200, await parcel(theirs));
     const what = "2 tests, 1 drop monitor session, problem finder results and plan speeds. 1 test is already here.";
     await p.until((s, t) => document.querySelector(s)!.textContent!.includes(t), MOVE, `Ready to add: ${what}`);
-    assert.match(await p.text(MOVE), /Add these only if you started this yourself\. Nothing that's already here changes\./);
+    assert.match(await p.text(MOVE), /Add these only if you started this yourself\. Nothing that's already here is replaced\./);
     assert.deepEqual(await buttons(p), ["Add to this device", "Don't add"]);
     assert.deepEqual(await p.saved("speedtest.history"), before, "nothing is added yet");
     await p.click("Add to this device", MOVE);
@@ -397,7 +397,7 @@ test("without a secure address it points to backups, also for a link", async () 
 });
 
 test("a closed row carries on, says what it does, and tells screen readers how it ended", async () => {
-  const idle = "Move to another device Copies everything saved here to your phone or another computer";
+  const idle = "Move to another device Copies your tests and results to your phone or another computer";
   await visit({ open: [], storage: { "speedtest.history": history([entry(T)]) } }, async (p) => {
     assert.equal(await summary(p), idle);
     await toggle(p);
