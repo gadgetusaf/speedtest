@@ -29,8 +29,6 @@ const (
 	maxSent  = 16 << 20 // largest frame accepted from a browser
 	maxPings = 1000     // per connection: they aren't counted as data
 	maxEmpty = 1000     // the same for empty frames, besides one for each with data: a browser may end a message with one
-
-	bigBuffer = 64 << 10 // for an upload
 )
 
 // wantsSocket answers the request itself if it isn't asking for a WebSocket.
@@ -91,6 +89,10 @@ func (a *api) socketDownload(w http.ResponseWriter, r *http.Request) {
 		readFrames(in, answers, func(int) { conn.Close() })
 		conn.Close()
 	}()
+	file := openPayload()
+	if file != nil {
+		defer file.Close()
+	}
 	var total int
 	for {
 		select {
@@ -100,9 +102,12 @@ func (a *api) socketDownload(w http.ResponseWriter, r *http.Request) {
 		}
 		// The browser counts whole frames, so they start small for slow links.
 		size := min(max(total/32, minFrame), maxFrame)
-		frame := net.Buffers{frameHeader(opBinary, size), payload[:size]}
-		n, err := frame.WriteTo(conn)
-		a.countSent(t, n)
+		head, err := conn.Write(frameHeader(opBinary, size))
+		var n int64
+		if err == nil {
+			n, err = sendPayload(conn, file, size)
+		}
+		a.countSent(t, int64(head)+n)
 		if err != nil {
 			return
 		}
@@ -130,6 +135,7 @@ func (a *api) socketUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer done()
+	in = bufio.NewReaderSize(&batched{from: in, left: -1}, batchBuffer)
 	readFrames(in, conn, func(n int) { a.countReceived(t, int64(n)) })
 	conn.Write(frameHeader(opClose, 0))
 }
@@ -199,8 +205,7 @@ func readHead(r *bufio.Reader) (h frameHead, ok bool) {
 // pings when the network changes, and takes silence for a lost connection. It
 // says whether the browser said goodbye, which deserves an answer.
 func readFrames(r *bufio.Reader, w io.Writer, received func(int)) (goodbye bool) {
-	// Most connections never send more than a few bytes, and some stay open for hours.
-	buf := make([]byte, 1<<10)
+	buf := make([]byte, 125) // the most in a ping
 	pings, empty := 0, 0
 	for {
 		h, ok := readHead(r)
@@ -235,18 +240,13 @@ func readFrames(r *bufio.Reader, w io.Writer, received func(int)) (goodbye bool)
 		} else if empty > 0 {
 			empty--
 		}
-		if size > uint64(len(buf)) && len(buf) < bigBuffer {
-			buf = make([]byte, bigBuffer) // an upload
-		}
 		for size > 0 {
-			n, err := r.Read(buf[:min(size, uint64(len(buf)))])
-			if n > 0 {
-				received(n)
-			}
-			size -= uint64(n)
-			if err != nil {
+			if _, err := r.Peek(1); err != nil {
 				return false
 			}
+			n, _ := r.Discard(int(min(size, uint64(r.Buffered()))))
+			received(n)
+			size -= uint64(n)
 		}
 	}
 }

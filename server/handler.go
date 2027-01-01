@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"net/netip"
+	"os"
 	"runtime/debug"
 	"strconv"
 	"sync"
@@ -269,14 +270,37 @@ func (a *api) download(w http.ResponseWriter, r *http.Request) {
 	defer release()
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Length", strconv.FormatInt(n, 10))
-	for n > 0 && r.Method != http.MethodHead { // GET routes get HEAD too
-		sent, err := w.Write(payload[:min(n, int64(len(payload)))])
-		a.countSent(t, int64(sent))
+	if r.Method == http.MethodHead { // GET routes get HEAD too
+		return
+	}
+	file := openPayload()
+	if file != nil {
+		defer file.Close()
+	}
+	for n > 0 {
+		sent, err := sendPayload(w, file, int(min(n, int64(len(payload)))))
+		a.countSent(t, sent)
 		if err != nil {
 			return // client hung up, which is how a timed test ends
 		}
-		n -= int64(sent)
+		n -= sent
 	}
+}
+
+// sendPayload sends the first bytes of the payload: from the file if there is one, and else from memory.
+func sendPayload(w io.Writer, file *os.File, size int) (int64, error) {
+	if to, ok := w.(io.ReaderFrom); ok && file != nil {
+		if _, err := file.Seek(0, io.SeekStart); err != nil {
+			return 0, err
+		}
+		n, err := to.ReadFrom(&io.LimitedReader{R: file, N: int64(size)})
+		if err == nil && n < int64(size) {
+			err = io.ErrUnexpectedEOF
+		}
+		return n, err
+	}
+	n, err := w.Write(payload[:size])
+	return int64(n), err
 }
 
 func (a *api) upload(w http.ResponseWriter, r *http.Request) {
@@ -285,9 +309,14 @@ func (a *api) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
-	buf := make([]byte, 256<<10)
+	buf := make([]byte, batchBuffer)
+	var body io.Reader = r.Body
+	// Without a length it comes in chunks, and each read ends with one, even if more is waiting.
+	if r.ContentLength >= 0 {
+		body = &batched{from: r.Body, left: r.ContentLength}
+	}
 	for {
-		n, err := r.Body.Read(buf)
+		n, err := body.Read(buf)
 		a.countReceived(t, int64(n))
 		if err == io.EOF {
 			w.WriteHeader(http.StatusNoContent)
