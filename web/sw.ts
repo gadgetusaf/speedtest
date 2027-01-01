@@ -59,6 +59,7 @@ async function save(opens: string): Promise<void> {
   // Files name others as /assets/x.js or assets/x.js, and a script its neighbors as ./x.js.
   const named = (code: string) => [...code.matchAll(/(?:\bassets\/|["'`]\.\/)([\w.-]+\.(?:js|css))/g)].map((m) => `/assets/${m[1]}`);
   // The names of scripts and styles change with their content, so the page alone tells a version.
+  // The privacy policy can change by itself; see below.
   const home = await get("/");
   files.set("/", home.clone());
   const page = await home.text();
@@ -89,6 +90,11 @@ async function save(opens: string): Promise<void> {
     if (inUse) await keepAssets(old).catch(() => {}); // without room, the new version matters more
     await caches.delete(old);
   }
+  // The policy names the owner's settings, which can change while the page stays the same.
+  if (!missing.includes("/privacy")) await get("/privacy").then(async (now) => {
+    const had = await caches.match("/privacy", { cacheName: name });
+    if ((await now.clone().text()) !== (await had?.text())) await cache.put("/privacy", now);
+  }).catch(() => {});
 }
 
 /** Storage that can't be read counts as empty. */

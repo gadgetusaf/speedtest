@@ -315,12 +315,12 @@ export interface Trouble { at: number; place: Place; side: Side; /** Of the ping
 const measured = (f: Found) => f.hours.filter((h) => (h.steps?.[2]![0] ?? 0) >= MIN_PINGS);
 /** Hours with much loss or lag. `all` is everything known, which shows which steps to trust. */
 export function troubles(f: Found, kind: Kind, all = f): Trouble[] {
-  const from = f.hours[0]?.at ?? Infinity;
+  const mine = new Set(f.hours.map((h) => h.at)); // `all` may go on after the period, too
   const hours = measured(all);
   const where = places(hours.map((h) => h.steps!), kind);
   return hours.flatMap((h, i) => {
     const place = where[i];
-    return place && h.at >= from ? [{ at: h.at, place, side: placeSide(place, h.vpn > h.rounds / 2), share: rate(h.steps!, 2, kind) }] : [];
+    return place && mine.has(h.at) ? [{ at: h.at, place, side: placeSide(place, h.vpn > h.rounds / 2), share: rate(h.steps!, 2, kind) }] : [];
   });
 }
 
@@ -536,9 +536,14 @@ export function providerOutages(f: Found): { text: string; longest: Outage[] } |
   const theirs = covered(f).filter((o) => sideOf(o) === "provider");
   const watched = f.hours.reduce((t, h) => t + h.watched, 0);
   if (!watched) return null;
+  // These may have been the provider's too, so the report can't say that there were none.
+  const unplaced = covered(f).filter((o) => o.fault === "unclear" || (o.fault === "outside" && o.vpn));
+  const start = `A program on a computer at home checked the connection every 2 seconds for ${lasted(watched)}`;
   const text = theirs.length
-    ? `A program on a computer at home checked the connection every 2 seconds for ${lasted(watched)}. It found ${count(theirs.length)}, ${lasted(total(theirs))} in total, in which the home router still answered but the internet didn't.`
-    : `A program on a computer at home checked the connection every 2 seconds for ${lasted(watched)} and found no outages beyond the home router.`;
+    ? `${start}. It found ${count(theirs.length)}, ${lasted(total(theirs))} in total, in which the home router still answered but the internet didn't.${unplaced.length ? ` For ${unplaced.length} more, ${lasted(total(unplaced))} in total, it couldn't tell where the problem was.` : ""}`
+    : unplaced.length
+      ? `${start}. It found no outages that were surely beyond the home router, but for ${count(unplaced.length)}, ${lasted(total(unplaced))} in total, it couldn't tell where the problem was.`
+      : `${start} and found no outages beyond the home router.`;
   return { text, longest: theirs.toSorted((a, b) => b.end - b.start - (a.end - a.start)).slice(0, 5) };
 }
 

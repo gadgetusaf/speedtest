@@ -33,10 +33,11 @@
   const ticks = $derived(axisTicks(Math.max(...download.map((p) => p.mbps), ...upload.map((p) => p.mbps), 0)));
   const top = $derived(ticks.at(-1)!);
   const empty = $derived(download.length === 0 && upload.length === 0);
-  /** Most tests end early; then the chart ends with them, instead of being half empty. */
+  /** Most tests end early; then the chart ends with them, instead of being half empty.
+   * One on a slow line can take longer than planned, and the chart with it. */
   const end = $derived.by(() => {
     const last = Math.max(0, ...download.map((p) => p.s), ...upload.map((p) => p.s));
-    return ended && last > 0 ? Math.min(length, Math.max(warmup + 1, Math.ceil(last - 0.25))) : length;
+    return Math.max(ended && last > 0 ? warmup + 1 : length, Math.ceil(last - 0.25));
   });
   const x = $derived((s: number) => M.left + (Math.min(s, end) / end) * (width - M.left - M.right));
   const y = $derived((v: number) => HEIGHT - M.bottom - (v / top) * (HEIGHT - M.top - M.bottom));

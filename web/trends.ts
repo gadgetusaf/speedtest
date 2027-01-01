@@ -52,15 +52,17 @@ function change(old: Entry[], now: Entry[], key: Key): string | null {
   return `${how}, usually ${least(is, key)} instead of ${least(was, key)} Mbps`;
 }
 
-/** Compares the latest two months that can be, at the same times of day. */
+/** Compares the latest two months that can be, at the same times of day. Of the two kinds of
+ * tests, the one that goes on for longer, or the sure one if both do. */
 export function trend(entries: Entry[], crowded: Crowded, unsure?: Unsure): Trend {
   const quiet = alone(entries, crowded);
-  const all = kinds(quiet, unsure).map((es) => trendOf(es));
-  return all.find((t) => t.text !== NOT_ENOUGH) ?? { ...trendOf(quiet), text: NOT_ENOUGH };
+  const { trend, until } = kinds(quiet, unsure).map(trendOf).reduce((a, b) => (b.until > a.until ? b : a));
+  return until ? trend : { ...trendOf(quiet).trend, text: NOT_ENOUGH };
 }
 const NOT_ENOUGH = `Not enough tests to compare months yet. It takes ${MIN_TESTS} tests on at least ${MIN_DAYS} days in each of two months, at the same time of day, such as evenings.`;
 
-function trendOf(entries: Entry[]): Trend {
+/** `until` is the later month it compares, or 0 if it can't. */
+function trendOf(entries: Entry[]): { trend: Trend; until: number } {
   // Places differ more than months do, so only one name is looked at.
   const names = groupBy(entries, (e) => e.name ?? "");
   const [name, es] = [...names].sort((a, b) => b[1].length - a[1].length)[0] ?? ["", []];
@@ -85,8 +87,8 @@ function trendOf(entries: Entry[]): Trend {
       const text = changes.length
         ? `Compared with ${before}: ${changes.join(" ")}`
         : `No clear change from ${before} to ${after}. Compared: ${list}.`;
-      return { text, months, name };
+      return { trend: { text, months, name }, until: now.month };
     }
   }
-  return { text: NOT_ENOUGH, months, name };
+  return { trend: { text: NOT_ENOUGH, months, name }, until: 0 };
 }

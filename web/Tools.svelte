@@ -112,7 +112,7 @@
   {#snippet guided()}<Guide known={{ entries, crowded, unsure, mobile, plan, watches, found, wifi: keptCheck }} {busy} ongo={follow} />{/snippet}
   {#snippet tests()}
     {#if unsaved}<p class="fine">{unsaved}</p>{/if}
-    <History {entries} {crowded} {mobile} {current} onchange={setHistory} backup={() => toBackup(everything())} onrestore={(text) => addBackup(text) ?? { text: restoredText(null, []), news: false }} {onpick} />
+    <History {entries} {crowded} {unsure} {mobile} {current} onchange={setHistory} backup={() => toBackup(everything())} onrestore={(text) => addBackup(text) ?? { text: restoredText(null, []), news: false }} {onpick} />
   {/snippet}
   {#snippet times()}<Insights {entries} {crowded} {unsure} {mobile} {plan} {watches} {found} />{/snippet}
   {#snippet wifi()}<WifiCheck {entries} {crowded} {unsure} {mobile} {plan} {busy} {message} run={check} {allowed} {stop} keep={keepCheck} report={reports.wifi} />{/snippet}

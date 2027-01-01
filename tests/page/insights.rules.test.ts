@@ -302,7 +302,7 @@ test("without speed tests the report still has the provider's outages, and only 
   await report(p);
   assert.deepEqual(await says(p, REPORT), [
     "No speed tests in this period. Times are in UTC.",
-    "A program on a computer at home checked the connection every 2 seconds for 2 h. It found 1 outage, 1 min 30 s in total, in which the home router still answered but the internet didn't.",
+    "A program on a computer at home checked the connection every 2 seconds for 2 h. It found 1 outage, 1 min 30 s in total, in which the home router still answered but the internet didn't. For 1 more, 8 min 20 s in total, it couldn't tell where the problem was.",
     "In 1 of 2 hours, at least 1% of pings got lost after the home router.",
   ]);
   assert.deepEqual(await table(p, "Longest outages", REPORT), [["Jun 14, 2026, 8:16 AM", "Modem, line or provider", "1 min 30 s"]]);
