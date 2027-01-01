@@ -38,5 +38,7 @@ export function loadVisit(store: Pick<Storage, "getItem">): Visit {
 export const saveVisit = (store: Pick<Storage, "setItem">, v: Visit) => store.setItem(KEY, JSON.stringify(v));
 
 export const addRoom = (v: Visit, r: Room): Visit => ({ ...v, rooms: [...v.rooms, { ...r, name: tidyRoom(r.name) || `Place ${v.rooms.length + 1}` }].slice(-MOST) });
+/** Too old to compare with. */
+export const oldLine = (v: Visit, now: number) => v.line !== null && Math.abs(now - v.line.at) >= FRESH;
 /** A line's test that can be used once more. One that others may have slowed isn't. */
-export const freshLine = (v: Visit, now: number) => (v.line && !v.line.crowded && !v.line.busy && Math.abs(now - v.line.at) < FRESH ? v.line : null);
+export const freshLine = (v: Visit, now: number) => (v.line && !v.line.crowded && !v.line.busy && !oldLine(v, now) ? v.line : null);

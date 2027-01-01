@@ -269,9 +269,13 @@ type siteRefusal struct {
 	higher int64         // than which a version must be
 }
 
+// unknown says if the site doesn't know this home, or has "My homes" off: then it has no such
+// address, and only offers to read pages. Any other 404 may be a proxy's.
+func (r siteRefusal) unknown() bool { return r.gone || r.status == http.StatusMethodNotAllowed }
+
 func (r siteRefusal) Error() string {
 	switch {
-	case r.status == http.StatusNotFound:
+	case r.unknown():
 		return "the site doesn't know this home"
 	case r.status == http.StatusForbidden && r.reason == "":
 		return "the site has blocked this home's address"

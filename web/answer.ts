@@ -4,7 +4,7 @@ import { alone, atHome, surest } from "./crowded.ts";
 import { diagnose, distant, fair, heldUp, unsteady } from "./diagnose.ts";
 import { type Go, guide, type Known } from "./guide.ts";
 import { type FromHome, fromHash } from "./home/back.ts";
-import { numbers, verdict } from "./home/verdict.ts";
+import { judge as compare, numbers, verdict } from "./home/verdict.ts";
 import { ms, refusalText, speed } from "./format.ts";
 import { atLimit, least } from "./limit.ts";
 import { CLOSE_SHARE, DIRECTIONS, LOW_SHARE, type Plan, share } from "./plan.ts";
@@ -91,8 +91,9 @@ export function culprit(e: Entry, k: Pick<Evidence, "plan" | "link">, home: From
   const atLine = home?.line && r[key] >= FITS * home.line[key];
   const why = home ? `Test inside your home on ${date(home.at)}: ${numbers(home).join(" ")}` : "";
   if (h?.[key] === "wifi" && !atLine) return k.link === "cable" ? null : { who: "wifi", why };
-  // About the same speed on both, with a cable: then better Wi-Fi wouldn't help either.
-  if (atLine && (h?.[key] === "line" || (h?.[key] === "same" && home!.how === "cable"))) return home!.how === "cable" && !home!.vpn ? { who: "line", why } : null;
+  // About the same speed on both, with a cable: then better Wi-Fi wouldn't help either. Nor
+  // if the finder's computer was slow, as the Wi-Fi is then at least that fast.
+  if (atLine && (h?.[key] === "line" || (home!.how === "cable" && compare({ ...home!, slow: false }, key) === "same"))) return home!.how === "cable" && !home!.vpn ? { who: "line", why } : null;
   const check = wifi ? `Wi-Fi check on ${date(wifi.at)}: ${wifi.headline}` : "";
   if (wifi?.kind === "lost") {
     if (k.link === "cable" || atRouter(e.name)) return null; // what a room loses says nothing about this one

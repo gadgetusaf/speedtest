@@ -52,7 +52,8 @@ export function judge(s: Seen, key: Key): Kind {
   if (s.how === "wifi") return "unclear";
   if (share > MORE) return s.crowded || s.busy ? "unclear" : "line";
   const atPort = (v: number) => s.port > 0 && v >= AT_PORT * s.port;
-  return (atPort(phone) && atPort(line)) || s.crowded || s.busy ? "unclear" : "same";
+  // Nor are they the same if one of them may be too low.
+  return (atPort(phone) && atPort(line)) || s.crowded || s.busy || s.slow || s.vpn ? "unclear" : "same";
 }
 
 export const SHORT: Record<Kind, string> = { wifi: "Wi-Fi is the limit", line: "line is the limit", same: "about the same", unclear: "not clear" };
@@ -77,10 +78,13 @@ function headline(kind: Kind, s: Seen): string {
 /** Why there is no clear answer, and what would give one. */
 function reason(s: Seen, key: Key): string {
   const share = s.phone[key] / (s.line?.[key] || Infinity);
-  if (share > 0 && share < LESS && s.slow) return "The finder's computer may be too slow itself to send more. Try with a faster one.";
+  const slow = "The finder's computer may be too slow itself to send more. Try with a faster one.";
+  if (share > 0 && share < LESS && s.slow) return slow;
   if (s.how === "wifi") return "The finder's computer uses Wi-Fi itself, so both tests went over it. Connect that computer with a cable and test again.";
   if (s.crowded) return "Other people were using the speed test site, which can slow the line's test. Try again later.";
   if (s.busy) return "Your home was using the internet at the same time, which can slow the line's test. Pause downloads and streams, then try again.";
+  if (s.slow) return slow;
+  if (s.vpn) return "The finder's computer uses a VPN, which can slow the line's test. Turn it off there if you can, then test again.";
   return `Both reach about what the network port of the finder's computer can do (${speed(s.port)} Mbps).`;
 }
 
