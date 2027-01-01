@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io"
 	"log"
 	"net"
 	"net/netip"
@@ -99,6 +100,14 @@ type guest struct {
 func (g *guest) Close() error {
 	defer g.leave()
 	return g.Conn.Close()
+}
+
+// ReadFrom lets Linux send a file without copying it, which only works on the connection itself.
+func (g *guest) ReadFrom(r io.Reader) (int64, error) {
+	if c, ok := g.Conn.(io.ReaderFrom); ok {
+		return c.ReadFrom(r)
+	}
+	return io.Copy(struct{ io.Writer }{g.Conn}, r)
 }
 
 // CloseWrite lets Go's server end a connection gently, so that the last answer isn't lost.
