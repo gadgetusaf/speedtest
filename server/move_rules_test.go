@@ -284,6 +284,7 @@ func TestRulesAllowance_srvmove(t *testing.T) {
 		}
 		for range 40 {
 			srvmoveRulesEnter(t, v, "0", "a", now, 0, 0)
+			v.rooms["0"].waiting-- // only a few may wait there at once
 			srvmoveRulesEnter(t, v, "4th", "a", now, 429, 60)
 		}
 		use(t, v, "a", 27, now)

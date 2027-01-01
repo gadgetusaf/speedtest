@@ -32,14 +32,14 @@ func privacyPage(static fs.FS, c Config) http.Handler {
 	}
 	t := template.Must(template.New("privacy").Parse(string(text)))
 	// What is left from other settings goes while the server runs, and the policy must follow.
-	type left struct{ older, named bool }
+	type left struct{ older, named, links bool }
 	now := func() left {
-		return left{c.Log != nil && c.Log.mayHoldOlder(), c.Names != nil && len(c.Names.ranges()) > 0}
+		return left{c.Log != nil && c.Log.mayHoldOlder(), c.Names != nil && len(c.Names.ranges()) > 0, c.OldLinks != nil && len(c.OldLinks.now()) > 0}
 	}
 	fill := func(has left) asset {
 		var page bytes.Buffer
 		if err := t.Execute(&page, map[string]any{
-			"OlderAddresses": has.older, "Names": has.named,
+			"OlderAddresses": has.older, "Names": has.named, "OldLinks": has.links,
 			"Name": c.SiteName, "Named": c.SiteName != defaultName, "Operator": c.Operator, "Contact": c.Contact, "ContactLink": link, "Hosting": c.Hosting, "PerHour": c.PerHour, "PerVisitor": c.VisitorBytes > 0,
 			"Proxied": c.TrustProxy, "ProxyLogs": c.ProxyLogs,
 			"LongTest": c.LongTest, "LinkDays": linkDays, "Homes": c.Homes != nil, "HomeMessages": c.Homes != nil && c.Homes.push != nil, "Blocks": c.Blocks != nil, "LogDays": keeps, "LogAddresses": addresses,

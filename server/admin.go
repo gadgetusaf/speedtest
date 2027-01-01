@@ -890,11 +890,30 @@ func (a *admin) saveName(w http.ResponseWriter, r *http.Request) {
 	if id := r.PostFormValue("back"); id != "" {
 		to = "/tests/" + url.PathEscape(id)
 	}
-	name, done := r.PostFormValue("name"), "name"
+	address, name, done := r.PostFormValue("address"), r.PostFormValue("name"), "name"
+	var err error
 	if strings.TrimSpace(name) == "" {
 		done = "no-name"
+	} else {
+		err = a.unseen(strings.TrimSpace(address))
 	}
-	a.back(w, r, to+"?done="+done, a.names.setName(r.PostFormValue("address"), name))
+	if err == nil {
+		err = a.names.setName(address, name)
+	}
+	a.back(w, r, to+"?done="+done, err)
+}
+
+// unseen says why a name for an address would show nowhere, if so: the log keeps less of each
+// address. It would also be more than the owner wanted to keep.
+func (a *admin) unseen(address string) error {
+	p := readNetwork(address)
+	if !p.IsValid() || a.log.mayHoldOlder() || !fuller(plainRange(p), a.log.form) {
+		return nil
+	}
+	if a.log.form == "none" {
+		return errors.New("this log keeps no addresses, so a name for one would show nowhere")
+	}
+	return errors.New("this log keeps only the first part of an address. Give " + networkOf(address) + " a name instead")
 }
 
 func (a *admin) listNames(w http.ResponseWriter, r *http.Request) {
