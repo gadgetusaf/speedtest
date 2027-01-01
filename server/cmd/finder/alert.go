@@ -232,16 +232,17 @@ func why(err error) error {
 	return errors.New("couldn't connect to the service")
 }
 
-// setUpAlerts asks for the addresses, tries them, and saves them.
-func setUpAlerts(ctx context.Context, dir string, after time.Duration, in io.Reader, out io.Writer) error {
-	if after < 0 || after > alertLimit {
+// setUpAlerts asks for the addresses, tries them, and saves them. after is nil if -after wasn't
+// given, which keeps the limit from before.
+func setUpAlerts(ctx context.Context, dir string, after *time.Duration, in io.Reader, out io.Writer) error {
+	if after != nil && (*after < 0 || *after > alertLimit) {
 		return errors.New("-after must be between 0 and 24h")
 	}
 	old, err := loadAlertSettings(dir)
 	have := err == nil
 	onOff := map[bool]string{true: "on", false: "off"}
 	if have {
-		fmt.Fprintf(out, "Alerts about outages are on. Alerts about slow internet are %s.\nA new address replaces the old ones. Press Enter to keep those, and change only the rest.\n", onOff[old.Slow])
+		fmt.Fprintf(out, "Alerts are on for outages of at least %s. Alerts about slow internet are %s.\nA new address replaces the old ones. Press Enter to keep those, and change only the rest.\n", lasted(max(1000, old.After)), onOff[old.Slow])
 	}
 	lines := bufio.NewReader(io.LimitReader(in, 3*maxAddress))
 	read := func(question string) (string, error) {
@@ -265,7 +266,13 @@ from Slack, Discord or Home Assistant. Anyone who has it can send you messages, 
 treat it like a password. The service will see this home's internet address and when
 the internet was out.
 `)
-	c := alertSettings{After: ms(after.Milliseconds()), Slow: old.Slow}
+	c := alertSettings{After: ms(alertAfter.Milliseconds()), Slow: old.Slow}
+	if have {
+		c.After = old.After
+	}
+	if after != nil {
+		c.After = ms(after.Milliseconds())
+	}
 	if c.Address, err = ask("Address: "); err != nil {
 		return err
 	}
@@ -274,7 +281,7 @@ the internet was out.
 	case keeps && !have:
 		return errors.New("no address, so nothing was changed")
 	case keeps:
-		c = old
+		c.Address, c.Call = old.Address, old.Call
 	default:
 		fmt.Fprint(out, `While the internet is down, only something outside can tell you. A service such as
 Healthchecks.io does that when calls stop coming, also in a power cut.

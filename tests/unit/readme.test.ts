@@ -42,6 +42,15 @@ test("the command that deletes old test records finds the volume itself, and sho
   assert.match(line!, /--volumes-from "\$\(docker compose ps -aq speedtest\)" alpine sh -c 'rm -f \/data\/tests-\*\.jsonl\* \/data\/names\.json\*; ls \/data'$/);
 });
 
+test("each backup gets a folder of its own, and is put back from a folder named like that", () => {
+  const copies = [...readme.matchAll(/^ +docker compose cp speedtest:\/data (.+)$/gm)].map((m) => m[1]!);
+  assert.deepEqual(copies, ['"./speedtest-backup-$(date +%Y-%m-%d-%H%M)"']);
+  const back = readme.split("\n").filter((l) => l.includes("cp -a /from/. /data/"));
+  assert.equal(back.length, 1);
+  // A mount, as -v would make an empty folder where a name has a typo, and then put nothing back.
+  assert.match(back[0]!, / --mount "type=bind,src=\$PWD\/speedtest-backup-\d{4}-\d\d-\d\d-\d{4},dst=\/from,readonly" alpine /);
+});
+
 test("with docker run, both images have steps to update, and the finder's options come after run", () => {
   for (const [image, name] of [["speedtest", "speedtest"], ["speedtest-finder", "finder"]]) {
     assert.ok(readme.includes(`\n    docker pull ghcr.io/gadgetusaf/${image}\n    docker stop ${name} && docker rm ${name}\n`), image);

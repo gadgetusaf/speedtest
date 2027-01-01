@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -567,5 +568,45 @@ func TestAdminShowsOnlySomeOfManyRefusals(t *testing.T) {
 	body := o.ask("GET", "/tests?kind=refused", "").Body.String()
 	if n := strings.Count(body, `class="address"`); n != perPage || !strings.Contains(body, "5 more aren't shown.") {
 		t.Errorf("%d rows", n)
+	}
+}
+
+// Two values had the key Older, and the address of a page stood for a day.
+func TestAdminOlderPagesAndOlderAddresses(t *testing.T) {
+	var rs []record
+	for i := range 150 {
+		rs = append(rs, at(today(0), fmt.Sprintf("n%03d", i)))
+	}
+	o := newOwner(t, rs...)
+	if body := o.ask("GET", "/tests", "").Body.String(); strings.Contains(body, "records up to") || !strings.Contains(body, ">Older<") {
+		t.Error("with a second page and nothing older")
+	}
+	day := today(3)
+	o.l.form = "short"
+	o.l.older.Store(&day)
+	for page, more := range map[int]bool{1: true, 2: false} {
+		body := o.ask("GET", fmt.Sprintf("/tests?page=%d", page), "").Body.String()
+		if !strings.Contains(body, "records up to "+day+" were") || strings.Contains(body, ">Older<") != more {
+			t.Errorf("page %d with older records", page)
+		}
+	}
+}
+
+func TestAdminChartOfALongTest(t *testing.T) {
+	curve := func(n int) []float64 { return slices.Repeat([]float64{50}, n) }
+	usual, long := measured(at(today(0), "usual"), 50), measured(at(today(0), "long"), 50)
+	usual.Result.DownloadCurve = curve(21)
+	long.Result.DownloadCurve, long.Result.UploadCurve = curve(21), curve(26)
+	o := newOwner(t, usual, long)
+	for id, want := range map[string][]string{
+		"usual": {"Speed over 10 seconds", "<span>5 s</span><span>10 s</span>", `720.0,0.0"`},
+		"long":  {"Speed over 12.5 seconds", "<span>6.25 s</span><span>12.5 s</span>", `576.0,0.0"`, `691.2,0.0 720.0,0.0"`},
+	} {
+		body := o.ask("GET", "/tests/"+id, "").Body.String()
+		for _, w := range want {
+			if !strings.Contains(body, w) {
+				t.Errorf("%s lacks %s", id, w)
+			}
+		}
 	}
 }

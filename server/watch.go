@@ -1,6 +1,7 @@
 package main
 
 import (
+	"log"
 	"net"
 	"net/http"
 	"net/netip"
@@ -25,18 +26,15 @@ const (
 func (g *registry) openMonitor(client string) (release func(), ok bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.monitors >= maxMonitors || g.monitorsBy[client] >= monitorsEach {
+	if g.monitors >= maxMonitors || !hold(g.monitorsBy, g.monitorsNear, client, monitorsEach) {
 		return nil, false
 	}
 	g.monitors++
-	g.monitorsBy[client]++
 	return func() {
 		g.mu.Lock()
 		defer g.mu.Unlock()
 		g.monitors--
-		if g.monitorsBy[client]--; g.monitorsBy[client] == 0 {
-			delete(g.monitorsBy, client) // forget the address at once; only the test log may keep it
-		}
+		letGo(g.monitorsBy, g.monitorsNear, client) // at once; only the test log may keep the address
 	}, true
 }
 
@@ -52,8 +50,19 @@ func fromOwnPage(r *http.Request) bool {
 		return true // not a browser
 	}
 	u, err := url.Parse(origin)
-	return err == nil && u.Host == r.Host
+	if err != nil || u.Host == "" {
+		return false
+	}
+	// Some proxies put their own name for this server into Host, which then fits no page.
+	if u.Host != r.Host && r.Header.Get("X-Forwarded-For") != "" {
+		warnHost.Do(func() {
+			log.Print("warning: a connection for the drop monitor, My homes or helping someone was refused, as its page's address (Origin) isn't the one it asked for (Host). If these don't work on your site, your proxy changes the Host header: it must pass it on as it is. If they do, another website tried to use them")
+		})
+	}
+	return u.Host == r.Host
 }
+
+var warnHost sync.Once // not in api, as fromOwnPage is used without one
 
 // Why the server ends a connection that stays open for long, as the WebSocket's close code.
 const (

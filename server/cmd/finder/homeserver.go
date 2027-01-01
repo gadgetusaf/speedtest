@@ -98,14 +98,19 @@ type homeServer struct {
 	base    context.Context // of the time in which it is open
 	cur     *homeTest
 	line    *lineTest // the latest
-	tests   []time.Time
-	lines   []time.Time
+	before  homeUse
 	closing bool
 	last    time.Time // when a test last ended
 	until   time.Time // zero if it stays open
 	paced   time.Time
 	mbps    float64
 	jobs    sync.WaitGroup
+}
+
+// homeUse is whether the home was using its line just before a phone's test.
+type homeUse struct {
+	at   time.Time
+	busy bool
 }
 
 func newHomeServer(key string, port uint16, site string, t *tester, files map[string][]byte) *homeServer {
@@ -425,14 +430,20 @@ func (h *homeServer) begin(now time.Time) (id string, no *homeRefusal) {
 	if no := h.busy(now); no != nil {
 		return "", no
 	}
-	if h.tests, no = wait(h.tests, homeHourly, now); no != nil {
-		return "", no
-	}
 	if !h.t.b.turn.TryLock() {
 		no := ownTest
 		return "", &no
 	}
-	h.tests = append(h.tests, now)
+	if h.t.phones, no = wait(h.t.phones, homeHourly, now); no != nil {
+		h.t.b.turn.Unlock()
+		return "", no
+	}
+	h.t.phones = append(h.t.phones, now)
+	// For the test of the line that follows. By then it isn't known any more, as what the
+	// router counts during this test doesn't tell.
+	if share, known := h.t.b.meter.inUse(clock()); known {
+		h.before = homeUse{clock(), share > quietShare}
+	}
 	t := &homeTest{id: rand.Text(), start: now, seen: now}
 	t.over, t.end = context.WithCancel(h.base)
 	h.cur = t

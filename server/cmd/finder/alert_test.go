@@ -157,7 +157,11 @@ func TestSettingUpAlerts(t *testing.T) {
 	path := filepath.Join(dir, alertName)
 	set := func(in string, after time.Duration) (string, error) {
 		var out bytes.Buffer
-		err := setUpAlerts(t.Context(), dir, after, strings.NewReader(in), &out)
+		given := &after
+		if after == alertAfter { // as if it wasn't given
+			given = nil
+		}
+		err := setUpAlerts(t.Context(), dir, given, strings.NewReader(in), &out)
 		if text := fmt.Sprint(out.String(), err); strings.Contains(text, alertSecret) {
 			t.Errorf("it shows the address:\n%s", text)
 		}
@@ -210,6 +214,68 @@ func TestSettingUpAlerts(t *testing.T) {
 	}
 	if _, err := os.Stat(path); err == nil || said.String() != "Alerts are off, and the address is deleted.\nAlerts were already off.\n" {
 		t.Errorf("after -off: %v, %s", err, said.String())
+	}
+}
+
+func TestTheAlertLimitIsKeptOrChanged(t *testing.T) {
+	s, _ := pretend(t, nil)
+	dir := t.TempDir()
+	first := alertSettings{Address: s.URL + "/" + alertSecret, Call: s.URL + "/call", After: two}
+	alertsOn(t, dir, first)
+	limit := func(d time.Duration) *time.Duration { return &d }
+	other := s.URL + "/other"
+	for _, c := range []struct {
+		name  string
+		in    string
+		after *time.Duration
+		want  alertSettings
+		says  string
+	}{
+		{"only the limit", "\n\n", limit(10 * time.Minute), alertSettings{first.Address, first.Call, 600_000, false}, "at least 10 min"},
+		{"only the other question", "\ny\n", nil, alertSettings{first.Address, first.Call, 600_000, true}, "at least 10 min"},
+		{"nothing", "\n\n", nil, alertSettings{first.Address, first.Call, 600_000, true}, "nothing was changed"},
+		{"the same again", "\n\n", limit(10 * time.Minute), alertSettings{first.Address, first.Call, 600_000, true}, "nothing was changed"},
+		{"a new address", other + "\n\n\n", nil, alertSettings{other, "", 600_000, true}, "at least 10 min"},
+		{"every outage", "\n\n", limit(0), alertSettings{other, "", 0, true}, "at least 1 s"},
+		{"a new address after that", first.Address + "\n\n\n", nil, alertSettings{first.Address, "", 0, true}, "at least 1 s"},
+		{"the default, given", "\n\n", limit(alertAfter), alertSettings{first.Address, "", two, true}, "at least 2 min"},
+	} {
+		var out bytes.Buffer
+		if err := setUpAlerts(t.Context(), dir, c.after, strings.NewReader(c.in), &out); err != nil {
+			fmt.Fprint(&out, err)
+		}
+		if got, err := loadAlertSettings(dir); err != nil || got != c.want || !strings.Contains(out.String(), c.says) {
+			t.Errorf("%s: %+v, %v\n%s", c.name, got, err, &out)
+		}
+	}
+}
+
+// The command itself has to tell a limit that was given from the default.
+func TestTheAlertCommandPassesTheLimitOn(t *testing.T) {
+	dir := t.TempDir()
+	alertsOn(t, dir, alertSettings{Address: "https://ntfy.example/x", After: 600_000})
+	for _, c := range []struct {
+		in, option string
+		want       ms
+	}{{"\ny\n", "", 600_000}, {"\n\n", "-after=5m", 300_000}, {"\n\n", "-after=0", 0}, {"\nn\n", "", 0}, {"\n\n", "-after=2m", two}} {
+		in := filepath.Join(t.TempDir(), "in")
+		os.WriteFile(in, []byte(c.in), 0o600)
+		f, err := os.Open(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		args := []string{"alert", "-dir=" + dir}
+		if c.option != "" {
+			args = append(args, c.option)
+		}
+		old := os.Stdin
+		os.Stdin = f
+		printed(t, func() { err = start(args) })
+		os.Stdin = old
+		f.Close()
+		if got, _ := loadAlertSettings(dir); err != nil || got.After != c.want {
+			t.Errorf("%q: %v, %v; want %v", c.option, got.After, err, c.want)
+		}
 	}
 }
 

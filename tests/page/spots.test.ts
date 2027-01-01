@@ -59,7 +59,7 @@ const FAST = `{
     static OPEN = 1; readyState = 0;
     constructor() { window.setTimeout(() => { this.readyState = 1; this.onopen?.(); }, 20); }
     send() { window.setTimeout(() => this.readyState === 1 && this.onmessage?.({}), window.__takes); }
-    close() { this.readyState = 3; this.onclose?.(); }
+    close() { this.readyState = 3; this.onclose?.({ code: 1006 }); }
   };
 }`;
 const START = "I'm beside the router, start";

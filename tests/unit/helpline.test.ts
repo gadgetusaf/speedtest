@@ -78,6 +78,8 @@ class Relay {
 }
 
 interface Side { line: Line; links: Link[]; ends: End[]; heard: Msg[]; peer: string | null; me: LineOptions["me"] }
+// Asking why a connection was refused. Nothing here may reach a real network.
+globalThis.fetch = () => Promise.reject(new TypeError("no network"));
 const lines: Line[] = [];
 Object.assign(globalThis, { WebSocket: Socket, location: { origin: "https://speed.example" } });
 afterEach(() => { for (const l of lines.splice(0)) l.leave(); Socket.all = []; });
@@ -245,7 +247,7 @@ test("the one helped waits for the helper's page after a restart, but not on a w
   assert.deepEqual([known.ends, known.links.at(-1)], [[], "lost"]);
 });
 test("each reason to hang up is told apart", async () => {
-  for (const [code, why] of [[4002, "used"], [4003, "expired"], [4004, "busy"], [4005, "replaced"], [4006, "left"]] as const) {
+  for (const [code, why] of [[4002, "used"], [4003, "expired"], [4004, "busy"], [4005, "replaced"], [4006, "left"], [1008, "blocked"]] as const) {
     const relay = fresh();
     const s = side("helper");
     await until(() => relay.lines.helper !== undefined, "it is there");
@@ -326,4 +328,15 @@ test("a goodbye lost on a dead connection is said again", async () => {
   socket.onclose?.({ code: 1006, wasClean: false });
   await until(() => helped.ends.length > 0, "the one helped hears of it");
   assert.deepEqual(helped.ends, ["left"]);
+});
+
+test("a block that came while the connection was down ends it", async (t) => {
+  const relay = fresh();
+  const s = side("helper");
+  await until(() => relay.lines.helper !== undefined, "it is there");
+  t.mock.method(globalThis, "fetch", () => Promise.resolve(Response.json({ reason: "blocked" }, { status: 403 })));
+  relay.down = true;
+  relay.lines.helper!.cut(1006);
+  await until(() => s.ends.length > 0, "it ends");
+  assert.deepEqual(s.ends, ["blocked"]);
 });

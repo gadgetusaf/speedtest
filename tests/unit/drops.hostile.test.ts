@@ -175,13 +175,13 @@ test("when storage is full the caller is told, and what was saved before is inta
 });
 
 test("an oversized history is saved as its 20 newest sessions with 300 events each, and stays whole in memory", () => {
-  const many = freeze(Array.from({ length: 25 }, (_, i) => watch(1000 - i, { since: 3, drops: Array.from({ length: 400 }, (_, j) => drop(j)) })));
+  const many = freeze(Array.from({ length: 25 }, (_, i) => watch(1000 - i, { since: 4000, end: 5000, drops: Array.from({ length: 400 }, (_, j) => drop(j)) })));
   const packed = packWatches(many);
   assert.deepEqual(packed.map((w) => w.start), Array.from({ length: 20 }, (_, i) => 1000 - i));
   for (const w of packed) {
-    assert.deepEqual([w.drops.length, w.drops[0]!.start, w.drops.at(-1)!.start, "since" in w], [300, 100, 399, false], `session ${w.start}`);
+    assert.deepEqual([w.drops.length, w.drops[0]!.start, w.drops.at(-1)!.start, "since" in w], [300, 101, 4000, false], `session ${w.start}`);
   }
-  assert.deepEqual([many.length, many[0]!.drops.length, many[0]!.since], [25, 400, 3]);
+  assert.deepEqual([many.length, many[0]!.drops.length, many[0]!.since], [25, 400, 4000]);
 });
 
 // ---- Adding a backup

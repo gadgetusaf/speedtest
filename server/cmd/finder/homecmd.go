@@ -294,10 +294,12 @@ func (c homeCommand) run(ctx context.Context) error {
 		return err
 	}
 	b := &beside{}
+	var lines []time.Time
 	if r, err := load(c.dir, time.Now()); err == nil {
 		b.past.add(r.Tests...)
+		lines = lately(r.Tests, time.Now())
 	}
-	t := &tester{most: c.monthly, dir: c.dir, b: b, say: func(string, ...any) {}, save: func(r speedTest) { addTest(c.dir, r) }, how: ownConnection, test: func(ctx context.Context, most int64) (speedTest, int64, int64, error) {
+	t := &tester{most: c.monthly, lines: lines, dir: c.dir, b: b, say: func(string, ...any) {}, save: func(r speedTest) { addTest(c.dir, r) }, how: ownConnection, test: func(ctx context.Context, most int64) (speedTest, int64, int64, error) {
 		return measure(ctx, c.site, most, nil)
 	}}
 	until := time.Now().Add(c.open)

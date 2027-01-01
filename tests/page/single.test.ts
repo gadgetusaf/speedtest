@@ -121,3 +121,19 @@ test("it fits a small phone, also in the dark", () => on({ width: 320, dark: tru
   assert.ok(await p.eval(() => document.documentElement.scrollWidth <= 320));
   if (process.env.SHOTS) await p.screenshot(`${process.env.SHOTS}/single.png`);
 }));
+
+test("no verdict if the page was in the background for a part of it", () => on({}, async (p) => {
+  await tested(p);
+  const hide = (h: boolean) => p.eval((h) => { Object.defineProperty(document, "hidden", { value: h, configurable: true }); document.dispatchEvent(new Event("visibilitychange")); }, h);
+  const found = { type: "compared", found: { first: 400, all: 420, again: 400, crowded: false } };
+  await p.click(GO);
+  await steps(p, 1, 400, 1);
+  await hide(true);
+  await hide(false);
+  await p.tell("engine", found);
+  assert.match(await p.text(`${BOX} .verdict`), /in the background, so there's no clear answer yet/);
+  await p.click("Compare again");
+  await steps(p, 1, 400, 1);
+  await p.tell("engine", found);
+  assert.match(await p.text(`${BOX} .verdict`), /about as fast as several/, "the next one counts");
+}));

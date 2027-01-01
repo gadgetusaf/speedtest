@@ -757,7 +757,7 @@ func TestSilenceNeedsUsThere(t *testing.T) {
 	s.at = s.at.Add(-24 * time.Hour)
 	f.want("a day back", "here")
 	s.at = s.at.Add(24 * time.Hour)
-	f.want("a day on", "can't tell")
+	f.want("a day on, as if the clock had never been wrong", "here")
 
 	// With several homes, all silent at once means that it was us.
 	g := s.paired()

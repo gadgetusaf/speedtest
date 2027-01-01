@@ -59,16 +59,29 @@ func spend(buckets map[string]bucket, key string, perHour int, now time.Time) (w
 	return 0
 }
 
-// homeFor returns the number of the home that a request may use, or answers it itself.
-func (a *api) homeFor(w http.ResponseWriter, r *http.Request, need access) string {
-	h, id, now := a.homes, r.Header.Get("X-Home"), a.homes.clock()
+// mayAsk counts a request for its sender, or answers it itself.
+func (a *api) mayAsk(w http.ResponseWriter, r *http.Request) bool {
+	h, now := a.homes, a.homes.clock()
 	h.mu.Lock()
 	wait := spend(h.clients, clientKey(r, a.trusts(r)), homeAsksPerHour, now)
 	h.mu.Unlock()
 	if wait > 0 {
 		tooMany(w, http.StatusTooManyRequests, wait)
+	}
+	return wait == 0
+}
+
+// homeFor returns the number of the home that a request may use, or answers it itself.
+func (a *api) homeFor(w http.ResponseWriter, r *http.Request, need access) string {
+	if !a.mayAsk(w, r) {
 		return ""
 	}
+	return a.openedHome(w, r, need)
+}
+
+// openedHome is homeFor for a request that was counted already.
+func (a *api) openedHome(w http.ResponseWriter, r *http.Request, need access) string {
+	h, id, now := a.homes, r.Header.Get("X-Home"), a.homes.clock()
 	if !homeNumber.MatchString(id) {
 		http.Error(w, "not a home's number", http.StatusBadRequest)
 		return ""
@@ -83,7 +96,7 @@ func (a *api) homeFor(w http.ResponseWriter, r *http.Request, need access) strin
 		buckets, perHour = h.writes, writesPerHour
 	}
 	h.mu.Lock()
-	wait = spend(buckets, id, perHour, now)
+	wait := spend(buckets, id, perHour, now)
 	h.mu.Unlock()
 	if wait > 0 {
 		tooMany(w, http.StatusTooManyRequests, wait)
@@ -346,6 +359,9 @@ func (a *api) homePush(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *api) deleteHome(w http.ResponseWriter, r *http.Request) {
+	if !a.mayAsk(w, r) {
+		return
+	}
 	id := r.Header.Get("X-Home")
 	h := a.homes
 	h.mu.Lock()
@@ -360,7 +376,7 @@ func (a *api) deleteHome(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	if id = a.homeFor(w, r, toDelete); id == "" {
+	if id = a.openedHome(w, r, toDelete); id == "" {
 		return
 	}
 	if err := h.remove(id); err != nil && !errors.Is(err, errNoHome) {

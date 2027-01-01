@@ -58,7 +58,7 @@ func main() {
 	flag.IntVar(&c.MaxHomes, "homes", 0, fmt.Sprintf("let people watch their homes here: the most homes, up to %d; 0 for none", maxHomes))
 	dataDir := flag.String("data-dir", "", "folder for all that is kept over a restart (default nothing is)")
 	bench := flag.Bool("bench", false, "serve /bench, which logs results here (dev only)")
-	health := flag.String("health", "", "check that the server at this URL answers, then exit")
+	health := flag.String("health", "", "check that the server at this URL answers, then exit; \"self\" is the one in this Docker container")
 	flag.Parse()
 	if *health == "" { // before anything that can stop it, as that may be new in this version
 		log.Printf("version %s", version.Long())
@@ -92,6 +92,10 @@ func main() {
 	}
 
 	if *health != "" {
+		if *health == "self" {
+			args, _ := os.ReadFile("/proc/1/cmdline") // the container's first program; unreadable means the usual port
+			*health = ownHealth(string(args))
+		}
 		if err := checkHealth(*health); err != nil {
 			log.Fatal(err)
 		}
@@ -262,7 +266,7 @@ func (c *Config) openData(dir string, logDays int, logMaxMB int64, logAddresses 
 	}
 	now := time.Now()
 	if c.clock = checkClock(dir, now); c.clock.odd(now) {
-		log.Printf("warning: the clock says %s, but %s was last used at %s. In case the clock is wrong, nothing old is deleted for the first hour", now.UTC().Format(time.DateTime), dir, c.clock.last.UTC().Format(time.DateTime))
+		log.Printf("warning: the clock says %s, but %s was last used at %s. In case the clock is wrong, nothing old is deleted until the server has run for an hour", now.UTC().Format(time.DateTime), dir, c.clock.last.UTC().Format(time.DateTime))
 	}
 	if logDays != 0 {
 		if err := logAllowed(*c, metricsAddr, password); err != nil {

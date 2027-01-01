@@ -1,3 +1,4 @@
+import { ASK_AGAIN, BLOCKED, isBlocked } from "./blocked.ts";
 import { type Msg, readMsgs, type Role } from "./help.ts";
 
 /**
@@ -68,7 +69,7 @@ export const unseal = async (key: CryptoKey, from: Role, met: number, n: number,
 /** connecting: at first. waiting: the other isn't there yet. away: the other's
  * connection was lost. lost: ours was. */
 export type Link = "connecting" | "waiting" | "connected" | "away" | "lost";
-export type End = "stopped" | "left" | "expired" | "used" | "nothing" | "busy" | "replaced" | "refused" | "unreadable";
+export type End = "stopped" | "left" | "expired" | "used" | "nothing" | "busy" | "replaced" | "refused" | "blocked" | "unreadable";
 
 /** What makes a page the same one when it comes back. */
 export interface Me {
@@ -106,7 +107,7 @@ const DAMAGED = 3;
 const TRIES = 4;
 /** Tries to say goodbye after a Stop without a connection: about five minutes. */
 const GOODBYES = 30;
-const WHY: Record<number, End> = { 4002: "used", 4003: "expired", 4005: "replaced", 4006: "left" };
+const WHY: Record<number, End> = { 4002: "used", 4003: "expired", 4005: "replaced", 4006: "left", [BLOCKED]: "blocked" };
 
 interface Meeting { met: number; salt: Bytes; key: CryptoKey | null; sent: number; got: number }
 
@@ -122,6 +123,7 @@ export class Line {
   private tries = 0;
   private damaged = 0;
   private heard = 0;
+  private askedWhy = 0;
   private over = false;
   private retry: ReturnType<typeof setTimeout> | undefined;
   private timer: ReturnType<typeof setInterval> | undefined;
@@ -187,8 +189,10 @@ export class Line {
     this.ws = ws;
     ws.binaryType = "arraybuffer";
     this.heard = Date.now();
+    let opened = false;
     ws.onopen = () => {
       if (ws !== this.ws) return;
+      opened = true;
       this.ever = true;
       this.heard = Date.now();
       this.hello(ws, room);
@@ -199,7 +203,7 @@ export class Line {
       if (typeof data === "string") this.control(ws, data);
       else this.incoming = this.incoming.then(() => this.frame(ws, new Uint8Array(data)));
     };
-    ws.onclose = (e) => { if (ws === this.ws) this.closed(e.code); };
+    ws.onclose = (e) => { if (ws === this.ws) this.closed(e.code, opened); };
   }
   /** Forgets the connection at once: closing a dead one can take the browser minutes. */
   private drop(): void {
@@ -259,7 +263,7 @@ export class Line {
     for (const msg of msgs) if (!this.over) this.o.hear(msg);
   }
 
-  private closed(code: number): void {
+  private closed(code: number, opened = false): void {
     this.ws = null;
     const why = WHY[code];
     if (why) this.end(why, false);
@@ -267,7 +271,16 @@ export class Line {
     else if (code === 4001 && !this.peer) this.end("nothing", false);
     else if (code === 4004 && !this.peer) this.end("busy", false);
     else if (!this.ever && ++this.tries >= TRIES) this.end("refused", false);
-    else this.lost();
+    else {
+      this.lost();
+      if (!opened && this.ever) void this.askWhy();
+    }
+  }
+  /** If this network was blocked while there was no connection, trying again leads nowhere. */
+  private async askWhy(): Promise<void> {
+    if (Date.now() - this.askedWhy < ASK_AGAIN) return;
+    this.askedWhy = Date.now();
+    if ((await isBlocked()) && this.ws?.readyState !== 1) this.end("blocked", false);
   }
   private lost(): void {
     if (this.over) return;

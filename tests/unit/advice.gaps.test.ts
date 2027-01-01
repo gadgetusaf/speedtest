@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Latency, Result } from "../../engine/index.ts";
 import { suggestLimit } from "../../web/alerts.ts";
+import { deviceVerdict } from "../../web/device.ts";
 import { diagnose } from "../../web/diagnose.ts";
 import { cleanPlan, NO_PLAN, planText } from "../../web/plan.ts";
 import { NEW_CHECK, wifiVerdict } from "../../web/wifi.ts";
@@ -42,4 +43,10 @@ test("a suggested alert limit has as many digits as the speeds shown", () => {
   const limits = [0.17, 0.5, 2.05, 15].map((download) => suggestLimit([link({ download })], NO_PLAN));
   assert.deepEqual(limits, [0.12, 0.35, 1.4, 11]);
   assert.equal(suggestLimit([], { download: 14.9, upload: 0 }), 10);
+});
+
+test("neither check judges tests on mobile data", () => {
+  const r = { ping: { median: 12, min: 11, max: 20, jitter: 1, spikes: 0, count: 20 }, download: 100, upload: 20, downloadPing: null, uploadPing: null };
+  assert.match(wifiVerdict([r, r], [r, r], NEW_CHECK, { download: 0, upload: 0 }, false, { mobile: true })!.headline, /ran on mobile data/);
+  assert.match(deviceVerdict({ at: 1, name: "", tests: [r, r] }, [r, r], false, { mobile: true })!.headline, /ran on mobile data/);
 });

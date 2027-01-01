@@ -19,13 +19,15 @@
     entries: Entry[];
     crowded: Crowded;
     unsure?: Unsure;
+    /** Tests on mobile data. */
+    mobile?: Crowded;
     /** Any test is running or being repeated. */
     busy: boolean;
     /** Asks about data if it has to, then tests; null if it didn't finish. */
     test: (name?: string) => Promise<Entry | null>;
     stop: () => void;
   }
-  let { incoming = $bindable(), phase, live, latest, message, entries, crowded, unsure = SURE, busy, test, stop }: Props = $props();
+  let { incoming = $bindable(), phase, live, latest, message, entries, crowded, unsure = SURE, mobile, busy, test, stop }: Props = $props();
 
   /** `again` is the code, if it is worth another try. */
   type View = { at: "off" } | { at: "asking"; code: string } | { at: "on" } | { at: "over"; text: string; again: string | null };
@@ -123,7 +125,7 @@
   // A deleted test stops counting, so they're looked up each time.
   const seen = (): Seen[] => (kept?.tests ?? []).flatMap(({ at, ...how }) => {
     const entry = entries.find((e) => e.at === at) ?? (latest?.at === at ? latest : null);
-    return entry ? [{ ...how, entry, crowded: crowded.has(at), hidden: unsure.hidden.has(at), shared: unsure.shared.has(at) }] : [];
+    return entry ? [{ ...how, entry, crowded: crowded.has(at), hidden: unsure.hidden.has(at), shared: unsure.shared.has(at), mobile: mobile?.has(at) ?? false }] : [];
   }).reduce(add, [] as Seen[]);
   const now = (): Msg => (phase && !earlier ? { t: "live", phase, value: live[phase] } : { t: "still", failed: unfinished });
 
@@ -153,6 +155,16 @@
     const s = seen().find((x) => x.entry.at === e.at);
     if (s) line?.send(toMsg(s));
   }
+  // They may say only after the test that it ran on mobile data, or take it back.
+  let away = new Set<number>();
+  $effect(() => {
+    void mobile;
+    untrack(() => {
+      const all = seen();
+      for (const s of all) if (s.mobile !== away.has(s.entry.at)) line?.send(toMsg(s));
+      away = new Set(all.flatMap((s) => (s.mobile ? s.entry.at : [])));
+    });
+  });
   async function press() {
     if (!kept?.step || testing || fresh) return;
     const { n, step: name } = kept;

@@ -50,6 +50,16 @@ export async function makeLink(store: Store, entry: Entry): Promise<ShortLink> {
   return link;
 }
 
+/** Forgets a link here that the server doesn't have any more, as its owner may have deleted it.
+ * True if so. Asking to delete it without its key does nothing to a link that is still there,
+ * and is the only way to ask: where /r/ leads to, a page can't see. */
+export async function dropGone(store: Store, link: ShortLink): Promise<boolean> {
+  const res = await fetch(`/api/links/${link.code}`, { method: "DELETE", signal: timeout() }).catch(() => null);
+  if (res?.status !== 204) return false; // also if nobody could be asked
+  keep(store, loadLinks(store).filter((l) => l.code !== link.code));
+  return true;
+}
+
 export async function deleteLink(store: Store, link: ShortLink): Promise<void> {
   const res = await fetch(`/api/links/${link.code}`, { method: "DELETE", headers: { "X-Link-Key": link.key }, signal: timeout() }).catch(() => null);
   if (!res?.ok) throw new Error("The short link couldn't be deleted. Try again later.");

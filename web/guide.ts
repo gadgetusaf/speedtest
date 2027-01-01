@@ -1,6 +1,6 @@
 import { median } from "../engine/stats.ts";
 import { culprit } from "./answer.ts";
-import { alone, type Crowded, isUnsure, surest, type Unsure } from "./crowded.ts";
+import { alone, atHome, type Crowded, isUnsure, surest, type Unsure } from "./crowded.ts";
 import { diagnose, distant, fair, heldUp, unsteady } from "./diagnose.ts";
 import { dropouts, lasted, tally, type Watch } from "./drops.ts";
 import { type Found, foundText, namesText, providerUse, realOutages, type Side, sideOf, since, slowUse, troubles } from "./finder.ts";
@@ -13,7 +13,7 @@ import { watchedWithin, within, withoutOwn } from "./report.ts";
 import { site } from "./site.ts";
 import type { Tool } from "./tools.ts";
 import { trend } from "./trends.ts";
-import { type KeptCheck, shortAtRouter, TRY_CABLE } from "./wifi.ts";
+import { type KeptCheck, onCable, shortAtRouter, TRY_CABLE } from "./wifi.ts";
 
 // Says what is most likely wrong, from what is already saved here. Fixed rules:
 // no culprit without evidence, and always one next step.
@@ -40,6 +40,8 @@ export interface Known {
   entries: Entry[];
   crowded: Crowded;
   unsure?: Unsure;
+  /** Tests on mobile data, which say nothing about the home. */
+  mobile?: Crowded;
   plan: Plan;
   watches: Watch[];
   found: Found | null;
@@ -78,8 +80,12 @@ const FINDER = { text: "The problem finder, a free program for a computer at hom
 const DEVICE = { text: "Test this device and another one in the same spot.", button: "Compare two devices", go: "device" } as const;
 const REPORT = { text: "Make a report and send it to your provider.", button: "Make a report", go: "times" } as const;
 
-export function guide(choice: Choice, k: Known): Answer {
+export function guide(choice: Choice, known: Known): Answer {
+  const k = { ...known, entries: atHome(known.entries, known.mobile) };
   const recent = surest(alone(within(k.entries, DAYS, k.now), k.crowded), k.unsure).toSorted((a, b) => b.at - a.at).slice(0, LATEST);
+  /** Nothing to go by. Whoever only tested on mobile data should know why those don't count. */
+  const none = (says: string): string => (within(known.entries, DAYS, k.now).some((e) => known.mobile?.has(e.at)) ? "Your recent tests ran on mobile data, so they say nothing about your internet at home." : says);
+  const first = { ...RUN, text: known.mobile?.size ? "Run a test on your internet at home. It takes 15 to 30 seconds." : "Run a test first. It takes 15 to 30 seconds." };
   const wifi = k.wifi && k.wifi.at > k.now - DAYS * DAY && k.wifi.at <= k.now ? k.wifi : null;
   const checked = wifi ? [`Wi-Fi check on ${date(wifi.at)}: ${wifi.headline}`] : [];
   const found = k.found && since(k.found, DAYS, k.now);
@@ -118,13 +124,15 @@ export function guide(choice: Choice, k: Known): Answer {
     if (!jumpy) return null;
     // The Wi-Fi check knows more than a guess from spikes.
     const evidence = [`Ping jumped a lot in ${shown(jumpy)}.`, ...checked];
-    return wifi?.kind === "same" && wifi.cable
+    return jumpy.every((e) => onCable(e.name))
+      ? { says: "The connection is unsteady, and it isn't this device's Wi-Fi, as those tests were on a cable.", evidence, next: FINDER }
+      : wifi?.kind === "same" && wifi.cable
       ? { says: "The connection is unsteady, and the Wi-Fi check points away from Wi-Fi.", evidence, next: FINDER }
       : { says: "The connection is unsteady, which often means weak or crowded Wi-Fi.", evidence, next: WIFI };
   };
 
   if (choice === "slow") {
-    if (!recent.length) return { says: "There's no recent test to go by.", evidence: [], next: { ...RUN, text: "Run a test first. It takes 15 to 30 seconds." } };
+    if (!recent.length) return { says: none("There's no recent test to go by."), evidence: [], next: first };
     const low = DIRECTIONS.filter((key) => k.plan[key] > 0 && usual(key) < k.plan[key] * LOW_SHARE && !atLimit(usual(key), key));
     const evidence = [measured()];
     if (low.length) {
@@ -218,7 +226,7 @@ export function guide(choice: Choice, k: Known): Answer {
       }
       if (where) return { says: "Likely on the line or at your provider, unless big transfers at home fill it.", evidence, next: see };
     }
-    if (!recent.length) return { says: "There's no recent test to go by.", evidence: [], next: { ...RUN, text: "Run a test first. It takes 15 to 30 seconds." } };
+    if (!recent.length) return { says: none("There's no recent test to go by."), evidence: [], next: first };
     const lag = delay();
     if (lag) return lag;
     const thin = DIRECTIONS.filter((key) => usual(key) < NEEDS[key] && !atLimit(usual(key), key));
@@ -240,7 +248,7 @@ export function guide(choice: Choice, k: Known): Answer {
 
   const lookups = found ? namesText(found).slice(0, 2) : [];
   const evidence = [...(recent.length ? [measured()] : []), ...lookups];
-  if (!recent.length) return { says: "A speed test can't judge other sites, but it can show whether your connection is fine.", evidence, next: { ...RUN, text: "Run a test while that site is slow." } };
+  if (!recent.length) return { says: none("A speed test can't judge other sites, but it can show whether your connection is fine."), evidence, next: { ...RUN, text: "Run a test while that site is slow." } };
   const slow = DIRECTIONS.filter((key) => usual(key) < (key === "download" ? COMFORT : NEEDS)[key] && !atLimit(usual(key), key));
   const lag = slow.length ? null : delay();
   if (lag) return { says: `It may be your connection, not that site or app. ${lag.says}`, evidence: [...evidence, ...lag.evidence], next: lag.next };

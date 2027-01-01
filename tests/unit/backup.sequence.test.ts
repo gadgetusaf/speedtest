@@ -205,10 +205,10 @@ test("adding leaves the state before it untouched, so it can be undone", () => {
   assert.deepEqual(before, copy);
 });
 
-test("a backup made during a dropout leaves the open end out and keeps the rest", () => {
+test("a backup made during a dropout has it up to then, and keeps the rest", () => {
   const live: Watch = { ...watch(50, 900), since: 800 };
   const { next } = add(state(), file({ watches: [live] }));
-  assert.deepEqual(next.watches, [watch(50, 900)]);
+  assert.deepEqual(next.watches, [{ ...watch(50, 900), drops: [...watch(50, 900).drops, { kind: "dropout", start: 800, end: 900 }] }]);
   assert.equal(live.since, 800, "the running session still knows of its dropout");
 });
 
@@ -390,4 +390,17 @@ test("undo takes back only the names it gave that are still the same", () => {
   const names: Record<number, string> = { 5: "Newer", 4: "Kitchen", 3: "Study", 1: "Cellar" };
   const now = { ...next, entries: [5, 4, 3, 1].map((at) => decode(encode(entry(at, names[at]), true))!) };
   assert.deepEqual(takeBack(now, before, next).entries, [entry(5, "Newer"), entry(4), entry(3, "Study"), entry(1, "Cellar")]);
+});
+
+test("the mark for mobile data survives a backup, can be taken back, and is left out if there is none", () => {
+  const f = file({ entries: [entry(3), entry(2), entry(1)], mobile: new Set([1, 3, 77]) });
+  assert.deepEqual(JSON.parse(f).mobile, [3, 1]);
+  assert.equal("mobile" in JSON.parse(file({ entries: [entry(1)], mobile: new Set() })), false);
+  const before = state({ entries: [entry(1)], mobile: new Set() });
+  const { next } = add(before, f);
+  assert.deepEqual([...next.mobile!], [3], "what is here already keeps its own");
+  assert.deepEqual([...takeBack({ ...next, mobile: new Set([3, 1]) }, before, next).mobile!], [1]);
+  assert.deepEqual([...add(state(), f).next.mobile!].sort(), [1, 3], "also where there were none");
+  assert.equal(add(state(), file({ entries: [entry(1)] })).next.mobile, undefined, "a file from before there were any");
+  assert.equal(restore(f.replace("[3,1]", '"x"'), [])!.mobile, undefined);
 });

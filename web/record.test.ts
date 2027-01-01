@@ -59,7 +59,7 @@ test("comparison uses the median of earlier tests", () => {
 
 test("CSV has one row per test and blanks for missing values", () => {
   const [header, row, end] = toCsv([entry(NOW)]).split("\r\n");
-  assert.equal(header!.split(",").length, 20);
+  assert.equal(header!.split(",").length, 21);
   assert.ok(row!.startsWith("2026-12-28T09:30:00.000Z,94.21,18.1,22,0.25,31.5,1,20,41,,A,Good,Good,Fair,,,,,20"));
   assert.equal(end, "");
   // A name mustn't break the file, or run as a formula in a spreadsheet.
@@ -91,4 +91,12 @@ test("a damaged name can't stop the history from being saved", () => {
   const e = decode("1_mjq2k1c0_94.2_18.1_22,21,30,1,0,20_n_n_a\ud800b")!;
   assert.equal(e.name, "a\ufffdb");
   assert.deepEqual(decode(encode(e, true)), e);
+});
+
+test("mobile data and the line at home aren't compared", () => {
+  const history = [entry(5, 20, 5), entry(4, 300, 40), entry(3, 300, 40), entry(2, 20, 5), entry(1, 20, 5)];
+  const mobile = new Set([5, 2, 1]);
+  assert.match(compare(history[0]!, history, undefined, undefined, mobile)!, /^Download is about the same as your usual 20\.0 Mbps on mobile data/);
+  assert.equal(compare(history[1]!, history, undefined, undefined, mobile), null, "only one before it was at home");
+  assert.deepEqual(toCsv(history, new Set(), mobile).trimEnd().split("\r\n").map((l) => l.split(",").at(-1)), ["mobile_data", "yes", "", "", "yes", "yes"]);
 });

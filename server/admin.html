@@ -139,7 +139,7 @@ pre { margin: 0; padding: .75rem; border-radius: .5rem; background: var(--grid);
 <div class="row"><button>Open record</button></div>
 <p class="fine">Visitors see it on the test page under “All the numbers”. It can come from anyone, so it doesn't prove whose test it was.</p>
 </form>
-{{if .Older}}<p class="card warn"><span><strong>Older records have more of visitors' addresses than you keep now.</strong> LOG_ADDRESSES is {{.Form}}, but records up to {{.Older}} were saved before that. They stay until they are {{.Kept}} old, and the privacy policy says so. The README's “Test log” part says how to delete them sooner.</span></p>
+{{if .OlderDay}}<p class="card warn"><span><strong>Older records have more of visitors' addresses than you keep now.</strong> LOG_ADDRESSES is {{.Form}}, but records up to {{.OlderDay}} were saved before that. They stay until they are {{.Kept}} old, and the privacy policy says so. The README's “Test log” part says how to delete them sooner.</span></p>
 {{end}}<dl class="tiles">
 <div><dt>Records</dt><dd>{{.Total}}</dd></div>
 {{if ne .Addresses "none"}}<div><dt>Different addresses</dt><dd>{{.Visitors}}</dd></div>{{end}}
@@ -189,12 +189,12 @@ pre { margin: 0; padding: .75rem; border-radius: .5rem; background: var(--grid);
 {{with .Ping}}<div><dt>Ping</dt><dd>{{num .Median}} ms</dd></div>{{end}}
 </dl>{{end}}
 {{if .Top}}<figure class="card"><div>
-<figcaption>Speed over 10 seconds, up to {{num .Top}} Mbps <span><svg class="key" viewBox="0 0 28 8" aria-hidden="true"><polyline class="d" points="0,4 28,4"/></svg> Download</span> <span><svg class="key" viewBox="0 0 28 8" aria-hidden="true"><polyline class="u" points="0,4 28,4"/></svg> Upload</span></figcaption>
+<figcaption>Speed over {{num .Over}} seconds, up to {{num .Top}} Mbps <span><svg class="key" viewBox="0 0 28 8" aria-hidden="true"><polyline class="d" points="0,4 28,4"/></svg> Download</span> <span><svg class="key" viewBox="0 0 28 8" aria-hidden="true"><polyline class="u" points="0,4 28,4"/></svg> Upload</span></figcaption>
 <svg class="plot" viewBox="0 -2 720 123" preserveAspectRatio="none" role="img" aria-label="Download and upload speed during the test">
 <line class="half" x1="0" x2="720" y1="60" y2="60"/><line class="axis" x1="0" x2="720" y1="120.5" y2="120.5"/>
-<polyline class="d" points="{{curve .R.Result.DownloadCurve .Top}}"/><polyline class="u" points="{{curve .R.Result.UploadCurve .Top}}"/>
+<polyline class="d" points="{{curve .R.Result.DownloadCurve .Top .Over}}"/><polyline class="u" points="{{curve .R.Result.UploadCurve .Top .Over}}"/>
 </svg>
-<div class="ends"><span>0 s</span><span>5 s</span><span>10 s</span></div>
+<div class="ends"><span>0 s</span><span>{{num (half .Over)}} s</span><span>{{num .Over}} s</span></div>
 <details><summary>Speeds as a table</summary><table class="long"><thead><tr><th scope="col">Every half second</th><th scope="col">Mbps</th></tr></thead><tbody><tr><th scope="row">Download</th><td>{{range .R.Result.DownloadCurve}}{{num .}} {{end}}</td></tr><tr><th scope="row">Upload</th><td>{{range .R.Result.UploadCurve}}{{num .}} {{end}}</td></tr></tbody></table></details>
 </div></figure>{{end}}
 <div class="card">

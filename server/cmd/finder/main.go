@@ -77,7 +77,7 @@ func start(args []string) error {
 	site := fs.String("site", "", "pair: the site to pair with. run, check, install: also watch this address, such as https://speedtest.example.com/healthz; speed tests, also those of \"home\", use the same site")
 	days := fs.Int("days", 30, "report: how many days to look back, up to 90")
 	out := fs.String("o", "finder-results.json", "export: the file to write, or - to print it")
-	after := fs.Duration("after", alertAfter, "alert: leave out outages shorter than this")
+	after := fs.Duration("after", alertAfter, "alert: leave out outages shorter than this; without it, the limit from before stays")
 	off := fs.Bool("off", false, "alert: stop the alerts and delete the address")
 	invite := fs.String("invite", "", "pair: the invitation from the site's owner")
 	name := fs.String("name", "", "pair: what to call this home, such as Cabin")
@@ -234,7 +234,13 @@ func start(args []string) error {
 		if *off {
 			return removeAlerts(*dir, os.Stdout)
 		}
-		return setUpAlerts(context.Background(), *dir, *after, os.Stdin, os.Stdout)
+		var limit *time.Duration // nil keeps the one from before
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "after" {
+				limit = after
+			}
+		})
+		return setUpAlerts(context.Background(), *dir, limit, os.Stdin, os.Stdout)
 	case "pair", "unpair":
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer cancel()
@@ -337,8 +343,10 @@ func run(dir, site string, tests int, monthly int64, router, homeOn bool, port i
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	b := &beside{}
+	var lines []time.Time
 	if r, err := load(dir, time.Now()); err == nil {
 		b.past.add(r.Tests...)
+		lines = lately(r.Tests, time.Now())
 	}
 	var jobs []func(context.Context)
 	if router {
@@ -349,7 +357,7 @@ func run(dir, site string, tests int, monthly int64, router, homeOn bool, port i
 	jobs = append(jobs, sender.run)
 	told := openAlerts(dir, s.say)
 	t := &tester{
-		perDay: tests, most: monthly, dir: dir, b: b, say: s.say, alerts: told, save: func(r speedTest) { s.speed(r); sender.more(false) }, luck: rand.Float64, how: ownConnection,
+		perDay: tests, most: monthly, lines: lines, dir: dir, b: b, say: s.say, alerts: told, save: func(r speedTest) { s.speed(r); sender.more(false) }, luck: rand.Float64, how: ownConnection,
 		test: func(ctx context.Context, most int64) (speedTest, int64, int64, error) {
 			return measure(ctx, site, most, nil)
 		},

@@ -35,6 +35,8 @@ export interface Watch {
   drops: Drop[];
   /** A dropout that hasn't ended yet began here. */
   since?: number;
+  /** The device itself had no network during that one. */
+  offline?: boolean;
   /** When the person said "It just froze". */
   froze?: number[];
   /** What the events that didn't fit when this was saved came to. They were the earliest. */
@@ -115,6 +117,7 @@ export class DropLog {
     this.heard = now;
     this.offline = false;
     delete w.since;
+    delete w.offline;
     return false;
   }
   /** Call often. Returns true if the device slept, which makes any silence meaningless. */
@@ -128,7 +131,10 @@ export class DropLog {
       this.sent = now; // still nothing, so from here on it counts
     }
     if (this.sent && !online) this.offline = true;
-    if (this.sent && now - this.sent >= LOST) w.since = this.began();
+    if (this.sent && now - this.sent >= LOST) {
+      w.since = this.began();
+      if (this.offline) w.offline = true;
+    }
     return false;
   }
   private slept(now: number): boolean {
@@ -176,6 +182,7 @@ export class DropLog {
     const w = this.watch;
     if (w.since !== undefined) w.drops.push({ kind: "dropout", start: w.since, end: Math.max(w.since, w.end - ms), ...(this.offline && { offline: true }) });
     delete w.since;
+    delete w.offline;
     w.paused += ms;
     if (this.woke) w.paused += Math.max(0, w.end - ms - this.woke);
     this.woke = 0;
@@ -187,6 +194,13 @@ export class DropLog {
     const gap = now - this.ticked;
     this.ticked = this.watch.end = now;
     this.skip(gap);
+  }
+  /** The silence until now was no dropout. */
+  forgive(): void {
+    this.sent = 0;
+    this.offline = false;
+    delete this.watch.since;
+    delete this.watch.offline;
   }
   stop(now: number): void {
     this.watch.end = this.ticked = now;
@@ -200,8 +214,8 @@ export class DropLog {
 
 /** With the dropout that is still going on as one that ended here, for when watching
  * is cut off. Left out, those hours would look like good ones. */
-export function cutOff({ since, ...w }: Watch): Watch {
-  return since === undefined ? w : { ...w, drops: [...w.drops, { kind: "dropout", start: since, end: Math.max(since, w.end) }] };
+export function cutOff({ since, offline, ...w }: Watch): Watch {
+  return since === undefined ? w : { ...w, drops: [...w.drops, { kind: "dropout", start: since, end: Math.max(since, w.end), ...(offline && { offline }) }] };
 }
 
 /** A freeze is matched with trouble up to this long before it. */
@@ -283,8 +297,9 @@ export function cleanWatches(from: unknown): Watch[] {
   });
   return once(watches, (w) => w.start);
 }
-/** As they are saved and backed up. */
-export const packWatches = (watches: Watch[]) => watches.slice(0, MAX_WATCHES).map(({ since: _, ...w }) => ({ ...w, ...trim(w.drops, w.cut) }));
+/** As they are saved and backed up. A dropout that goes on is in there as far as it was seen,
+ * as a phone may end the page at any time. The next save of that session replaces it. */
+export const packWatches = (watches: Watch[]) => watches.slice(0, MAX_WATCHES).map(cutOff).map((w) => ({ ...w, ...trim(w.drops, w.cut) }));
 /** Saving is slow and wakes other tabs, so a session under way is saved when something
  * happened in it, and otherwise only now and then. `saved` is how it was the last time. */
 export const worthSaving = (saved: Watch | undefined, now: Watch): boolean =>

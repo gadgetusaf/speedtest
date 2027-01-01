@@ -1,8 +1,9 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import { once } from "./twice.ts";
   import { download, drawCard } from "./card.ts";
   import { dateTime, fileStamp } from "./format.ts";
-  import { deleteLink, linkFor, LINKS_KEY, makeLink } from "./links.ts";
+  import { deleteLink, dropGone, linkFor, LINKS_KEY, makeLink } from "./links.ts";
   import { type Entry, toHash } from "./record.ts";
   import { site } from "./site.ts";
 
@@ -44,6 +45,15 @@
   function dropOld() {
     if (short && short.until <= Date.now()) short = undefined;
   }
+
+  // Asked now, as Safari only copies and shares right after the tap.
+  onMount(async () => {
+    const kept = short;
+    if (!kept || !(await dropGone(store, kept)) || short?.code !== kept.code) return;
+    short = undefined;
+    showLink = false;
+    if (!busy) message = "This site has deleted your short link, so the long link is used again. You can make a new short one.";
+  });
 
   async function copy() {
     dropOld();

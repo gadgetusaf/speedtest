@@ -59,6 +59,60 @@ A second, deeper look found these:
 - **Publishing the finder** tries again if GitHub has trouble, and checks that every download is there. If GitHub has no
   Mac free to try it on, only the Mac's downloads wait.
 
+## Added on January 1, 2027
+
+- **A test of one minute** shows if the speed lasts. Off unless `LONG_TEST` is set, as it moves a lot of data.
+- **Speeds in MB/s** too. On phones, two fingers now zoom over a chart as well.
+- **Record numbers:** with the test log on, a test shows the number of its record, which the owner can look up.
+- **Backups** bring names along, and restoring one can be undone.
+- **Drop monitor sessions** are kept more safely, and earlier ones can be opened.
+- **The tools load after the Start button**, so the page opens sooner.
+- **For the owner:** which version runs, `TIME_ZONE` for the hours in Trends, and short links by day, to see and delete.
+  The status page can stop refreshing. Older records with fuller addresses than `LOG_ADDRESSES` says give a warning.
+- **The finder** can tell you about slow internet, off unless you say yes. It keeps its options when it is installed
+  again, pairs again after a home was deleted, says when Wi-Fi or the network port may be the limit, checks if
+  packets of full size get through, and says which version it is.
+- **Before publishing**, the page and the finder's image are started, and the finder is tried on simulated networks.
+
+## Fixed after another scan
+
+On the page:
+
+- **Tests on mobile data** are marked, by the browser if it can tell or by you. They no longer count for the plan, for
+  what is usual, for the guide or for the provider's report. The CSV has a new last column, `mobile_data`.
+- **A dropout still going on** when the page closes is kept, up to where it was last seen.
+- **A blocked visitor's** drop monitor, Wi-Fi walk or help session ends and says so, and no longer shows dropouts.
+- **A test named "On a cable"** gets no Wi-Fi advice, and naming a test changes its answer at once.
+- **The comparison with a single download** gives no answer if the page was in the background.
+- **A short link that the owner deleted** is no longer shown or copied.
+
+On the server:
+
+- **A wrong clock** no longer deletes homes, invitations or records after a second restart, and the day's data count goes on
+  once the clock is right.
+- **One IPv6 /48** can't take all places for drop monitors, help, moves and short links. Endless empty WebSocket frames
+  and endless tries to delete unknown homes are stopped too.
+- **The message that a home is back** is still sent after a restart.
+- **The test log's pages** no longer warn of older addresses for no reason, and a long test's chart shows all of it.
+- **A proxy that changes the `Host` header** breaks some tools in some browsers. The log now says so once, and the README
+  says what to set.
+- **Docker's health check** finds the server when `-addr` gives it another port.
+
+In the problem finder:
+
+- **Installing** changes nothing while another finder runs, says what it took along, and prints the options if it fails
+  halfway.
+- **`alert`** keeps the shortest outage to tell about, unless you give `-after`.
+- **`uninstall`** names the real folder of the results on Linux.
+- **Tests inside the home** notice if the home was using the line just before, and their hourly limits last over several openings of its page.
+
+Around it:
+
+- **Backups of the server** go into a new folder each time. Before, the README's command put a second copy inside the first,
+  and restoring then brought back the older one.
+- **The weekly image** gets its commit's number as a tag if an earlier run couldn't give it, so you can go back to it.
+- **The check that `uninstall` stops the finder** can now fail. Before, it passed whatever happened.
+
 ## What stays true
 
 - A new visitor sees one button and two closed parts.

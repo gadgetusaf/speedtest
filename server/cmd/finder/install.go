@@ -22,6 +22,7 @@ import (
 //	programPath()          where the installed copy goes
 //	begin(program, site, more...)  starts it with these options, now and with the computer
 //	end()                  undoes begin; fine if there is nothing to undo
+//	another()              the folder of a finder that end doesn't stop and begin takes over; "" if none
 //	savedOptions()         what the one installed now was given, and what can't be trusted
 //	typed(command)         a command for its results, with admin rights if those need them
 //	leftBehind()           where its files are if this user can't read them
@@ -79,6 +80,9 @@ func installNow(site string, more ...string) error {
 	if err != nil {
 		return err
 	}
+	if err := stillRuns(another()); err != nil {
+		return err
+	}
 	_, err = os.Stat(program)
 	older := err == nil
 	// The older version goes on until the new one is on the disk, which may be full.
@@ -87,18 +91,16 @@ func installNow(site string, more ...string) error {
 		return err
 	}
 	defer drop()
-	if err := end(); err != nil {
-		return err
-	}
-	stopped := func(err error) error {
+	failed := func(err error, now string) error {
 		if older {
-			err = fmt.Errorf("%w. The finder that was installed is stopped now, so install again once that is solved", err)
-			if options := withSite(site, more); len(options) > 0 { // they may be gone with it
-				err = fmt.Errorf("%w, with these options: %s", err, optionsText(options))
-			}
+			err = again(err, now, withSite(site, more))
 		}
 		return err
 	}
+	if err := end(); err != nil { // perhaps halfway
+		return failed(err, "may be stopped")
+	}
+	stopped := func(err error) error { return failed(err, "is stopped") }
 	for wait := 0; running(dir); wait++ {
 		if wait == 50 {
 			return stopped(errors.New("a finder is already running; stop it with Ctrl+C first"))
@@ -121,6 +123,16 @@ func installNow(site string, more ...string) error {
 	return nil
 }
 
+// again says what to do after installing failed, with the options to type: they may be gone
+// with the older finder.
+func again(err error, now string, options []string) error {
+	err = fmt.Errorf("%w. The finder that was installed %s now, so install again once that is solved", err, now)
+	if len(options) > 0 {
+		err = fmt.Errorf("%w, with these options: %s", err, optionsText(options))
+	}
+	return err
+}
+
 func uninstallNow() error {
 	dir, err := installedDir()
 	if err != nil {
@@ -141,7 +153,7 @@ func uninstallNow() error {
 	}
 	fmt.Println("The finder is stopped and removed.")
 	if _, err := os.Stat(filepath.Join(dir, logName)); err == nil {
-		fmt.Printf("Its results are still in %s; delete that folder if you don't need them.\n", dir)
+		fmt.Println(resultsLeft(dir))
 	}
 	if _, err := os.Stat(filepath.Join(dir, alertName)); err == nil {
 		fmt.Printf("The address for outage alerts is still there too, in %s. To delete it: %s\n", alertName, typed("alert -off"))
@@ -150,6 +162,17 @@ func uninstallNow() error {
 		fmt.Println("This home is still paired with a site, where it now counts as silent. To delete it there, with the finder you downloaded: " + typed("unpair"))
 	}
 	return nil
+}
+
+// resultsLeft says where the results are. For a service with a user of its own, systemd keeps
+// them in another folder, and deleting the link to it would delete nothing.
+func resultsLeft(dir string) string {
+	if info, err := os.Lstat(dir); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		if folder, err := filepath.EvalSymlinks(dir); err == nil {
+			return fmt.Sprintf("Its results are still in %s; delete that folder if you don't need them, and %s, which is only a link to it.", folder, dir)
+		}
+	}
+	return fmt.Sprintf("Its results are still in %s; delete that folder if you don't need them.", dir)
 }
 
 // running says if a finder is using the folder. It mustn't create anything there.

@@ -54,28 +54,24 @@ type movers struct {
 	mu      sync.Mutex
 	rooms   map[string]*room
 	buckets map[string]bucket
+	wide    map[string]bucket // by IPv6 /48
 }
 
-func newMovers() *movers { return &movers{rooms: map[string]*room{}, buckets: map[string]bucket{}} }
+func newMovers() *movers {
+	return &movers{rooms: map[string]*room{}, buckets: map[string]bucket{}, wide: map[string]bucket{}}
+}
 
 // allow counts an attempt, or returns how many seconds to wait.
 func (v *movers) allow(client string, now time.Time) int {
-	b := refill(v.buckets, client, movesPerHour, now)
-	if b.tokens < 1-1e-6 {
-		return max(1, int(math.Ceil((1-b.tokens)/movesPerHour*3600)))
-	}
-	b.tokens--
-	v.buckets[client] = b
-	return 0
+	return int(math.Ceil(takeBoth(v.buckets, v.wide, client, movesPerHour, now).Seconds()))
 }
 
 func (v *movers) sweep(now time.Time) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	maps.DeleteFunc(v.rooms, func(_ string, m *room) bool { return !m.taken && now.Sub(m.made) >= moveLife })
-	maps.DeleteFunc(v.buckets, func(c string, _ bucket) bool {
-		return refill(v.buckets, c, movesPerHour, now).tokens >= movesPerHour
-	})
+	forget(v.buckets, movesPerHour, now)
+	forget(v.wide, widePerHour*movesPerHour, now)
 }
 
 // goodRoom says if it is 32 small hex digits.
@@ -107,19 +103,22 @@ func (v *movers) enter(name, client string, now time.Time) (m *room, status, wai
 	}
 	// An abandoned room gave up its place, and needs a free one to go on.
 	if m == nil || !m.live(now) {
-		all, mine := 0, 0
+		all, mine, near, wide := 0, 0, 0, wideOf(client)
 		for _, o := range v.rooms {
 			if o.live(now) {
 				all++
 				if o.client == client {
 					mine++
 				}
+				if wide != "" && wideOf(o.client) == wide {
+					near++
+				}
 			}
 		}
 		if all >= maxMoves || m == nil && len(v.rooms) >= maxRooms {
 			return nil, http.StatusServiceUnavailable, 60
 		}
-		if mine >= maxMovesEach {
+		if mine >= maxMovesEach || near >= wideTimes*maxMovesEach {
 			return nil, http.StatusTooManyRequests, 60
 		}
 	}

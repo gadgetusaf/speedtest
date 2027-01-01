@@ -156,3 +156,20 @@ describe("guide", () => {
     for (text of ["", "{", "null", "3", "{}", '{"at":1,"kind":"x","headline":"a"}', '{"at":"1","kind":"lost","headline":"a"}', '{"at":1,"kind":"lost"}']) assert.equal(loadKept(store), null, text);
   });
 });
+
+test("tests on mobile data say nothing about the home", () => {
+  const away = days(3, (a) => entry(a, 20, 5));
+  const mobile = new Set(away.map((e) => e.at));
+  const ask = (c: Choice, o: Partial<Known> = {}) => guide(c, known({ entries: away, mobile, plan, ...o }));
+  assert.match(guide("slow", known({ entries: away, plan })).says, /much less than you pay for/);
+  for (const c of ["slow", "calls", "app"] as const) assert.match(ask(c).says, /ran on mobile data/, c);
+  const home = days(3, (a) => entry(a - HOUR, 480));
+  assert.match(ask("slow", { entries: [...away, ...home] }).says, /tests look fine/);
+});
+test("unsteady tests on a cable aren't blamed on the Wi-Fi", () => {
+  const jumpy = days(3, (a) => ({ ...entry(a, 300, 40, { spikes: 6 }), name: "On a cable" }));
+  const a = guide("calls", known({ entries: jumpy }));
+  assert.match(a.says, /isn't this device's Wi-Fi/);
+  assert.equal(a.next.go, "finder");
+  assert.match(guide("calls", known({ entries: [...jumpy, entry(HOUR, 300, 40, { spikes: 6 })] })).says, /crowded Wi-Fi/);
+});

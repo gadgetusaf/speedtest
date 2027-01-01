@@ -28,7 +28,8 @@ const (
 	// An IPv6 /48 holds 65,536 visitors as clientKey counts them, and may be one person's. It
 	// may also be many people's, so it gets more than one visitor.
 	maxPerWide  = 2 * maxPerClient
-	widePerHour = 4  // times PerHour
+	wideTimes   = 2  // the same for what else is limited at once: monitors, rooms, connections, links
+	widePerHour = 4  // times PerHour, and for the others times what one visitor may do in an hour
 	longTest    = 35 // seconds in which data moves; a comparison with a single download needs 32. Only the test of one minute goes past it
 )
 
@@ -100,6 +101,7 @@ type registry struct {
 	log       *testLog   // nil if the owner didn't ask for one
 	blocks    *blocks    // nil if there is no block list
 	before    totalsFile // what was counted before this start
+	clock     clockCheck // how the clock looked at this start
 	ownerPage string     // the first page behind the password, if there is one
 	ownerOpen bool       // that page asks for no password
 
@@ -116,15 +118,17 @@ type registry struct {
 	used     map[string]*atomic.Int64 // bytes that a client or /48 moved today, if that is limited
 	refused  map[string]int64         // by reason
 	day      string
-	dayStart int64 // total bytes when the day began
+	dayStart int64    // total bytes when the day began
+	other    dayCount // the day before a start with another one; see totalsFile
 	// Tests started before today, and open drop monitors.
-	dayStarted int64
-	monitors   int
-	monitorsBy map[string]int // by client
+	dayStarted   int64
+	monitors     int
+	monitorsBy   map[string]int // by client
+	monitorsNear map[string]int // by IPv6 /48
 }
 
 func newRegistry(l Limits) *registry {
-	return &registry{limits: l, moves: newMovers(), helps: newHelpers(), stopping: make(chan struct{}), recheck: time.Minute, tests: map[string]*speedTest{}, buckets: map[string]bucket{}, wide: map[string]bucket{}, used: map[string]*atomic.Int64{}, refused: map[string]int64{}, monitorsBy: map[string]int{}}
+	return &registry{limits: l, moves: newMovers(), helps: newHelpers(), stopping: make(chan struct{}), recheck: time.Minute, tests: map[string]*speedTest{}, buckets: map[string]bucket{}, wide: map[string]bucket{}, used: map[string]*atomic.Int64{}, refused: map[string]int64{}, monitorsBy: map[string]int{}, monitorsNear: map[string]int{}}
 }
 
 func (g *registry) begin(client string, now time.Time) (string, *refusal) {
@@ -154,19 +158,8 @@ func (g *registry) beginFor(who visitor, now time.Time) (string, *refusal) {
 		return refuse(reason, 30*time.Second)
 	}
 	if g.limits.PerHour > 0 {
-		b, wait := take(g.buckets, client, g.limits.PerHour, now)
-		var all bucket
-		if wide != "" {
-			var longer time.Duration
-			all, longer = take(g.wide, wide, widePerHour*g.limits.PerHour, now)
-			wait = max(wait, longer)
-		}
-		if wait > 0 {
+		if wait := takeBoth(g.buckets, g.wide, client, g.limits.PerHour, now); wait > 0 {
 			return refuse("hourly", wait)
-		}
-		g.buckets[client] = b
-		if wide != "" {
-			g.wide[wide] = all
 		}
 	}
 
@@ -341,6 +334,56 @@ func take(buckets map[string]bucket, client string, perHour int, now time.Time) 
 	return b, 0
 }
 
+// takeBoth is take for a client and its IPv6 /48, if it has one. A refusal costs neither.
+func takeBoth(buckets, wide map[string]bucket, client string, perHour int, now time.Time) time.Duration {
+	b, wait := take(buckets, client, perHour, now)
+	network := wideOf(client)
+	var all bucket
+	if network != "" {
+		var longer time.Duration
+		all, longer = take(wide, network, widePerHour*perHour, now)
+		wait = max(wait, longer)
+	}
+	if wait > 0 {
+		return wait
+	}
+	buckets[client] = b
+	if network != "" {
+		wide[network] = all
+	}
+	return 0
+}
+
+// forget drops those whose allowance is full again.
+func forget(buckets map[string]bucket, perHour int, now time.Time) {
+	maps.DeleteFunc(buckets, func(c string, _ bucket) bool { return refill(buckets, c, perHour, now).tokens >= float64(perHour) })
+}
+
+// hold counts one more for a client and its IPv6 /48, or refuses if either has enough.
+func hold(held, near map[string]int, client string, each int) bool {
+	wide := wideOf(client)
+	if held[client] >= each || wide != "" && near[wide] >= wideTimes*each {
+		return false
+	}
+	held[client]++
+	if wide != "" {
+		near[wide]++
+	}
+	return true
+}
+
+// letGo undoes hold, and forgets the address with its last one.
+func letGo(held, near map[string]int, client string) {
+	if held[client]--; held[client] == 0 {
+		delete(held, client)
+	}
+	if wide := wideOf(client); wide != "" {
+		if near[wide]--; near[wide] == 0 {
+			delete(near, wide)
+		}
+	}
+}
+
 func (t *speedTest) holdsPlace(now time.Time) bool {
 	return now.Sub(t.start) < testLife && (t.transfers > 0 || now.Sub(t.seen) < idleAfter)
 }
@@ -451,6 +494,15 @@ func (g *registry) active(client string, now time.Time) (all, mine int) {
 func (g *registry) today(now time.Time) int64 {
 	total := g.sent.Load() + g.received.Load()
 	day, next := now.UTC().Format(time.DateOnly), now.UTC().AddDate(0, 0, 1).Format(time.DateOnly)
+	if g.other.Day != "" {
+		if day == g.other.Day {
+			// The clock was wrong at the start and was set right, so all since then was on this day.
+			g.goOn(g.other)
+			g.other = dayCount{}
+		} else if g.clock.ran(now) >= clockSettles { // as for deleting: by now, the clock is believed
+			g.other = dayCount{}
+		}
+	}
 	// A time from just before midnight may come late, and mustn't start the day over.
 	if day != g.day && next != g.day {
 		if g.day != "" { // the first day began with the server
@@ -571,12 +623,8 @@ func (g *registry) sweep(now time.Time) {
 		}
 		return over
 	})
-	maps.DeleteFunc(g.buckets, func(c string, _ bucket) bool {
-		return refill(g.buckets, c, g.limits.PerHour, now).tokens >= float64(g.limits.PerHour)
-	})
-	maps.DeleteFunc(g.wide, func(c string, _ bucket) bool {
-		return refill(g.wide, c, widePerHour*g.limits.PerHour, now).tokens >= float64(widePerHour*g.limits.PerHour)
-	})
+	forget(g.buckets, g.limits.PerHour, now)
+	forget(g.wide, widePerHour*g.limits.PerHour, now)
 }
 
 // clientKey identifies who is asking: an IPv4 address, or an IPv6 /64, since

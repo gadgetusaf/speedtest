@@ -28,6 +28,7 @@ const (
 	maxFrame = 256 << 10
 	maxSent  = 16 << 20 // largest frame accepted from a browser
 	maxPings = 1000     // per connection: they aren't counted as data
+	maxEmpty = 1000     // the same for empty frames, besides one for each with data: a browser may end a message with one
 
 	bigBuffer = 64 << 10 // for an upload
 )
@@ -194,13 +195,13 @@ func readHead(r *bufio.Reader) (h frameHead, ok bool) {
 
 // readFrames reports data as it arrives, until the browser closes or breaks
 // the rules. The data is random, so there is no need to unmask it. Empty frames
-// are reported too, so that nothing can arrive without being counted. Firefox
+// are reported too, and it ends after too many, as they count as no data. Firefox
 // pings when the network changes, and takes silence for a lost connection. It
 // says whether the browser said goodbye, which deserves an answer.
 func readFrames(r *bufio.Reader, w io.Writer, received func(int)) (goodbye bool) {
 	// Most connections never send more than a few bytes, and some stay open for hours.
 	buf := make([]byte, 1<<10)
-	pings := 0
+	pings, empty := 0, 0
 	for {
 		h, ok := readHead(r)
 		if !ok {
@@ -227,7 +228,12 @@ func readFrames(r *bufio.Reader, w io.Writer, received func(int)) (goodbye bool)
 			return op == opClose
 		}
 		if size == 0 {
+			if empty++; empty > maxEmpty {
+				return false
+			}
 			received(0)
+		} else if empty > 0 {
+			empty--
 		}
 		if size > uint64(len(buf)) && len(buf) < bigBuffer {
 			buf = make([]byte, bigBuffer) // an upload

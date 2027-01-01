@@ -153,26 +153,45 @@ func (s *saved[V]) dropDamaged(now time.Time, days int) {
 }
 
 const (
-	clockSettles = time.Hour      // so long a clock that looks wrong keeps old things from being deleted
+	clockSettles = time.Hour      // so long the server runs with a clock that looks wrong before it deletes old things
 	longBreak    = 48 * time.Hour // the totals are saved once a day at least
 )
 
 // clockCheck knows when the folder was last in use before this start. A computer without a battery
 // can start years off, and what such a clock deletes is gone for good.
-type clockCheck struct{ last, start time.Time }
+type clockCheck struct {
+	last, start time.Time
+	waited      time.Duration // how long earlier starts ran with a clock that looked wrong
+}
 
+// checkClock reads when that was from the totals. Until the clock is believed, they keep the time
+// from before, or a second start would find nothing odd. Call it before they are saved again.
 func checkClock(dir string, now time.Time) clockCheck {
-	f, err := os.Stat(filepath.Join(dir, totalsName))
+	path := filepath.Join(dir, totalsName)
+	f, err := os.Stat(path)
 	if err != nil {
 		return clockCheck{}
 	}
-	return clockCheck{f.ModTime(), now}
+	c := clockCheck{last: f.ModTime(), start: now} // all there is from before the totals had the time
+	var t totalsFile
+	if b, err := os.ReadFile(path); err == nil && json.Unmarshal(b, &t) == nil && !t.LastUsed.IsZero() {
+		c.last = t.LastUsed
+		if c.odd(now) { // or the clock is right again, and another time it is wrong counts anew
+			c.waited = time.Duration(min(max(0, t.Waited), int64(clockSettles/time.Second))) * time.Second
+		}
+	}
+	return c
 }
 
+// ran is how long the server ran since the clock began to look wrong. It is measured without the
+// clock, which may be set meanwhile.
+func (c clockCheck) ran(now time.Time) time.Duration { return c.waited + max(0, now.Sub(c.start)) }
+
 // odd says if the clock looks wrong, so that deleting should wait. A long break looks the same,
-// so it only waits for a while: what was promised to be deleted must go.
+// so it only waits for a while: what was promised to be deleted must go. Restarts don't begin
+// that while anew, or many of them would put it off forever.
 func (c clockCheck) odd(now time.Time) bool {
-	if c.last.IsZero() || now.Sub(c.start) >= clockSettles { // measured without the clock, which may be set meanwhile
+	if c.last.IsZero() || c.ran(now) >= clockSettles {
 		return false
 	}
 	return now.Before(c.last.Add(-time.Hour)) || now.After(c.last.Add(longBreak))
@@ -188,10 +207,13 @@ func holdsData(path string) bool {
 // totalsFile lets the counts go on after a restart, and the daily limit hold.
 type totalsFile struct {
 	Since time.Time `json:"since"` // when counting began
-	// The day so far, UTC.
-	Day          string `json:"day"`
-	BytesToday   int64  `json:"bytesToday"`
-	StartedToday int64  `json:"startedToday"`
+	dayCount
+	// The day that was counted before a start with another one. If the clock was wrong then, that
+	// day goes on once it is right.
+	Other dayCount `json:"otherDay,omitzero"`
+	// For clockCheck. Older files have neither.
+	LastUsed time.Time `json:"lastUsed,omitzero"` // by a clock that didn't look wrong
+	Waited   int64     `json:"waited,omitempty"`  // seconds that the server ran since then with one that did
 	// Everything so far.
 	Started   int64 `json:"started"`
 	Completed int64 `json:"completed"`
@@ -200,15 +222,23 @@ type totalsFile struct {
 	Refused   int64 `json:"refused"`
 }
 
+// dayCount is a day so far, UTC.
+type dayCount struct {
+	Day          string `json:"day"`
+	BytesToday   int64  `json:"bytesToday"`
+	StartedToday int64  `json:"startedToday"`
+}
+
 const totalsName = "totals.json"
 
 // restore goes on from what was saved. Call it before the first test.
 func (g *registry) restore(dir string, now time.Time) error {
+	clock := checkClock(dir, now)
 	var t totalsFile
 	if err := readWhole(filepath.Join(dir, totalsName), &t); err != nil && !errors.Is(err, errDamaged) {
 		return err
 	}
-	for _, n := range []*int64{&t.BytesToday, &t.StartedToday, &t.Started, &t.Completed, &t.Sent, &t.Received, &t.Refused} {
+	for _, n := range []*int64{&t.BytesToday, &t.StartedToday, &t.Other.BytesToday, &t.Other.StartedToday, &t.Started, &t.Completed, &t.Sent, &t.Received, &t.Refused} {
 		*n = max(0, *n)
 	}
 	if t.Since.IsZero() {
@@ -216,12 +246,26 @@ func (g *registry) restore(dir string, now time.Time) error {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.before = t
-	if t.Day == now.UTC().Format(time.DateOnly) {
-		// What moved before counts as moved today, though not since the restart.
-		g.day, g.dayStart, g.dayStarted = t.Day, -t.BytesToday, -t.StartedToday
+	g.before, g.clock = t, clock
+	g.other = t.Other
+	switch today := now.UTC().Format(time.DateOnly); today {
+	case t.Day:
+		g.goOn(t.dayCount)
+	case t.Other.Day:
+		g.goOn(t.Other)
+		g.other = dayCount{}
+	default:
+		// A day that was counted with a clock that looked wrong isn't the one to keep.
+		if t.Waited == 0 || t.Other.Day == "" {
+			g.other = t.dayCount
+		}
 	}
 	return nil
+}
+
+// goOn continues a day: what moved before counts as moved today, though not since the restart.
+func (g *registry) goOn(d dayCount) {
+	g.day, g.dayStart, g.dayStarted = d.Day, -d.BytesToday, -d.StartedToday
 }
 
 // allTotals is everything since counting began.
@@ -230,7 +274,16 @@ func (g *registry) allTotals(now time.Time) totalsFile {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	all := g.before
-	all.Day, all.BytesToday, all.StartedToday = g.day, t.today, t.startedToday
+	all.dayCount = dayCount{g.day, t.today, t.startedToday}
+	all.Other = g.other
+	if g.other.Day != "" { // if the clock is set back to it, all of this moved on that day
+		all.Other.BytesToday += t.sent + t.received
+		all.Other.StartedToday += t.started
+	}
+	all.LastUsed, all.Waited = now.UTC(), 0
+	if g.clock.odd(now) {
+		all.LastUsed, all.Waited = g.clock.last.UTC(), int64(g.clock.ran(now)/time.Second)
+	}
 	all.Started += t.started
 	all.Completed += t.completed
 	all.Sent += t.sent
@@ -241,18 +294,20 @@ func (g *registry) allTotals(now time.Time) totalsFile {
 	return all
 }
 
-// keepTotals saves the counts whenever they changed, until told to stop.
+// keepTotals saves the counts whenever they changed, and once more when told to stop.
 func (g *registry) keepTotals(dir string, every time.Duration, stop <-chan struct{}) {
 	var last totalsFile
 	failed := false
 	save := func() {
 		t := g.allTotals(time.Now())
-		if t == last {
+		changed := t
+		changed.LastUsed, changed.Waited = time.Time{}, t.Waited/60 // these alone are worth a write a minute at most
+		if changed == last {
 			return
 		}
 		err := writeWhole(filepath.Join(dir, totalsName), t)
 		if err == nil {
-			last = t
+			last = changed
 		} else if !failed {
 			log.Printf("the totals couldn't be saved, so a restart would lose them: %v", err)
 		}
@@ -265,6 +320,7 @@ func (g *registry) keepTotals(dir string, every time.Duration, stop <-chan struc
 		case <-tick.C:
 			save()
 		case <-stop:
+			last = totalsFile{} // the time of this is news too
 			save()
 			return
 		}

@@ -3,7 +3,7 @@
   // visitors only want the test. What the page itself needs from the start stays there.
   import type { Snippet } from "svelte";
   import { combine, restore, restoredText, type Saved, takeBack, toBackup } from "./backup.ts";
-  import type { Crowded, Unsure } from "./crowded.ts";
+  import { atHome, type Crowded, type Unsure } from "./crowded.ts";
   import type { Device } from "./device.ts";
   import DeviceCheck from "./DeviceCheck.svelte";
   import type { Watch } from "./drops.ts";
@@ -35,6 +35,8 @@
     entries: Entry[];
     crowded: Crowded;
     unsure: Unsure;
+    /** Tests on mobile data. */
+    mobile: Crowded;
     plan: Plan;
     watches: Watch[];
     found: Found | null;
@@ -78,7 +80,7 @@
     keep: (s: Saved) => string;
   }
   let {
-    entries, crowded, unsure, plan, watches, found, wifi: keptCheck, names, current, unsaved, testing, message, states, reports, open = $bindable(), onchoose, show, go, follow,
+    entries, crowded, unsure, mobile, plan, watches, found, wifi: keptCheck, names, current, unsaved, testing, message, states, reports, open = $bindable(), onchoose, show, go, follow,
     signal = $bindable(), device: other = $bindable(), home = $bindable(), code = $bindable(), onwatched, check, allowed, stop, borrow, repeat: again, repeating = $bindable(), heldBack = $bindable(),
     setHistory, setWatches, setFound, keepCheck, onpick, everything, keep,
   }: Props = $props();
@@ -107,20 +109,20 @@
   {#snippet tool(id: Tool, state: Partial<State> | undefined, children: Snippet)}
     <ToolRow {id} {state} bind:open={open[id]} onchoose={(now) => onchoose(id, now)} {children} />
   {/snippet}
-  {#snippet guided()}<Guide known={{ entries, crowded, unsure, plan, watches, found, wifi: keptCheck }} {busy} ongo={follow} />{/snippet}
+  {#snippet guided()}<Guide known={{ entries, crowded, unsure, mobile, plan, watches, found, wifi: keptCheck }} {busy} ongo={follow} />{/snippet}
   {#snippet tests()}
     {#if unsaved}<p class="fine">{unsaved}</p>{/if}
-    <History {entries} {crowded} {current} onchange={setHistory} backup={() => toBackup(everything())} onrestore={(text) => addBackup(text) ?? { text: restoredText(null, []), news: false }} {onpick} />
+    <History {entries} {crowded} {mobile} {current} onchange={setHistory} backup={() => toBackup(everything())} onrestore={(text) => addBackup(text) ?? { text: restoredText(null, []), news: false }} {onpick} />
   {/snippet}
-  {#snippet times()}<Insights {entries} {crowded} {unsure} {plan} {watches} {found} />{/snippet}
-  {#snippet wifi()}<WifiCheck {entries} {crowded} {unsure} {plan} {busy} {message} run={check} {allowed} {stop} keep={keepCheck} report={reports.wifi} />{/snippet}
+  {#snippet times()}<Insights {entries} {crowded} {unsure} {mobile} {plan} {watches} {found} />{/snippet}
+  {#snippet wifi()}<WifiCheck {entries} {crowded} {unsure} {mobile} {plan} {busy} {message} run={check} {allowed} {stop} keep={keepCheck} report={reports.wifi} />{/snippet}
   {#snippet walk()}<WifiWalk bind:incoming={signal} {names} {testing} oncheck={() => go("wifi")} report={reports.walk} show={() => show("walk")} />{/snippet}
-  {#snippet device()}<DeviceCheck bind:incoming={other} {entries} {crowded} {unsure} {busy} {message} run={check} {allowed} {stop} report={reports.device} show={() => show("device")} />{/snippet}
+  {#snippet device()}<DeviceCheck bind:incoming={other} {entries} {crowded} {unsure} {mobile} {busy} {message} run={check} {allowed} {stop} report={reports.device} show={() => show("device")} />{/snippet}
   {#snippet lasts()}<Lasts last={entries[0]?.result} {busy} {borrow} {stop} report={reports.lasts} />{/snippet}
   {#snippet monitor()}<Monitor {watches} {found} onchange={setWatches} {testing} report={reports.monitor} />{/snippet}
   {#snippet finder()}<Finder {found} onchange={setFound} />{/snippet}
   {#snippet lookAfter()}<Homes bind:incoming={home} {testing} report={reports.homes} show={() => show("homes")} />{/snippet}
-  {#snippet repeated()}<Repeat recent={entries} {crowded} {plan} running={testing} blocked={testing} run={again} bind:stopped={heldBack} bind:active={repeating} report={reports.repeat} />{/snippet}
+  {#snippet repeated()}<Repeat recent={entries} {crowded} {mobile} {plan} running={testing} blocked={testing} run={again} bind:stopped={heldBack} bind:active={repeating} report={reports.repeat} />{/snippet}
   {#snippet move()}<Move bind:incoming={code} any={entries.length > 0 || watches.length > 0 || found !== null} {testing} backup={() => toBackup(everything())} look={lookAt} add={addBackup} report={reports.move} show={() => show("move")} />{/snippet}
   {#snippet help()}<Help {onwatched} report={reports.help} />{/snippet}
   <div class="group" role="group" aria-labelledby="group-find">
@@ -147,7 +149,7 @@
     <p id="group-tests">Look back</p>
     <div class="cards">
       {@render tool("history", { news: historyNews(entries) }, tests)}
-      {#if entries.length > 0 || found}{@render tool("times", { news: timesNews(entries, crowded, unsure) }, times)}{/if}
+      {#if entries.length > 0 || found}{@render tool("times", { news: timesNews(atHome(entries, mobile), crowded, unsure) }, times)}{/if}
       {@render tool("move", states.move, move)}
     </div>
   </div>

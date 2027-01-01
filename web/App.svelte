@@ -40,7 +40,7 @@
   import SingleCheck from "./Single.svelte";
   import { singleGB } from "./single.ts";
   import { historyNews, type Layer as LayerId, loadLayers, loadOpen, saveLayer, saveOpen, type State, type Tool, TOOLS } from "./tools.ts";
-  import { type KeptCheck, loadKept, saveKept } from "./wifi.ts";
+  import { type KeptCheck, loadKept, onCable, saveKept, stillCounts } from "./wifi.ts";
 
   /** `onsettled` runs once the tools are here, or couldn't be had. */
   let { onsettled }: { onsettled?: () => void } = $props();
@@ -52,6 +52,7 @@
   const HIDDEN = "This page was in the background for part of the test, so the result may be low.";
   const SHARED = "This site's setup put the whole test on one connection, so fast speeds may read low";
   const CROWDED = "Other tests were running on this server, so this may read low.";
+  const MOBILE = "It ran on mobile data, so it says nothing about your plan or your internet at home.";
 
   /** Some browsers block storage altogether, and even looking at it throws. */
   function stored<T>(use: () => T, or: T): T {
@@ -62,7 +63,7 @@
     }
   }
   const readHistory = () => stored(() => load(localStorage), []);
-  const MARKS: MarkName[] = ["crowded", "hidden", "shared"];
+  const MARKS: MarkName[] = ["crowded", "hidden", "shared", "mobile"];
   const readMarks = (es: Entry[], name: MarkName): Crowded => stored(() => loadCrowded(localStorage, es, name), new Set<number>());
   const readNumbers = () => stored(() => loadNumbers(localStorage), new Map<number, string>());
   const readPlan = () => stored(() => loadPlan(localStorage), NO_PLAN);
@@ -72,7 +73,7 @@
   let dataUnsaved = false;
   const readData = (or: DataUse) => stored(() => loadData(dataUnsaved ? { getItem: () => JSON.stringify(or) } : localStorage), or);
   /** What was last read or saved, to tell what changed here from what another tab changed. */
-  const disk = { history: readHistory(), marks: { crowded: [], hidden: [], shared: [] } as Record<MarkName, number[]>, plan: readPlan(), watches: readWatches(), found: readFound() };
+  const disk = { history: readHistory(), marks: { crowded: [], hidden: [], shared: [], mobile: [] } as Record<MarkName, number[]>, plan: readPlan(), watches: readWatches(), found: readFound() };
   for (const name of MARKS) disk.marks[name] = [...readMarks(disk.history, name)];
 
   let phase = $state<Phase | null>(null);
@@ -95,8 +96,8 @@
   /** The last one of those, as evidence. */
   let homeTest = $state.raw<FromHome | null>(stored(() => loadHome(localStorage), null));
   let history = $state.raw(disk.history);
-  /** What may have slowed which tests. */
-  let marks = $state.raw<Record<MarkName, Crowded>>({ crowded: new Set(disk.marks.crowded), hidden: new Set(disk.marks.hidden), shared: new Set(disk.marks.shared) });
+  /** What may have slowed which tests, and which ran on mobile data. */
+  let marks = $state.raw<Record<MarkName, Crowded>>({ crowded: new Set(disk.marks.crowded), hidden: new Set(disk.marks.hidden), shared: new Set(disk.marks.shared), mobile: new Set(disk.marks.mobile) });
   const crowded = $derived(marks.crowded);
   const unsure: Unsure = $derived({ hidden: marks.hidden, shared: marks.shared });
   /** Of the records that the site's log has of these tests. */
@@ -109,13 +110,15 @@
   let pings = $state.raw<number[]>([]);
   let wasHidden = $state(false);
   let shared = $state(false);
-  /** What the browser says about the connection, and what the person says. Only for this test, as phones switch. */
+  /** What the browser says about the connection, and what the person says. Only for this test, as phones
+   * switch. Mobile data is also marked with the test, and from then on only that mark counts. */
   let seenLink = $state<Link | null>(null);
   let saidLink = $state<Link | null>(null);
-  const link = $derived(seenLink ?? saidLink);
   let half = $state.raw<{ got: Half; why: string; message: string; again: boolean } | null>(null);
   /** One download against several, after the last test here. It isn't kept. */
   let single = $state.raw<Single | null | undefined>(undefined);
+  /** The page was in the background for a part of that. */
+  let singleHidden = $state(false);
   let singleStep = $state<SingleStep["step"] | 0 | null>(null);
   let singleNow = $state(0);
   let singleProblem = $state("");
@@ -210,16 +213,25 @@
   /** The one on screen as saved, with its name; undefined if it isn't ours. */
   const saved = $derived(shown ? history.find((e) => same(e, shown)) : undefined);
   const mine = $derived(saved !== undefined);
-  const comparison = $derived(saved ? compare(saved, history, crowded, unsure) : null);
+  const comparison = $derived(saved ? compare(saved, history, crowded, unsure, marks.mobile) : null);
   // Someone else's result says nothing about this person's plan.
-  const planFor = $derived(opened && !mine ? NO_PLAN : plan);
-  const diagnosis = $derived(result && diagnose(result, planFor, opened ? null : link));
-  /** Only for one's own new result: others say nothing about this connection now. */
-  const judged = (link: Link | null) => (shown && !opened ? answer(shown, { entries: history, crowded, unsure, plan, watches, found, wifi: kept, home: inside ?? homeTest, hidden: wasHidden, shared, link }, Date.now()) : null);
+  const ours = $derived(shown !== null && (!opened || mine));
+  const onMobile = $derived(ours && marks.mobile.has(shown!.at));
+  /** The Wi-Fi check's own name for a test on a cable says how it was connected. */
+  const named = $derived(ours && onCable((saved ?? shown!).name));
+  const link = $derived<Link | null>(onMobile ? "mobile" : (opened || seenLink === "mobile" ? null : seenLink ?? saidLink) ?? (named ? "cable" : null));
+  // Nor does one on mobile data.
+  const planFor = $derived(!ours || onMobile ? NO_PLAN : plan);
+  const diagnosis = $derived(result && diagnose(result, planFor, link));
+  const wifiSays = $derived(stillCounts(kept, marks.mobile));
+  /** With the name it has now, as that says which tests it is compared with. Only for one's own new result: others say nothing about this connection now. */
+  const judged = (link: Link | null) => (shown && !opened ? answer(saved ?? shown, { entries: history, crowded, unsure, mobile: marks.mobile, plan, watches, found, wifi: wifiSays, home: inside ?? homeTest, hidden: wasHidden, shared, link }, Date.now()) : null);
   const verdict = $derived(judged(link));
   /** Most browsers don't say how the device is connected, and then the answer takes Wi-Fi at home for granted. */
   const askLink = $derived.by(() => {
-    const plain = seenLink ? null : judged(null);
+    if (seenLink || opened || !shown) return false;
+    if (onMobile) return true; // to take it back
+    const plain = named ? null : judged(null);
     return plain !== null && assumesHome(plain);
   });
   /** Only the upload failed: what was measured is shown, but not saved. */
@@ -520,14 +532,26 @@
     const name = tidyName(text);
     setHistory(history.map((e) => (e.at === at ? { at, result: e.result, ...(name && { name }) } : e)));
   }
+  /** What the person says about a test, when the browser didn't know or was wrong. */
+  function setMobile(at: number, on: boolean) {
+    const mobile = new Set(marks.mobile);
+    if (on) mobile.add(at);
+    else mobile.delete(at);
+    marks = { ...marks, mobile };
+    setHistory(history);
+  }
+  function say(id: "mobile" | "cable") {
+    setMobile(shown!.at, id === "mobile" && !onMobile);
+    saidLink = id === "cable" && saidLink !== id ? id : null;
+  }
   /** Everything saved here, as another tab may have changed it. */
   function everything(): Saved {
     catchUp();
-    return { entries: history, plan, crowded, unsure, watches, found, ...(numbers.size > 0 && { numbers }) };
+    return { entries: history, plan, crowded, unsure, mobile: marks.mobile, watches, found, ...(numbers.size > 0 && { numbers }) };
   }
   /** Says so if the problem finder's results couldn't be saved; the list of tests does so itself. */
   function keep(s: Saved): string {
-    marks = { ...marks, crowded: s.crowded, ...s.unsure };
+    marks = { ...marks, crowded: s.crowded, ...s.unsure, ...(s.mobile && { mobile: s.mobile }) };
     numbers = s.numbers ?? new Map();
     setHistory(s.entries);
     setPlan(s.plan);
@@ -634,7 +658,7 @@
       const { at } = latest;
       done = at;
       const mark = (name: MarkName, on = false) => (on ? new Set([...marks[name], at]) : marks[name]);
-      marks = { crowded: mark("crowded", r.crowded), hidden: mark("hidden", wasHidden), shared: mark("shared", shared) };
+      marks = { crowded: mark("crowded", r.crowded), hidden: mark("hidden", wasHidden), shared: mark("shared", shared), mobile: mark("mobile", seenLink === "mobile") };
       setHistory([latest, ...history]);
       return true;
     } catch (e) {
@@ -666,6 +690,7 @@
     const moved: Point[][] = [[], [], []];
     single = undefined;
     singleProblem = "";
+    singleHidden = document.hidden;
     singleStep = 0;
     singleNow = 0;
     try {
@@ -747,9 +772,9 @@
   onpagehide={() => abort?.abort() /* or the data it used would never be counted */}
   onpageshow={(e) => { if (e.persisted) catchUp(); /* a page that Back brings back heard nothing meanwhile */ }}
 />
-<svelte:document onvisibilitychange={() => { if (running && document.hidden) wasHidden = true; }} />
+<svelte:document onvisibilitychange={() => { if (!document.hidden) return; if (running) wasHidden = true; if (singleStep !== null) singleHidden = true; }} />
 
-{#if later}<later.Helped bind:incoming={watcher} {phase} {live} {latest} {message} entries={history} {crowded} {unsure} busy={filling || repeating} test={runAsked} stop={() => abort?.abort()} />{/if}
+{#if later}<later.Helped bind:incoming={watcher} {phase} {live} {latest} {message} entries={history} {crowded} {unsure} mobile={marks.mobile} busy={filling || repeating} test={runAsked} stop={() => abort?.abort()} />{/if}
 <main>
   <h1>{site.name}</h1>
   <!-- Before the dial, as they say whose numbers those are. -->
@@ -759,10 +784,13 @@
       <p>{dateTime(shown.at)}</p>
       <p class="fine">
         {mine
-          ? [comparison ?? "This is one of your earlier tests.", crowded.has(shown.at) && CROWDED, unsure.hidden.has(shown.at) && HIDDEN, unsure.shared.has(shown.at) && `${SHARED}.`].filter(Boolean).join(" ")
+          ? [comparison ?? "This is one of your earlier tests.", crowded.has(shown.at) && CROWDED, unsure.hidden.has(shown.at) && HIDDEN, unsure.shared.has(shown.at) && `${SHARED}.`, onMobile && MOBILE].filter(Boolean).join(" ")
           : "Someone sent you this result. It describes their connection, not yours, and links can be edited, so it isn't proof."}
       </p>
-      <button class="quiet" onclick={() => { clearLink(); main?.focus(); }}>Close this result</button>
+      <div class="ways">
+        {#if mine}<button class="quiet" aria-pressed={onMobile} onclick={() => setMobile(shown.at, !onMobile)}>On mobile data</button>{/if}
+        <button class="quiet" onclick={() => { clearLink(); main?.focus(); }}>Close this result</button>
+      </div>
     </section>
   {/if}
   {#if broken && result}
@@ -805,7 +833,7 @@
       {#if askLink}
         <div class="link" role="group" aria-label="How this device is connected">
           <span>Not on Wi-Fi?</span>
-          {#each LINKS as [id, name] (id)}<button class="quiet" aria-pressed={saidLink === id} onclick={() => (saidLink = saidLink === id ? null : id)}>{name}</button>{/each}
+          {#each LINKS as [id, name] (id)}<button class="quiet" aria-pressed={id === "mobile" ? onMobile : !onMobile && saidLink === id} onclick={() => say(id)}>{name}</button>{/each}
         </div>
       {/if}
     {:else if halfway}<Answer {...halfway} busy={repeating} ongo={follow} />{/if}
@@ -858,12 +886,12 @@
     </dl>
     {#if site.log && saved && numbers.has(saved.at)}{#key saved.at}<RecordNumber number={numbers.get(saved.at)!} />{/key}{/if}
     {#if !opened || mine}<PlanForm {plan} onchange={setPlan} />{/if}
-    {#if latest && !running && !opened && !shared}<SingleCheck download={latest.result.download} found={single} step={singleStep} value={singleNow} problem={singleProblem} busy={repeating} run={runCompare} stop={() => abort?.abort()} />{/if}
+    {#if latest && !running && !opened && !shared}<SingleCheck download={latest.result.download} found={single} hidden={singleHidden} step={singleStep} value={singleNow} problem={singleProblem} busy={repeating} run={runCompare} stop={() => abort?.abort()} />{/if}
   </section>
   </Layer>
   <Layer title="Tools" news={`${historyNews(history)}. Find what is wrong, watch for dropouts, or help someone`} bind:open={layers.tools} onchoose={(now) => chooseLayer("tools", now)}>
   {#if later}
-    <later.Tools entries={history} {crowded} {unsure} {plan} {watches} {found} wifi={kept} {names} current={saved?.at ?? null} unsaved={saveFailed ? UNSAVED : ""} testing={filling} {message} {states} {reports}
+    <later.Tools entries={history} {crowded} {unsure} mobile={marks.mobile} {plan} {watches} {found} wifi={wifiSays} {names} current={saved?.at ?? null} unsaved={saveFailed ? UNSAVED : ""} testing={filling} {message} {states} {reports}
       bind:open onchoose={choose} {show} go={openTool} {follow} bind:signal bind:device={other} bind:home bind:code={incoming} onwatched={(code) => (watcher = code)}
       check={runCheck} {allowed} stop={() => abort?.abort()} {borrow} {repeat} bind:repeating bind:heldBack {setHistory} setWatches={showWatches} {setFound} {keepCheck} onpick={showPicked} {everything} {keep} />
   {:else}
@@ -951,8 +979,9 @@
   .first { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; width: 100%; max-width: 40rem; margin: 0 auto 1rem; }
   .first:empty { display: none; }
   .meter > :global(.answer) { margin: 1.25rem 0 0; text-align: left; }
+  .ways { display: flex; flex-wrap: wrap; gap: 0.5rem; }
   .link { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0.5rem; margin-top: 0.75rem; font-size: 0.875rem; color: var(--ink-2); }
-  .link [aria-pressed="true"] { border-color: var(--ink); font-weight: 600; }
+  .link [aria-pressed="true"], .ways [aria-pressed="true"] { border-color: var(--ink); font-weight: 600; }
   .meter .uses { margin-top: 1rem; }
   .uses, .active { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5rem 1.25rem; margin: 0; padding: 0; list-style: none; }
   .uses li { display: flex; align-items: center; gap: 0.4rem; }

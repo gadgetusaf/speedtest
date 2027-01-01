@@ -6,11 +6,13 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 	"testing/synctest"
@@ -393,6 +395,46 @@ func TestRules_srvsocketFromOwnPage(t *testing.T) {
 				t.Errorf("host %q, site %q, origin %q: %v; want %v", c.host, c.site, c.origin, got, c.want)
 			}
 		})
+	}
+}
+
+func TestRules_srvsocketProxyThatChangesHost(t *testing.T) {
+	h, _ := newHandler(fstest.MapFS{"index.html": {Data: []byte(titleTag)}}, Config{TrustProxy: true})
+	var logged bytes.Buffer
+	old := log.Writer()
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(old); warnHost = sync.Once{} })
+	warnings := func(times int, host string, headers ...string) int {
+		warnHost = sync.Once{}
+		logged.Reset()
+		for range times {
+			for _, path := range []string{"/api/monitor", "/api/help"} {
+				r := srvsocketRulesRequest(path, headers...)
+				r.Host = host
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, r)
+				if w.Code != http.StatusForbidden {
+					t.Errorf("%s with %q: %d", path, headers, w.Code)
+				}
+			}
+		}
+		if strings.Contains(logged.String(), "203.0.113.9") {
+			t.Error("the log has the visitor's address")
+		}
+		return strings.Count(logged.String(), "must pass it on as it is")
+	}
+	const page, from = "https://speed.example", "203.0.113.9"
+	if n := warnings(3, "speedtest:8080", "Origin", page, "X-Forwarded-For", from); n != 1 {
+		t.Errorf("%d warnings about the proxy, want 1", n)
+	}
+	for name, headers := range map[string][]string{
+		"no proxy":                         {"Origin", page},
+		"a sandboxed page":                 {"Origin", "null", "X-Forwarded-For", from},
+		"the browser says it is another's": {"Origin", page, "X-Forwarded-For", from, "Sec-Fetch-Site", "cross-site"},
+	} {
+		if n := warnings(1, "speedtest:8080", headers...); n != 0 {
+			t.Errorf("%s: %d warnings", name, n)
+		}
 	}
 }
 

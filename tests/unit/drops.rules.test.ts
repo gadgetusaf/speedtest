@@ -335,7 +335,7 @@ test("saves the 20 newest sessions, each with its 300 latest events, and leaves 
   const all = Array.from({ length: 21 }, (_, i) => watch(100 - i, { since: 5, drops: many }));
   const packed = packWatches(all);
   assert.deepEqual(starts(packed), starts(all).slice(0, 20));
-  assert.deepEqual([packed[19]!.drops.length, packed[19]!.drops[0]!.start, "since" in packed[19]!], [300, 1, false]);
+  assert.deepEqual([packed[19]!.drops.length, packed[19]!.drops[0]!.start, "since" in packed[19]!], [300, 2, false]);
   assert.deepEqual([all.length, all[0]!.since, all[0]!.drops.length], [21, 5, 301]);
 });
 test("reads at most the 300 latest events of a session", () => {
@@ -386,4 +386,24 @@ test("sums up several sessions, without the time not watched", () => {
   ];
   assert.equal(watchText(ws), "Watched for 1 h 45 min: 2 dropouts (1 min 5 s in total) and 2 lag spikes.");
   assert.deepEqual(dropouts(ws), [ws[0]!.drops[0], ws[1]!.drops[1]]);
+});
+
+test("a dropout that goes on is saved as far as it was seen, once, and the live one goes on", () => {
+  const live = watch(1, { end: 900, since: 500, drops: [dropout(10, 20)] });
+  assert.deepEqual(cleanWatches(packWatches([live])), [watch(1, { end: 900, drops: [dropout(10, 20), dropout(500, 900)] })]);
+  assert.equal(live.since, 500);
+  const over = watch(1, { end: 2000, drops: [dropout(10, 20), dropout(500, 1500)] });
+  assert.deepEqual(cleanWatches(packWatches([over])), [over]);
+  const off = packWatches([{ ...live, offline: true }])[0]!;
+  assert.deepEqual([off.drops.at(-1), "offline" in off], [{ ...dropout(500, 900), offline: true }, false]);
+});
+test("a live dropout knows that this device has no network", () => {
+  const log = new DropLog(0);
+  log.ping(0);
+  log.reply(10, 10);
+  log.ping(2000);
+  log.tick(3500, false);
+  assert.equal(log.watch.offline, true);
+  log.reply(4000, 2000);
+  assert.deepEqual([log.watch.since, log.watch.offline, log.watch.drops.at(-1)!.offline], [undefined, undefined, true]);
 });

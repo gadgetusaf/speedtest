@@ -271,7 +271,7 @@ test("any names at all leave a spreadsheet with its rows and columns in place", 
   assert.equal(rows.length, es.length);
   rows.forEach((row, i) => {
     const name = es[i]!.name!;
-    const want = [20, /^[=+\-@]/.test(name) ? `'${name}` : name, "yes"];
+    const want = [21, /^[=+\-@]/.test(name) ? `'${name}` : name, "yes"];
     assert.deepEqual([row.length, row[14], row[15]], want, `name ${JSON.stringify(name)}`);
   });
 });

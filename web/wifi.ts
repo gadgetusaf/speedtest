@@ -1,6 +1,6 @@
 import type { Result } from "../engine/index.ts";
 import { median } from "../engine/stats.ts";
-import type { Unsure } from "./crowded.ts";
+import type { Crowded, Unsure } from "./crowded.ts";
 import { speed } from "./format.ts";
 import { atLimit, least } from "./limit.ts";
 import { CLOSE_SHARE, DIRECTIONS, LOW_SHARE, type Plan } from "./plan.ts";
@@ -68,15 +68,20 @@ export interface KeptCheck {
   headline: string;
   /** What the first spot got, in Mbps. Missing in older ones, and if it can't be trusted. */
   near?: Record<(typeof DIRECTIONS)[number], number>;
+  /** Its tests, by Entry.at. Missing in older ones. */
+  tests?: number[];
 }
+/** What a check says counts no more once one of its tests turns out to have run on mobile data. */
+export const stillCounts = (k: KeptCheck | null, mobile: Crowded): KeptCheck | null => (k?.tests?.some((at) => mobile.has(at)) ? null : k);
 const KEPT = "speedtest.wifi-result";
 export function loadKept(store: Pick<Storage, "getItem">): KeptCheck | null {
   try {
     const k = JSON.parse(store.getItem(KEPT) ?? "null") as Partial<KeptCheck> | null;
     if (typeof k?.at !== "number" || !["lost", "same", "unclear"].includes(k.kind!) || typeof k.headline !== "string") return null;
     const near = k.near;
+    const tests = Array.isArray(k.tests) ? k.tests.filter((t) => typeof t === "number").slice(0, 2 * EACH) : [];
     const good = near && DIRECTIONS.every((key) => Number.isFinite(near[key]) && near[key] > 0);
-    return { at: k.at, cable: k.cable === true, kind: k.kind!, headline: k.headline.slice(0, 200), ...(good && { near: { download: near.download, upload: near.upload } }) };
+    return { at: k.at, cable: k.cable === true, kind: k.kind!, headline: k.headline.slice(0, 200), ...(good && { near: { download: near.download, upload: near.upload } }), ...(tests.length && { tests }) };
   } catch {
     return null;
   }
@@ -92,14 +97,17 @@ export const TRY_CABLE = { text: "Repeat the check with a cable at the router. T
 export const saveKept = (store: Pick<Storage, "setItem">, k: KeptCheck) => store.setItem(KEPT, JSON.stringify(k));
 
 /** What else may have slowed the tests of a check. */
-export interface Doubt { hidden?: boolean; shared?: boolean }
-export const doubtOf = (ats: number[], u: Unsure): Doubt => ({ hidden: ats.some((at) => u.hidden.has(at)), shared: ats.some((at) => u.shared.has(at)) });
+export interface Doubt { hidden?: boolean; shared?: boolean; mobile?: boolean }
+export const doubtOf = (ats: number[], u: Unsure, mobile?: Crowded): Doubt => ({ hidden: ats.some((at) => u.hidden.has(at)), shared: ats.some((at) => u.shared.has(at)), ...(mobile && { mobile: ats.some((at) => mobile.has(at)) }) });
 export const HIDDEN = "This page was in the background for some of the tests, so there's no clear answer yet.";
 export const ONE = "Each test ran over a single connection, so there's no clear answer.";
+/** Mobile data is neither the Wi-Fi nor the line. */
+export const MOBILE = "Some of these tests ran on mobile data, so there's no clear answer yet.";
 
 /** Null until both spots have enough tests. */
-export function wifiVerdict(near: Result[], far: Result[], check: Check, plan: Plan, crowded = false, { hidden, shared }: Doubt = {}): WifiVerdict | null {
+export function wifiVerdict(near: Result[], far: Result[], check: Check, plan: Plan, crowded = false, { hidden, shared, mobile }: Doubt = {}): WifiVerdict | null {
   if (near.length < EACH || far.length < EACH) return null;
+  if (mobile) return { headline: MOBILE, notes: ["Connect to the Wi-Fi and turn mobile data off, then test both spots again."] };
   if (crowded) return { headline: "This site's server was busy, so there's no clear answer yet.", notes: ["Other people's tests ran during some of yours, which can slow them. Test both spots again in a few minutes."] };
   if (hidden) return { headline: HIDDEN, notes: ["Browsers slow down pages that aren't in front. Test both spots again, and keep this page open until it's done."] };
   const room = roomName(check);

@@ -162,13 +162,13 @@ test("an earlier test opens as a saved result with its comparison and mark; the 
 }, async (p) => {
   const date = (at: number) => p.eval((at) => new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }).replace(/\s+/g, " "), at);
   await openResult(p, T + HOUR);
-  assert.equal(await section(p, "Saved result"), `Saved result ${await date(T + HOUR)} This is one of your earlier tests. ${CROWDED} Close this result`, "and it doesn't count as usual below");
+  assert.equal(await section(p, "Saved result"), `Saved result ${await date(T + HOUR)} This is one of your earlier tests. ${CROWDED} On mobile data Close this result`, "and it doesn't count as usual below");
   assert.equal(await button(p), "Test my connection");
   assert.equal(await note(p), "", "the note is with the saved result");
   const half = "Download is 50% below your usual 480 Mbps, and upload is about the same as your usual 41.0 Mbps.";
   await openResult(p, T + 3 * HOUR);
   await p.until(() => document.querySelector("dl dd")!.textContent === "240 Mbps");
-  assert.equal(await section(p, "Saved result"), `Saved result ${await date(T + 3 * HOUR)} ${half} Close this result`);
+  assert.equal(await section(p, "Saved result"), `Saved result ${await date(T + 3 * HOUR)} ${half} On mobile data Close this result`);
   assert.ok(!(await section(p, "Results")).includes(half), "said once");
   // The one just measured stays "just measured" when its own link is opened.
   await p.click("Test my connection");

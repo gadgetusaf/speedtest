@@ -36,6 +36,11 @@ func allowed() error {
 	if !elevated() && forComputer() {
 		return errors.New("an administrator installed the finder for this computer: open PowerShell as administrator to replace or remove it")
 	}
+	if own, err := ownProgram(); err == nil && elevated() { // that one is removed
+		if err := apart(self, own); err != nil {
+			return err
+		}
+	}
 	return apart(self, program)
 }
 
@@ -82,10 +87,39 @@ func begin(program, site string, more ...string) error {
 	return command(program, args...)
 }
 
+// end deletes what starts the finder, which is also where its options are, only once its
+// program can be replaced. If that fails, the finder starts again and keeps its options.
 func end() error {
+	program, err := programPath()
+	if err != nil {
+		return err
+	}
+	// One that this person installed without admin rights is replaced or removed too.
+	own := ""
+	failed := func(err error) error { return err }
 	if elevated() {
-		if err := endTask(); err != nil { // before it stops, or it would be started again
+		if own, err = ownProgram(); err != nil {
+			own = "" // the system itself has no such folder
+		}
+		pauseTask(true) // or it would be started again
+		failed = func(err error) error {
+			pauseTask(false)
 			return err
+		}
+	}
+	// It has no window to close. At most a minute of results is lost.
+	exec.Command("taskkill", "/F", "/IM", filepath.Base(program), "/FI", fmt.Sprintf("PID ne %d", os.Getpid())).Run()
+	if err := free(program); err != nil {
+		return failed(err)
+	}
+	if own != "" {
+		if err := free(own); err != nil {
+			return failed(err)
+		}
+	}
+	if elevated() {
+		if err := endTask(); err != nil {
+			return failed(err)
 		}
 	}
 	if exec.Command("reg", "query", runKey, "/v", service).Run() == nil {
@@ -93,42 +127,44 @@ func end() error {
 			return err
 		}
 	}
-	program, err := programPath()
-	if err != nil {
-		return err
-	}
-	// It has no window to close. At most a minute of results is lost.
-	exec.Command("taskkill", "/F", "/IM", filepath.Base(program), "/FI", fmt.Sprintf("PID ne %d", os.Getpid())).Run()
-	if err := free(program); err != nil || !elevated() {
-		return err
-	}
-	// One that this person installed without admin rights is replaced or removed too.
-	own, err := ownProgram()
-	if err != nil {
-		return nil // the system itself has no such folder
-	}
-	if err := free(own); err != nil {
-		return err
-	}
-	if err := os.Remove(own); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+	if own != "" {
+		if err := os.Remove(own); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 	}
 	return nil
+}
+
+// another is the folder of a finder that end doesn't stop, and whose files begin takes along.
+func another() string {
+	base, err := os.UserConfigDir()
+	if err != nil || !elevated() {
+		return ""
+	}
+	if own, err := ownProgram(); err == nil && busy(own) {
+		return "" // it is the one that this person installed, which end stops
+	}
+	return filepath.Join(base, service)
 }
 
 // free waits until a program can be replaced, as Windows keeps the file busy for a moment.
 func free(program string) error {
 	for range 50 {
-		f, err := os.OpenFile(program, os.O_WRONLY, 0)
-		if err == nil {
-			f.Close()
-		}
-		if err == nil || errors.Is(err, os.ErrNotExist) {
+		if !busy(program) {
 			return nil
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	return errors.New("the installed finder is still running")
+	return fmt.Errorf("the installed finder's program can't be replaced or removed yet, as something still uses it, perhaps a virus scanner: %s", program)
+}
+
+// busy says if a program runs, or is in use in another way.
+func busy(program string) bool {
+	f, err := os.OpenFile(program, os.O_WRONLY, 0)
+	if err == nil {
+		f.Close()
+	}
+	return err != nil && !errors.Is(err, os.ErrNotExist)
 }
 
 // elsewhere says where results are if this user can't see them.

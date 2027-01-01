@@ -163,3 +163,22 @@ test("what is kept for a reload is checked, and forgotten after its hour", (t) =
   saveKept("helped", k);
   assert.equal(loadKept("helped", now, hour), null);
 });
+
+test("a test on mobile data is told as such, and gives no answer about the Wi-Fi", () => {
+  const away = seen(1, "usual", 20, { mobile: true });
+  const msg = readMsgs("helped", JSON.stringify([toMsg(away)]))![0] as Msg & { t: "result" };
+  assert.deepEqual(fromMsg(msg), away);
+  assert.equal("mobile" in toMsg(seen(1, "usual")), false, "older pages don't know it");
+  const all = [away, seen(2, "usual", 20), seen(3, "router"), seen(4, "router")];
+  assert.match(helpVerdict(all).verdict!.headline, /ran on mobile data/);
+  assert.match(helpVerdict(all.map((s) => ({ ...s, mobile: false }))).verdict!.headline, /^Your Wi-Fi loses speed/);
+});
+test("both sides are told when the site ends it on purpose", () => {
+  for (const side of ["helper", "helped"] as const) assert.match(ENDED[side].blocked, /on purpose[\s\S]*doesn't accept connections from your network[\s\S]*didn't drop/);
+});
+
+test("an older test that is sent again keeps its place", () => {
+  const all = [seen(1, "usual", 20), seen(2, "usual", 20), seen(3, "router")];
+  const after = add(all, { ...all[0]!, mobile: true });
+  assert.deepEqual(after.map((s) => [s.entry.at, s.mobile === true]), all.map((s, i) => [s.entry.at, i === 0]));
+});

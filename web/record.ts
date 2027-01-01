@@ -127,9 +127,11 @@ export function rebase<T>(saved: T[], before: T[], after: T[], at: (x: T) => num
 
 /** How a test compares with the tests before it, or null if they can't tell.
  * Those that ran alongside others don't show what is usual. */
-export function compare(entry: Entry, history: Entry[], crowded: ReadonlySet<number> = new Set(), unsure?: Unsure): string | null {
+export function compare(entry: Entry, history: Entry[], crowded: ReadonlySet<number> = new Set(), unsure?: Unsure, mobile: ReadonlySet<number> = new Set()): string | null {
+  // Mobile data and the line at home have little to do with each other.
+  const away = mobile.has(entry.at);
   // A named test is compared with others of that name, if there are enough.
-  const earlier = surest(history.filter((e) => e.at < entry.at && !crowded.has(e.at)), unsure);
+  const earlier = surest(history.filter((e) => e.at < entry.at && !crowded.has(e.at) && mobile.has(e.at) === away), unsure);
   const alike = entry.name ? earlier.filter((e) => e.name === entry.name) : [];
   const named = alike.length >= 2;
   const before = (named ? alike : earlier).slice(0, 10);
@@ -139,7 +141,7 @@ export function compare(entry: Entry, history: Entry[], crowded: ReadonlySet<num
     if (usual <= 0) return null;
     const change = Math.round((entry.result[key] / usual - 1) * 100);
     const how = Math.abs(change) < 10 ? "about the same as" : `${Math.abs(change)}% ${change > 0 ? "above" : "below"}`;
-    return `${key} is ${how} your usual ${speed(usual)} Mbps${named ? ` for “${entry.name}”` : ""}`;
+    return `${key} is ${how} your usual ${speed(usual)} Mbps${named ? ` for “${entry.name}”` : ""}${away ? " on mobile data" : ""}`;
   };
   const text = [part("download"), part("upload")].filter((p) => p !== null).join(", and ");
   return text ? `${text[0]!.toUpperCase()}${text.slice(1)}.` : null;
@@ -176,12 +178,12 @@ export function byName(entries: Entry[]): Group[] {
 /** Quoted, and never something a spreadsheet would run as a formula. */
 const csvText = (s: string) => `"${/^[=+\-@]/.test(s) ? "'" : ""}${s.replaceAll('"', '""')}"`;
 
-export function toCsv(entries: Entry[], crowded: ReadonlySet<number> = new Set()): string {
+export function toCsv(entries: Entry[], crowded: ReadonlySet<number> = new Set(), mobile: ReadonlySet<number> = new Set()): string {
   const header = [
     "time_utc", "download_mbps", "upload_mbps", "ping_ms", "jitter_ms", "ping_max_ms", "ping_spikes", "ping_count",
     "ping_while_downloading_ms", "ping_while_uploading_ms", "busy_ping_grade", "streaming", "video_calls", "online_games", "name", "other_tests_running",
     // New ones go at the end, as people's spreadsheets may count columns.
-    "ping_usual_low_ms", "ping_usual_high_ms", "time_local", "utc_offset",
+    "ping_usual_low_ms", "ping_usual_high_ms", "time_local", "utc_offset", "mobile_data",
   ];
   const rows = entries.map(({ at, result, name }) => {
     const r = fair(result);
@@ -191,7 +193,7 @@ export function toCsv(entries: Entry[], crowded: ReadonlySet<number> = new Set()
       round(r.ping.max), r.ping.spikes, r.ping.count, r.downloadPing ? round(r.downloadPing.median) : "",
       r.uploadPing ? round(r.uploadPing.median) : "", d.busy?.grade ?? "", ...d.ratings.map((x) => x.level),
       name ? csvText(name) : "", crowded.has(at) ? "yes" : "",
-      r.ping.low === undefined ? "" : round(r.ping.low), r.ping.high === undefined ? "" : round(r.ping.high), localTime(at), utcOffset(at),
+      r.ping.low === undefined ? "" : round(r.ping.low), r.ping.high === undefined ? "" : round(r.ping.high), localTime(at), utcOffset(at), mobile.has(at) ? "yes" : "",
     ];
   });
   return [header, ...rows].map((row) => row.join(",")).join("\r\n") + "\r\n";

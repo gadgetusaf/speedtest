@@ -42,7 +42,7 @@
   const met = $derived(kept !== null && kept.peer !== null);
   const pending = $derived(kept?.step && kept.n > kept.did ? kept.step : null);
   const last = $derived(seen.at(-1));
-  const meaning = $derived(last && diagnose(last.entry.result));
+  const meaning = $derived(last && diagnose(last.entry.result, undefined, last.mobile ? "mobile" : last.place === "cable" ? "cable" : null));
   const found = $derived(helpVerdict(seen));
   /** The step to point out, while there is one to pick. */
   const next = $derived(kept && link === "connected" && !pending && !live ? nextStep(seen, kept.step) : null);
@@ -176,7 +176,7 @@
   }));
   onDestroy(() => line?.leave());
 
-  const conditions = (s: Seen) => [s.vpnOff && "VPN off", s.paused && "other downloads paused", s.crowded && "other tests ran on this server, so it may read low", s.hidden && "their page was in the background, so it may read low", s.shared && "all on one connection, so it may read low"].filter(Boolean).join(", ");
+  const conditions = (s: Seen) => [s.vpnOff && "VPN off", s.paused && "other downloads paused", s.crowded && "other tests ran on this server, so it may read low", s.hidden && "their page was in the background, so it may read low", s.shared && "all on one connection, so it may read low", s.mobile && "on mobile data"].filter(Boolean).join(", ");
 </script>
 
 <div bind:this={box} tabindex="-1">

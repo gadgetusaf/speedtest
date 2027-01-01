@@ -28,7 +28,7 @@ const FAST = `{
     static OPEN = 1; readyState = 0;
     constructor() { window.setTimeout(() => { this.readyState = 1; this.onopen?.(); }, 20); }
     send() { window.setTimeout(() => this.readyState === 1 && this.onmessage?.({}), 10); }
-    close() { this.readyState = 3; this.onclose?.(); }
+    close() { this.readyState = 3; this.onclose?.({ code: 1006 }); }
   };
 }`;
 const enough = (p: Page) => p.until((s) => /That's enough here/.test(document.querySelector(s)!.textContent!), WALK);
@@ -142,3 +142,12 @@ test("the shortcut is offered only if the owner has one", async () => {
     if (process.env.SHOTS) await p.screenshot(`${process.env.SHOTS}/walked.png`);
   }, offers);
 });
+
+test("a site that ends the walk's connection on purpose isn't bad Wi-Fi", () => on({ before: FAST.replace("constructor() {", "constructor() { window.__ws = this;") }, async (p) => {
+  await p.click(START, WALK);
+  await enough(p);
+  await p.eval(() => { const w = (window as any).__ws; w.readyState = 3; w.onclose({ code: 1008 }); });
+  await said(p, /ended the connection on purpose/);
+  await said(p, /Walk again/);
+  assert.match(await p.text(`${WALK} tbody`), /By the router\s+Steady/);
+}));

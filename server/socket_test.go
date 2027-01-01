@@ -127,3 +127,30 @@ func TestSocketRejectsBadFrames(t *testing.T) {
 		t.Errorf("counted %d bytes", got)
 	}
 }
+
+// They count as no data, so no limit would ever stop them.
+func TestSocketEndsAfterManyEmptyFrames(t *testing.T) {
+	read := func(frames ...[]byte) (data, empty int, goodbye bool) {
+		in := append(bytes.Join(frames, nil), masked(opClose, nil)...)
+		goodbye = readFrames(bufio.NewReader(bytes.NewReader(in)), io.Discard, func(n int) {
+			if data += n; n == 0 {
+				empty++
+			}
+		})
+		return
+	}
+	none := masked(opBinary, nil)
+	if _, n, goodbye := read(bytes.Repeat(none, 5*maxEmpty)); n != maxEmpty || goodbye {
+		t.Errorf("read %d empty frames", n)
+	}
+	if _, _, goodbye := read(bytes.Repeat(none, maxEmpty)); !goodbye {
+		t.Error("a few are no harm")
+	}
+	// A message may end with an empty frame, as often as there are messages.
+	part := masked(opBinary, []byte("data"))
+	part[0] &^= 0x80
+	last := masked(0, nil)
+	if data, n, goodbye := read(bytes.Repeat(append(part, last...), 3*maxEmpty)); data != 12*maxEmpty || n != 3*maxEmpty || !goodbye {
+		t.Errorf("messages in two frames: %d bytes and %d empty ones", data, n)
+	}
+}

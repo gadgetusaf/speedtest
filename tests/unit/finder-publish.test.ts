@@ -1,7 +1,7 @@
 // Publishing the finder, with a pretended GitHub that has trouble.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -93,6 +93,71 @@ test("the finder's image is started before it is published, and must keep runnin
   const publish = job("finder-publish");
   assert.ok(publish.indexOf("scripts/finder-image.sh") > 0 && publish.indexOf("scripts/finder-image.sh") < publish.indexOf("push: true"));
   assert.match(publish, /-finder:\{1\}', github\.repository, github\.sha\)/, "and has a version to go back to");
+});
+
+/** The check of install and uninstall, with everything that would change a computer pretended. */
+function uninstalls(system: string, left: string) {
+  const dir = mkdtempSync(join(tmpdir(), "install-"));
+  for (const d of ["bin", "scripts", "server"]) mkdirSync(join(dir, d));
+  const script = join(dir, "scripts/finder-install.sh");
+  copyFileSync(fileURLToPath(new URL("scripts/finder-install.sh", root)), script);
+  const finder = `#!/bin/sh
+case $1 in
+install) rm -f "$HOME/.config/speedtest-finder/alert.json"; echo "It is running. Keeping the options from before: '-site=https://example.com/?a=1&b=%20'" ;;
+uninstall) touch "$HOME/removed" ;;
+report) echo "Watched for 1 min. No outages" ;;
+esac
+`;
+  const programs: Record<string, string> = {
+    uname: `echo ${system}`,
+    go: `cat >"$3" <<'END'\n${finder}END\nchmod +x "$3"`,
+    sudo: 'exec "$@"',
+    journalctl: "echo Outage alerts are on",
+    powershell: "echo LOCAL SERVICE",
+    pgrep: `if [ -e "$HOME/removed" ]; then ${left ? "echo 123" : "exit 1"}; else echo 123; fi`,
+    tasklist: `echo "explorer.exe 7"; echo "${left}"`,
+    pkill: "", sleep: "",
+  };
+  for (const [name, does] of Object.entries(programs)) {
+    writeFileSync(join(dir, "bin", name), `#!/bin/sh\n${does}\n`);
+    chmodSync(join(dir, "bin", name), 0o755);
+  }
+  const run = spawnSync("sh", [script], { env: { PATH: `${join(dir, "bin")}:${process.env.PATH}`, HOME: dir, CI: "1" }, encoding: "utf8" });
+  return { status: run.status, said: run.stdout + run.stderr };
+}
+
+test("a finder that still runs after uninstall isn't published, on any system", () => {
+  for (const system of ["Linux", "Darwin", "MINGW64_NT-10.0"]) {
+    const good = uninstalls(system, "");
+    assert.equal(good.status, 0, `${system}: ${good.said}`);
+    const bad = uninstalls(system, "speedtest-finder.exe 123");
+    assert.equal(bad.status, 1, system);
+    assert.match(bad.said, /it still runs after uninstall: .*123/, system);
+  }
+});
+
+test("a weekly build gets its commit's tag if there is none, and no tag is ever moved", () => {
+  const tag = (inspect: string) => {
+    const dir = mkdtempSync(join(tmpdir(), "tag-"));
+    writeFileSync(join(dir, "docker"), `#!/bin/sh\necho "$*" >>"${dir}/calls"\ncase "$3" in inspect) ${inspect} ;; esac\n`);
+    chmodSync(join(dir, "docker"), 0o755);
+    const script = fileURLToPath(new URL("scripts/image-tag.sh", root));
+    const run = spawnSync("sh", [script, "ghcr.io/me/it", "abc", "sha256:1"], { env: { PATH: `${dir}:${process.env.PATH}`, WAIT: "0" }, encoding: "utf8" });
+    const calls = readFileSync(join(dir, "calls"), "utf8").trim().split("\n");
+    return { status: run.status, looked: calls.filter((c) => c.includes(" inspect ")).length, made: calls.filter((c) => c.includes(" create ")) };
+  };
+  const made = ["buildx imagetools create -t ghcr.io/me/it:abc ghcr.io/me/it@sha256:1"];
+  assert.deepEqual(tag('echo "ERROR: $4: not found" >&2; exit 1'), { status: 0, looked: 1, made });
+  assert.deepEqual(tag("echo Name: $4"), { status: 0, looked: 1, made: [] });
+  for (const trouble of ["unexpected status from HEAD request: 503 Service Unavailable", "failed to fetch token: 404 Not Found", "dial tcp: lookup ghcr.io: host not found"]) {
+    assert.deepEqual(tag(`echo "ERROR: ${trouble}" >&2; exit 1`), { status: 1, looked: 3, made: [] }, trouble);
+  }
+  for (const [name, image] of [["image", ""], ["finder-publish", "-finder"]] as const) {
+    const [before, after] = job(name).split("scripts/image-tag.sh ");
+    assert.ok(after!.startsWith(`"ghcr.io/\${{ github.repository }}${image}" "$GITHUB_SHA" "\${{ steps.publish.outputs.digest }}"`), name);
+    assert.ok(before!.includes("id: publish\n") && before!.lastIndexOf("push: true") > before!.indexOf("id: publish\n"), name);
+    assert.match(before!.slice(before!.lastIndexOf("- name:")), /if: github\.event_name == 'schedule'/, name);
+  }
 });
 
 test("the image is tried with the options that the README gives", () => {

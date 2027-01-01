@@ -386,3 +386,99 @@ func TestAWrongClockDeletesNothingAtOnce(t *testing.T) {
 		}
 	}
 }
+
+// The first start must not stamp the totals with the wrong time, or the second finds nothing odd.
+func TestAWrongClockStaysOddOverRestarts(t *testing.T) {
+	stopped := make(chan struct{})
+	close(stopped)
+	for name, years := range map[string]int{"ahead": 3, "behind": -50} {
+		dir := t.TempDir()
+		now := time.Now()
+		lastUsed(t, dir, now.AddDate(-years, 0, 0)) // as an older server left it
+		for start := range 3 {
+			if c := checkClock(dir, now); !c.odd(now) {
+				t.Fatalf("%s: start %d finds nothing odd", name, start+1)
+			}
+			g := newRegistry(Limits{})
+			if err := g.restore(dir, now); err != nil {
+				t.Fatal(err)
+			}
+			g.keepTotals(dir, time.Hour, stopped)
+		}
+		// Each start runs for 15 minutes. What was promised to be deleted goes after an hour of them.
+		starts := 0
+		for ; starts < 10 && checkClock(dir, now).odd(now); starts++ {
+			g := newRegistry(Limits{})
+			g.restore(dir, now)
+			now = now.Add(15 * time.Minute)
+			writeWhole(filepath.Join(dir, totalsName), g.allTotals(now))
+		}
+		if starts != 4 {
+			t.Errorf("%s: waited for %d starts of 15 minutes, want 4", name, starts)
+		}
+	}
+}
+
+func TestAClockThatIsRightAgain(t *testing.T) {
+	dir, now := t.TempDir(), time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	save := func(at time.Time) {
+		g := newRegistry(Limits{})
+		if err := g.restore(dir, at); err != nil {
+			t.Fatal(err)
+		}
+		writeWhole(filepath.Join(dir, totalsName), g.allTotals(at.Add(50*time.Minute)))
+	}
+	save(now)
+	wrong := now.AddDate(1, 0, 0)
+	save(wrong)
+	if c := checkClock(dir, now.Add(time.Hour)); c.odd(now.Add(time.Hour)) || c.waited != 0 {
+		t.Errorf("right again: %+v", c)
+	}
+	save(now.Add(time.Hour))
+	if c := checkClock(dir, wrong); !c.odd(wrong.Add(59 * time.Minute)) {
+		t.Error("wrong once more, and the time before counts against it")
+	}
+}
+
+func TestTheDayGoesOnAfterAWrongClock(t *testing.T) {
+	noon := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	for name, wrong := range map[string]time.Time{"behind": noon.AddDate(0, -2, 0), "a day ahead": noon.AddDate(0, 0, 1), "years ahead": noon.AddDate(3, 0, 0)} {
+		dir := t.TempDir()
+		start := func(at time.Time) *registry {
+			g := newRegistry(Limits{DailyBytes: 1000})
+			if err := g.restore(dir, at); err != nil {
+				t.Fatal(err)
+			}
+			return g
+		}
+		save := func(g *registry, at time.Time) { writeWhole(filepath.Join(dir, totalsName), g.allTotals(at)) }
+		g := start(noon)
+		g.sent.Add(700)
+		g.started.Add(2)
+		save(g, noon)
+		for range 2 { // and another restart before the clock is right
+			g = start(wrong)
+			if got := g.totals(wrong); got.today > 50 {
+				t.Errorf("%s: the other day has %+v", name, got)
+			}
+			g.sent.Add(50)
+			save(g, wrong.Add(time.Minute))
+		}
+		right := noon.Add(5 * time.Minute)
+		if got := g.totals(right); got.today != 800 || got.startedToday != 2 {
+			t.Errorf("%s, once it was set right: %+v", name, got)
+		}
+		if got := start(right).totals(right); got.today != 800 || got.startedToday != 2 {
+			t.Errorf("%s, once it was right at a start: %+v", name, got)
+		}
+		// A new day is a new one, and an old one isn't kept forever.
+		next := noon.AddDate(0, 0, 2)
+		g = start(next)
+		if got := g.totals(next); got.today != 0 {
+			t.Errorf("%s: a new day began with %+v", name, got)
+		}
+		if all := g.allTotals(next.Add(2 * time.Hour)); all.Other.Day != "" {
+			t.Errorf("%s: still keeps %+v", name, all.Other)
+		}
+	}
+}

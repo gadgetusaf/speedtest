@@ -15,6 +15,7 @@
     entries: Entry[];
     crowded: Crowded;
     unsure?: Unsure;
+    mobile?: Crowded;
     plan: Plan;
     /** Another test is running or being repeated. */
     busy: boolean;
@@ -29,7 +30,7 @@
     keep: (k: KeptCheck) => void;
     report: (s: State) => void;
   }
-  let { entries, crowded, unsure = SURE, plan, busy, message, run, allowed, stop, keep, report }: Props = $props();
+  let { entries, crowded, unsure = SURE, mobile, plan, busy, message, run, allowed, stop, keep, report }: Props = $props();
 
   let check = $state.raw(read());
   let spot = $state<"near" | "far" | null>(null);
@@ -62,7 +63,7 @@
   const results = (ats: number[]) => ats.flatMap((at) => entries.find((e) => e.at === at)?.result ?? []);
   const near = $derived(results(check.near));
   const far = $derived(results(check.far));
-  const verdict = $derived(spot ? null : wifiVerdict(near, far, check, plan, [...check.near, ...check.far].some((at) => crowded.has(at)), doubtOf([...check.near, ...check.far], unsure)));
+  const verdict = $derived(spot ? null : wifiVerdict(near, far, check, plan, [...check.near, ...check.far].some((at) => crowded.has(at)), doubtOf([...check.near, ...check.far], unsure, mobile)));
   const last = $derived(entries[0]?.result);
   /** The spot that is being tested, or comes next. */
   const step = $derived(spot ?? (near.length < EACH ? "near" : far.length < EACH ? "far" : null));
@@ -131,7 +132,7 @@
       const usual = (key: "download" | "upload") => median(near.map((r) => r[key]));
       // Over a single connection it may have read too low.
       const sure = !doubtOf(check.near, unsure).shared;
-      keep({ at: Math.max(...check.near, ...check.far), cable: check.cable, kind: kindOf(verdict), headline: verdict.headline, ...(sure && { near: { download: usual("download"), upload: usual("upload") } }) });
+      keep({ at: Math.max(...check.near, ...check.far), cable: check.cable, kind: kindOf(verdict), headline: verdict.headline, tests: [...check.near, ...check.far], ...(sure && { near: { download: usual("download"), upload: usual("upload") } }) });
     }
     // The results above appear and push this down, which Safari doesn't make up for.
     await tick();

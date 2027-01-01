@@ -37,9 +37,9 @@ test("a backup marks only busy tests that are in it", () => {
   assert.deepEqual(file.crowded.toSorted(), [1, 3]);
 });
 
-test("a backup of an open drop monitor session doesn't carry the unfinished dropout", () => {
+test("a backup of an open drop monitor session carries the unfinished dropout as far as it was seen", () => {
   const r = read(saved({ watches: [watch(5, { since: 50 })] }));
-  assert.deepEqual(r.watches, [watch(5)]);
+  assert.deepEqual(r.watches, [watch(5, { drops: [{ kind: "dropout", start: 50, end: 105 }] })]);
 });
 
 test("the fullest history, with the longest names, is within the size limit for files", () => {

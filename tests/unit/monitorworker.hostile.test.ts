@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cleanWatches, packWatches, type Watch } from "../../web/drops.ts";
+import { cleanWatches, cutOff, packWatches, type Watch } from "../../web/drops.ts";
 import type { FromMonitor, ToMonitor } from "../../web/monitor.worker.ts";
 
 // The real worker in a made-up world: its clock, timers, network and page are all
@@ -26,6 +26,8 @@ interface Sock {
 }
 interface Said { at: number; m: FromMonitor }
 
+// Asking why a connection was refused. Nothing here may reach a real network.
+globalThis.fetch = () => Promise.reject(new TypeError("no network"));
 let copies = 0;
 
 class World {
@@ -593,8 +595,7 @@ test("random networks: from report to report the watch only grows, and never cou
 });
 test("random networks: every report survives being saved and read back unchanged", async () => {
   for (const { seed, said } of await weather()) for (const { at, m: { watch } } of said) {
-    const { since: _, ...rest } = watch;
-    assert.deepEqual(cleanWatches(JSON.parse(JSON.stringify(packWatches([watch])))), [rest], `seed ${seed} at ${at}`);
+    assert.deepEqual(cleanWatches(JSON.parse(JSON.stringify(packWatches([watch])))), [cutOff(watch)], `seed ${seed} at ${at}`);
   }
 });
 test("random networks: the server never sees more than its limits allow", async () => {

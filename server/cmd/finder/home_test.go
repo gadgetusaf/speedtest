@@ -19,6 +19,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -307,6 +308,106 @@ func TestTheLine(t *testing.T) {
 	}
 	if w := ask4(h, "GET", "/"+testKey+"/api/line/x"); w.Code != 404 {
 		t.Error(w.Code)
+	}
+}
+
+func TestTheHourGoesOnInANewFinder(t *testing.T) {
+	now := time.Now()
+	ago := func(d time.Duration, asked bool) speedTest { return speedTest{At: at(now.Add(-d)), Asked: asked} }
+	got := lately([]speedTest{ago(2*time.Hour, true), ago(50*time.Minute, true), ago(40*time.Minute, false), ago(time.Minute, true), ago(-time.Hour, true)}, now)
+	if len(got) != 2 {
+		t.Errorf("%v", got)
+	}
+}
+
+// Each "finder home" opens a page with a server of its own.
+func TestTheLimitsLastOverSeveralOpenings(t *testing.T) {
+	first, now := atHomeServer(t), time.Now()
+	k := &homeKeeper{port: 7575, site: "https://speed.example", t: first.t}
+	for range lineHourly {
+		first.lineNow(t, now)
+	}
+	second := k.server(testKey, testPage)
+	if _, no := second.beginLine(now); no == nil || no.Reason != "hourly" {
+		t.Errorf("the line: %+v", no)
+	}
+	if !second.t.b.turn.TryLock() {
+		t.Fatal("it holds the place")
+	}
+	second.t.b.turn.Unlock()
+	if _, no := second.beginLine(now.Add(time.Hour)); no != nil {
+		t.Errorf("an hour later: %+v", no)
+	}
+	second.jobs.Wait()
+
+	for range homeHourly {
+		second.t.phones = append(second.t.phones, now)
+	}
+	third := k.server(testKey, testPage)
+	if _, no := third.begin(now); no == nil || no.Reason != "hourly" {
+		t.Errorf("phones: %+v", no)
+	}
+	if !third.t.b.turn.TryLock() {
+		t.Error("it holds the place")
+	}
+}
+
+// What the router counts during the phone's test doesn't tell what the home does, so what was
+// known just before is what the line's test goes by.
+func TestTheHomeWasBusyBeforeThePhone(t *testing.T) {
+	for _, c := range []struct {
+		name          string
+		mbps          float64       // in use before the phone's test, of 200
+		wait          time.Duration // from its end to the line's
+		after         float64       // in use in that time; the counter is silent if negative
+		busy, unknown bool
+	}{
+		{name: "busy", mbps: 100, after: -1, busy: true},
+		{name: "quiet", mbps: 1, after: -1},
+		{name: "busy a while ago", mbps: 100, wait: 2 * time.Minute, after: -1},
+		{name: "not known before", mbps: 100, after: -1, unknown: true},
+		{name: "busy, then quiet", mbps: 100, wait: 45 * time.Second, after: 1},
+		{name: "quiet, then busy", mbps: 1, wait: 45 * time.Second, after: 100, busy: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h := atHomeServer(t)
+				h.t.b.past.add(speedTest{At: at(clock()), Down: 200, Up: 200, Counter: "ok"})
+				m := &meter{b: h.t.b}
+				h.t.b.meter = m
+				n := uint64(1)
+				pass := func(long time.Duration, mbps float64) {
+					for range long / pollEvery {
+						time.Sleep(pollEvery)
+						if n += uint64(max(mbps, 0) * 125_000 * pollEvery.Seconds()); mbps >= 0 {
+							m.take(reading{at: clock(), down: n, up: n, wide: true})
+						}
+					}
+				}
+				if !c.unknown {
+					pass(time.Minute, c.mbps)
+				}
+				id, no := h.begin(time.Now())
+				if no != nil {
+					t.Fatal(no)
+				}
+				for range 7 { // 28 seconds
+					time.Sleep(4 * time.Second)
+					ask4(h, "GET", "/"+testKey+"/api/test/"+id)
+				}
+				if w := ask4(h, "DELETE", "/"+testKey+"/api/test/"+id); w.Code != 204 {
+					t.Fatal(w.Code)
+				}
+				if c.after < 0 {
+					time.Sleep(c.wait)
+				} else {
+					pass(c.wait, c.after)
+				}
+				if s := h.lineNow(t, time.Now()); s.State != "done" || s.Busy != c.busy {
+					t.Errorf("%+v, want busy %t", s, c.busy)
+				}
+			})
+		})
 	}
 }
 
