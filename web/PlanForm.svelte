@@ -1,6 +1,7 @@
 <script lang="ts">
   import { cleanPlan, DIRECTIONS, type Plan } from "./plan.ts";
   import { speed } from "./format.ts";
+  import Words from "./Words.svelte";
 
   let { plan, onchange }: { plan: Plan; onchange: (p: Plan) => void } = $props();
 
@@ -20,7 +21,7 @@
 </script>
 
 <details>
-  <summary>{set.length ? `Your plan: ${set.join(", ")}` : "Compare with the plan you pay for"}</summary>
+  <summary><Words text={set.length ? `Your plan: ${set.join(", ")}` : "Compare with the plan you pay for"} /></summary>
   <div class="row">
     {#each DIRECTIONS as key (key)}
       <label>{NAMES[key]}, Mbps
@@ -29,7 +30,7 @@
       </label>
     {/each}
   </div>
-  <p id="plan-wrong" class="wrong" role="alert">{bad.download || bad.upload ? "Enter a speed from 0.01 to 1,000,000 Mbps, or leave it empty." : ""}</p>
+  <p id="plan-wrong" class="wrong" role="alert"><Words text={bad.download || bad.upload ? "Enter a speed from 0.01 to 1,000,000 Mbps, or leave it empty." : ""} /></p>
   <p>Your bill or your provider's site has these. A plan of 1 Gbps is 1,000 Mbps. They're saved only in this browser.</p>
   <p>Above about 500 Mbps, your Wi-Fi or this site's server may be the limit, not your plan.</p>
 </details>

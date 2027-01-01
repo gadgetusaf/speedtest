@@ -9,6 +9,8 @@
   import { type Entry, MAX_NAME, tidyName } from "./record.ts";
   import { testGB, upTo } from "./repeat.ts";
   import type { State } from "./tools.ts";
+  import { held, once } from "./twice.ts";
+  import Words from "./Words.svelte";
   import { type Check, doubtOf, type KeptCheck, kindOf, EACH, handover, isOld, loadCheck, nearName, NEW_CHECK, roomName, saveCheck, wifiVerdict } from "./wifi.ts";
 
   interface Props {
@@ -167,7 +169,7 @@
 <svelte:document onvisibilitychange={() => !document.hidden && look()} />
 
 <p class="note">
-  Is it your Wi-Fi or your provider? Test the same device in two spots to find out. Each spot takes {EACH} tests, about a minute.{last ? ` At your last speeds, all of it uses ${upTo(testGB(last) * EACH * 2)}.` : ""}
+  Is it your Wi-Fi or your provider? Test the same device in two spots to find out. Each spot takes {EACH} tests, about a minute. <Words text={last ? `At your last speeds, all of it uses ${upTo(testGB(last) * EACH * 2)}.` : ""} />
 </p>
 <ol>
   <li class={{ now: step === "near", done: step !== "near" && near.length >= EACH }} aria-current={step === "near" ? "step" : undefined}>
@@ -192,19 +194,19 @@
 {#snippet action(where: "near" | "far", rs: Result[])}
   <div class="row">
     <!-- One button for both, so that it keeps the focus. -->
-    <button class={["quiet", { go: !spot && step === where }]} disabled={spot !== where && (busy || spot !== null || (where === "far" && near.length < EACH))} onclick={() => (spot === where ? stop() : measure(where))}>{spot === where ? "Stop" : label(where, rs.length)}</button>
+    <button class={["quiet", { go: !spot && step === where }]} disabled={spot !== where && (busy || spot !== null || (where === "far" && near.length < EACH))} onclick={once(() => (spot === where ? stop() : measure(where)))} onkeydown={held}><Words text={spot === where ? "Stop" : label(where, rs.length)} /></button>
     {#if spot === where}<span class="parts" aria-hidden="true">{#each { length: EACH }, i}<i class={{ done: i < done, at: i === done }}></i>{/each}</span>{/if}
     <span class="note" role="status">
-      {#if spot === where}Testing, {done + 1} of {EACH}. Stay where you are.
-      {:else if failed?.where === where}{failed.why}
-      {:else if late && where === "near"}The tests here are over an hour old, and the network may have changed since. Start here again.
-      {:else if rs.length >= EACH}Done.{/if}
+      <Words text={spot === where ? `Testing, ${done + 1} of ${EACH}. Stay where you are.`
+        : failed?.where === where ? failed.why
+        : late && where === "near" ? "The tests here are over an hour old, and the network may have changed since. Start here again."
+        : rs.length >= EACH ? "Done." : ""} />
     </span>
   </div>
   {#if spot !== where && rs.length >= EACH}
     <dl>
       {#each got(rs) as g (g.key)}
-        <div><dt>{g.name}</dt><dd><svg class={g.key} viewBox="0 0 100 1" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0H{g.share.toFixed(1)}V1H0z" /></svg><span>{g.text}</span></dd></div>
+        <div><dt>{g.name}</dt><dd><svg class={g.key} viewBox="0 0 100 1" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0H{g.share.toFixed(1)}V1H0z" /></svg><span><Words text={g.text} /></span></dd></div>
       {/each}
     </dl>
   {/if}
@@ -212,7 +214,7 @@
 <div role="status" bind:this={outcome}>
   {#if verdict}
     <div class={["verdict", TINT[kindOf(verdict)]]}>
-      <h3>{verdict.headline}</h3>
+      <h3><Words text={verdict.headline} /></h3>
       {#each verdict.notes as n (n)}<p>{n}</p>{/each}
     </div>
   {/if}

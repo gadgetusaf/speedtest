@@ -1,6 +1,7 @@
 <script lang="ts">
   import { type DataUse, LIMITS, startOn, useText } from "./data.ts";
   import { gb } from "./repeat.ts";
+  import Words from "./Words.svelte";
 
   let { data, each, onchange }: { data: DataUse; /** GB of the next test, if known. */ each: number | null; onchange: (d: DataUse) => void } = $props();
 
@@ -34,7 +35,7 @@
 </script>
 
 <details>
-  <summary>{summary}</summary>
+  <summary><Words text={summary} /></summary>
   {#if data.limit > 0}
     <!-- The line above says it in words. -->
     <div class={["bar", { full: share === 1 }]} aria-hidden="true"><i style:width={`${share * 100}%`}></i></div>
@@ -60,13 +61,13 @@
   </div>
   {#if other}
     <p id="data-says" class="says" role="alert">
-      {wrong ? `Enter an amount up to ${MOST.toLocaleString("en-US")} GB. ${data.limit ? `Your limit is still ${gb(data.limit)}.` : "There's no limit yet."}` : data.limit ? "" : "There's no limit until you enter an amount."}
+      <Words text={wrong ? `Enter an amount up to ${MOST.toLocaleString("en-US")} GB. ${data.limit ? `Your limit is still ${gb(data.limit)}.` : "There's no limit yet."}` : data.limit ? "" : "There's no limit until you enter an amount."} />
     </p>
   {/if}
   {#if wrongDay}
-    <p id="data-day" class="says" role="alert">The day can be from 1 to 28, as every month has those. It's still {data.day}.</p>
+    <p id="data-day" class="says" role="alert"><Words text={`The day can be from 1 to 28, as every month has those. It's still ${data.day}.`} /></p>
   {/if}
-  <p>An estimate, for tests in this browser only. It can't tell mobile data from Wi-Fi, so it counts both.{data.before ? ` The month before: ${gb(data.before)}.` : ""}</p>
+  <p>An estimate, for tests in this browser only. It can't tell mobile data from Wi-Fi, so it counts both. <Words text={data.before ? `The month before: ${gb(data.before)}.` : ""} /></p>
 </details>
 
 <style>

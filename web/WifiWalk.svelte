@@ -10,6 +10,8 @@
   import { detailText, type Signal, signalText, signalVerdict } from "./signal.ts";
   import { site } from "./site.ts";
   import type { State } from "./tools.ts";
+  import { held, once } from "./twice.ts";
+  import Words from "./Words.svelte";
   import { answer, checked, ENOUGH, enter, EVERY, GAP, gapText, type KeptWalk, measured, NEW_WALK, packWalk, repliesText, type Room, rooms, unpackWalk, type Walk, WALK_KEY, walkVerdict } from "./walk.ts";
   import { handover } from "./wifi.ts";
 
@@ -421,15 +423,15 @@
 </p>
 {/if}
 <div class="row">
-  <button class={["quiet", { go: on ? enough.size > 1 : !found }]} onclick={() => (on ? stop() : away ? resume(read()) : start())}>{on ? "Finish" : away ? "Go on here" : found ? "Walk again" : "I'm beside the router, start"}</button>
+  <button class={["quiet", { go: on ? enough.size > 1 : !found }]} onclick={once(() => (on ? stop() : away ? resume(read()) : start()))} onkeydown={held}><Words text={on ? "Finish" : away ? "Go on here" : found ? "Walk again" : "I'm beside the router, start"} /></button>
   <label class="check"><input type="checkbox" bind:checked={sound} onchange={() => sound && speaker()} /> Tick at each reply</label>
 </div>
-{#if away}<p>A walk is under way in another tab, now in “{here}”.</p>{/if}
+{#if away}<p><Words text={`A walk is under way in another tab, now in “${here}”.`} /></p>{/if}
 {#if site.shortcut}<p class="note">Browsers can't see the Wi-Fi signal, but a shortcut on an iPhone or iPad can. <a href={site.shortcut} target="_blank" rel="noopener">Get the shortcut</a>, then run it in each room. It opens this page and adds the signal to the room you're in.</p>{/if}
 <!-- Always here, so that screen readers hear what appears in it. -->
 <div role="status">
-  {#if problem}<p>{problem}</p>{/if}
-  {#if said}<p>{said}</p>{/if}
+  {#if problem}<p><Words text={problem} /></p>{/if}
+  {#if said}<p><Words text={said} /></p>{/if}
   {#if alone}
     <div class="verdict">
       <h3>{alone.headline}</h3>
@@ -445,11 +447,11 @@
 </div>
 
 <div class={{ live: on }}>
-  <p class="here" role="status">{#if on}Now: {here}. {left ? "Stay here for now." : "That's enough here. Go on to the next room, or visit the worst one again."}{/if}</p>
+  <p class="here" role="status"><Words text={on ? `Now: ${here}. ${left ? "Stay here for now." : "That's enough here. Go on to the next room, or visit the worst one again."}` : ""} /></p>
   {#if on}
     <svg class="stay" viewBox="0 0 100 1" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0H{Math.max(0, 100 - (left * 100_000) / ENOUGH)}V1H0z" /></svg>
-    {#if left}<p class="note">{left} more {left === 1 ? "second" : "seconds"}.</p>{/if}
-    <p class={["now", { bad: waited >= GAP }]}>{status}</p>
+    {#if left}<p class="note"><Words text={`${left} more ${left === 1 ? "second" : "seconds"}.`} /></p>{/if}
+    <p class={["now", { bad: waited >= GAP }]}><Words text={status} /></p>
     <svg class="replies" viewBox="0 0 {BARS * 5} 40" preserveAspectRatio="none" aria-hidden="true">
       {#each recent as v, i (i)}
         <rect class={{ bad: v >= GAP }} x={(BARS - recent.length + i) * 5} width="4" y={40 - Math.min(40, 3 + v / 25)} height={Math.min(40, 3 + v / 25)} />

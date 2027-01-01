@@ -8,6 +8,8 @@
   import { type Found, realOutages } from "./finder.ts";
   import { monitorNews, type State } from "./tools.ts";
   import type { FromMonitor, ToMonitor } from "./monitor.worker.ts";
+  import { held, once } from "./twice.ts";
+  import Words from "./Words.svelte";
   import Watched from "./Watched.svelte";
 
   interface Props {
@@ -176,19 +178,15 @@
 <svelte:document onvisibilitychange={() => { if (document.hidden) save(); }} />
 
 <p class="note">
-  {#if worker}
-    {awake ? "Keep this page open and in view, and the screen stays on." : "Keep this page open and your device awake."}
-    It stops {live && shown ? `at ${brief(shown.start + HOURS * 3_600_000)}` : `after ${HOURS} hours`}.
-  {:else}
-    Catches dropouts and lag that a speed test misses. It checks every 2 seconds, uses very little data and stops after {HOURS} hours. Keep this page open and your device awake.
-  {/if}
+  <Words text={worker ? `${awake ? "Keep this page open and in view, and the screen stays on." : "Keep this page open and your device awake."} It stops ${live && shown ? `at ${brief(shown.start + HOURS * 3_600_000)}` : `after ${HOURS} hours`}.`
+    : `Catches dropouts and lag that a speed test misses. It checks every 2 seconds, uses very little data and stops after ${HOURS} hours. Keep this page open and your device awake.`} />
 </p>
 <div class="row">
-  <button class="quiet" bind:this={button} onclick={() => (worker ? stop() : start())}>{worker ? "Stop watching" : "Start watching"}</button>
+  <button class="quiet" bind:this={button} onclick={once(() => (worker ? stop() : start()))} onkeydown={held}><Words text={worker ? "Stop watching" : "Start watching"} /></button>
   <span class="state">
     {#if worker}<i class={{ dot: true, down: since !== undefined, idle: paused || waking || restarting || mute }}></i>{/if}
-    <span role="status">{status || (gone && !shown ? "Monitor history deleted." : "")}</span>
-    {#if since !== undefined && shown}<span class="note">{lasted(shown.end - since)} so far</span>{/if}
+    <span role="status"><Words text={status || (gone && !shown ? "Monitor history deleted." : "")} /></span>
+    {#if since !== undefined && shown}<span class="note"><Words text={`${lasted(shown.end - since)} so far`} /></span>{/if}
   </span>
   {#if gone && !shown}<button class="quiet" bind:this={undoButton} onclick={undo}>Undo</button>{/if}
 </div>
@@ -196,22 +194,22 @@
   <div class="row">
     <!-- Never off, only faded, so that a pause doesn't take the keyboard's place away. -->
     <button class="quiet froze" aria-disabled={deaf} onclick={() => { if (!deaf) tell("froze"); }}>It just froze</button>
-    <span class={{ answer: live && frozen !== "" }} role="status">{live ? frozen : ""}</span>
+    <span class={{ answer: live && frozen !== "" }} role="status"><Words text={live ? frozen : ""} /></span>
   </div>
   <p class="note">Press it when a call or game freezes, on this device or another one here. Losses between two checks are missed, and trouble at this site looks the same as trouble at home.</p>
 {/if}
 
 {#if shown}
-  {#if !live}<h3>Last session, {dateTime(shown.start)}</h3>{/if}
+  {#if !live}<h3><Words text={`Last session, ${dateTime(shown.start)}`} /></h3>{/if}
   <Watched watch={shown} {since} {live} {outages} bind:all />
   <p class="note">A dropout can also be this site's server or its proxy restarting. If other sites kept working at that time, it wasn't your connection.</p>
   <div class="row">
-    {#if shown.drops.length > 8}<button class="quiet" onclick={() => (all = !all)}>{all ? "Show latest 8" : `Show all ${shown.drops.length}`}</button>{/if}
+    {#if shown.drops.length > 8}<button class="quiet" onclick={() => (all = !all)}><Words text={all ? "Show latest 8" : `Show all ${shown.drops.length}`} /></button>{/if}
     {#if !worker}<button class="quiet" onclick={clear}>Delete monitor history</button>{/if}
   </div>
   {#if watches.length > 1}
     <details>
-      <summary>Earlier sessions ({watches.length - 1})</summary>
+      <summary><Words text={`Earlier sessions (${watches.length - 1})`} /></summary>
       <ul>
         {#each watches.slice(1) as w (w.start)}
           <li>

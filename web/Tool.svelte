@@ -2,6 +2,7 @@
   import type { Snippet } from "svelte";
   import { ICONS } from "./icons.ts";
   import { type State, TOOLS, type Tool } from "./tools.ts";
+  import Words from "./Words.svelte";
 
   interface Props {
     id: Tool;
@@ -21,9 +22,9 @@
     <summary onclick={() => onchoose(!open)}>
       <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d={ICONS[id]} /></svg>
       <h2 {id}>{TOOLS[id]}</h2>
-      {#if state.on}<span class="on"><i></i>{state.on}</span>{/if}
+      {#if state.on}<span class="on"><i></i><Words text={state.on} /></span>{/if}
       <svg class="arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" /></svg>
-      <span class="news">{state.news ?? ""}</span>
+      <span class="news"><Words text={state.news ?? ""} /></span>
     </summary>
     <div class="body">{@render children()}</div>
   </details>

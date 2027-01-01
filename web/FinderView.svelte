@@ -2,6 +2,7 @@
   import { lasted } from "./drops.ts";
   import { covered, detailText, faultText, type Found, foundText, keptText, namesText, placeText, realOutages, type Side, SIDES, sideOf, since, testNote, testsText, troubles, troubleText, useText } from "./finder.ts";
   import { dateTime, ms, speed } from "./format.ts";
+  import Words from "./Words.svelte";
 
   // What the problem finder found: here for its own file, and for each of "My homes".
   interface Props {
@@ -63,13 +64,13 @@
   <svg class="mark" width="10" height="26" viewBox="0 0 10 26" aria-hidden="true"><rect class={side} width="10" y={SPOT[side].y} height={SPOT[side].height} rx="1.5" /></svg>
 {/snippet}
 
-<p class="found">{foundText(shown)}</p>
+<p class="found"><Words text={foundText(shown)} /></p>
 {#if shown.hours.length && sides.length > 1}
   <ul class="sides" aria-label="Time lost, by where the problem was">
-    {#each sides as s (s.side)}<li><span>{@render mark(s.side)}{s.name}</span><b>{lasted(s.ms)}</b><span>{s.n} {s.n === 1 ? "outage" : "outages"}</span></li>{/each}
+    {#each sides as s (s.side)}<li><span>{@render mark(s.side)}{s.name}</span><b><Words text={lasted(s.ms)} /></b><span><Words text={`${s.n} ${s.n === 1 ? "outage" : "outages"}`} /></span></li>{/each}
   </ul>
 {/if}
-{#if missing}<p class="note">{missing}</p>{/if}
+{#if missing}<p class="note"><Words text={missing} /></p>{/if}
 {#if shown.hours.length}
   <div class="plot" bind:clientWidth={width}>
     <svg {width} height={LANE * rows + 20} role="img" aria-label="Timeline of outages{lanes.length ? ", lost pings and slow pings" : ""} by where the problem was. The lists below have each one.">
@@ -106,7 +107,7 @@
       {/each}
     </tbody>
   </table></div>
-  {#if events.length > FIRST}<button class="quiet" onclick={() => (all = !all)}>{all ? `Show latest ${FIRST}` : `Show all ${events.length}`}</button>{/if}
+  {#if events.length > FIRST}<button class="quiet" onclick={() => (all = !all)}><Words text={all ? `Show latest ${FIRST}` : `Show all ${events.length}`} /></button>{/if}
 {/if}
 {#each slow as line (line)}<p class="line">{line}</p>{/each}
 {#if bad.length}
@@ -125,7 +126,7 @@
 {/if}
 {#each used as line (line)}<p class="line">{line}</p>{/each}
 {#if tests.length}
-  <p class="line">{testsText(shown)}</p>
+  <p class="line"><Words text={testsText(shown)} /></p>
   <details>
     <summary>Speed tests by the finder</summary>
     <div class="scroll"><table>
@@ -140,7 +141,7 @@
   </details>
 {/if}
 {#each names as line (line)}<p class="line">{line}</p>{/each}
-<p class="note">{detailText(shown)} Results up to {dateTime(found.made)}{kept}.</p>
+<p class="note"><Words text={`${detailText(shown)} Results up to ${dateTime(found.made)}${kept}.`} /></p>
 
 <style>
   .note { font-size: 0.875rem; color: var(--ink-2); max-width: 46rem; }

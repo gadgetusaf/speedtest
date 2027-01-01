@@ -4,6 +4,8 @@
   import { least } from "./limit.ts";
   import { about } from "./repeat.ts";
   import { singleGB, singleVerdict, STEPS } from "./single.ts";
+  import { held, once } from "./twice.ts";
+  import Words from "./Words.svelte";
 
   interface Props {
     /** Mbps in the test just done, to estimate the data. */
@@ -39,13 +41,13 @@
   <p class="note">A test uses several downloads at once. Games and some downloads use only one, which can be slower. This takes about 20 seconds and {about(singleGB(download)).replace("about ", "up to about ")}.</p>
   <div class="row">
     <!-- One button for both, so that it keeps the focus. -->
-    <button class="quiet" disabled={step === null && busy} onclick={() => (step === null ? run() : stop())}>{step !== null ? "Stop comparing" : verdict ? "Compare again" : "Compare with a single download"}</button>
+    <button class="quiet" disabled={step === null && busy} onclick={once(() => (step === null ? run() : stop()))} onkeydown={held}><Words text={step !== null ? "Stop comparing" : verdict ? "Compare again" : "Compare with a single download"} /></button>
     {#if step !== null}<span class="parts" aria-hidden="true">{#each STEPS as s, i (s)}<i class={{ done: i + 1 < step, at: i + 1 === step }}></i>{/each}</span>{/if}
-    {#if step}<span class="now">{speed(value)} Mbps</span>{/if}
+    {#if step}<span class="now" translate="no">{speed(value)} Mbps</span>{/if}
   </div>
   <div role="status">
-    {#if step !== null}<p>{step ? `${STEPS[step - 1]}, ${step} of ${STEPS.length}.` : "Starting…"}</p>
-    {:else if problem}<p>{problem}</p>
+    {#if step !== null}<p><Words text={step ? `${STEPS[step - 1]}, ${step} of ${STEPS.length}.` : "Starting…"} /></p>
+    {:else if problem}<p><Words text={problem} /></p>
     {:else if verdict}
       <div class="verdict">
         <h3>{verdict.headline}</h3>

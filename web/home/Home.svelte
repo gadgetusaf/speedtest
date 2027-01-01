@@ -5,6 +5,8 @@
   import { toHash } from "./back.ts";
   import { about, HomeError, keyFrom, phoneRefusal, testLine, type About } from "./finder.ts";
   import { addRoom, freshLine, loadVisit, saveVisit, type Room, type Visit } from "./rooms.ts";
+  import { held, once } from "../twice.ts";
+  import Words from "../Words.svelte";
   import { howText, judge, short, tooSlow, unsure, verdict, type Seen } from "./verdict.ts";
 
   const KEY = "speedtest.home-key";
@@ -184,7 +186,7 @@
 {/snippet}
 
 {#snippet leg(name: string, state: Leg)}
-  <span class={["leg", state]}><span>{name}</span><i></i><span class="said">{said(state)}</span></span>
+  <span class={["leg", state]}><span>{name}</span><i></i><span class="said"><Words text={said(state)} /></span></span>
 {/snippet}
 
 <!-- What changes how much a test here can tell, so it comes before the first one. -->
@@ -212,9 +214,9 @@
       </div>
     {/if}
     {#if step === "ping" || step === "download" || step === "upload"}<Gauge download={live.download} upload={live.upload} {...gauge} />{/if}
-    <p class={["status", { answer: answer && !step && !stopped }]} role="status">{status}</p>
+    <p class={["status", { answer: answer && !step && !stopped }]} role="status"><Words text={status} /></p>
     {#if step === "line"}<div class="passing" aria-hidden="true"><i></i></div>{/if}
-    {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
+    {#if problem}<p class="problem" role="alert"><Words text={problem} /></p>{/if}
 
     {#if last && !step}
       <section class="card" aria-labelledby="latest">
@@ -237,7 +239,7 @@
           onkeydown={(e) => { if (e.key === "Enter" && !e.isComposing && !e.repeat) { e.preventDefault(); void run(); } }} />
       </label>
     {/if}
-    <button class={["go", { halt: step }]} bind:this={go} onclick={run}>{step ? "Stop" : last ? "Test again in another room" : "Start the test"}</button>
+    <button class={["go", { halt: step }]} bind:this={go} onclick={once(run)} onkeydown={held}><Words text={step ? "Stop" : last ? "Test again in another room" : "Start the test"} /></button>
 
     {#if visit.rooms.length > 1 && info && !step}
       <section class="card" aria-labelledby="rooms">

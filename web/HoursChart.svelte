@@ -3,6 +3,7 @@
   import { byHour, hourName, MIN_TESTS } from "./hours.ts";
   import type { Entry } from "./record.ts";
   import { across, leave, outside, steer } from "./tap.ts";
+  import Words from "./Words.svelte";
 
   let { entries, table = true }: { entries: Entry[]; table?: boolean } = $props();
   const hint = $props.id();
@@ -35,7 +36,7 @@
   }
 </script>
 
-<p class="title">Typical download by hour, Mbps{#if hours.some((h) => thin(h.count))}. Pale bars have fewer than {MIN_TESTS} tests.{/if}</p>
+<p class="title"><Words text={`Typical download by hour, Mbps${hours.some((h) => thin(h.count)) ? `. Pale bars have fewer than ${MIN_TESTS} tests.` : ""}`} /></p>
 <div class="plot" bind:clientWidth={width} {@attach outside(() => (hover = null))}>
   <span id={hint} hidden>The left and right arrow keys read each value.</span>
   <!-- Focusable so the arrow keys can read values, like the pointer does. -->
@@ -54,10 +55,10 @@
   </svg>
   <!-- Always here, so that screen readers hear what appears in it. -->
   <div class={{ tip: at }} role="status" bind:offsetWidth={tip} style:left="{Math.max(tip / 2 + 1, Math.min(width - tip / 2 - 1, x(at?.hour ?? 0)))}px">
-    {#if at}
+    {#if at}{#key at}
       <span>{hourName(at.hour)} to {hourName((at.hour + 1) % 24)}</span>
       {#if at.count}<span><b>{speed(at.download)}</b> Mbps, {tests(at.count)}</span>{:else}<span>No tests</span>{/if}
-    {/if}
+    {/key}{/if}
   </div>
 </div>
 {#if table}
@@ -67,7 +68,7 @@
       <thead><tr><th scope="col">Hour</th><th scope="col">Down Mbps</th><th scope="col">Up Mbps</th><th scope="col">Tests</th></tr></thead>
       <tbody>
         {#each hours.filter((h) => h.count) as h (h.hour)}
-          <tr><th scope="row">{hourName(h.hour)}</th><td>{speed(h.download)}</td><td>{speed(h.upload)}</td><td>{h.count}</td></tr>
+          <tr><th scope="row">{hourName(h.hour)}</th><td translate="no">{speed(h.download)}</td><td translate="no">{speed(h.upload)}</td><td translate="no">{h.count}</td></tr>
         {/each}
       </tbody>
     </table></div>

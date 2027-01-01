@@ -23,6 +23,8 @@ export interface OneAnswer {
   /** Null if there is nothing to do, or nothing this person can do. */
   next: { text: string; button: string; go: Go } | null;
   kind: "fine" | "problem" | "unclear";
+  /** What is saved here points away from Wi-Fi, so no other advice may blame it. */
+  notWifi?: true;
 }
 export interface Evidence extends Omit<Known, "now"> {
   /** The last test inside the home. */
@@ -60,6 +62,8 @@ export function loadHome(store: Pick<Storage, "getItem">): FromHome | null {
   return fromHash(store.getItem(KEY) ?? "") ?? null;
 }
 export const saveHome = (store: Pick<Storage, "setItem">, hash: string) => store.setItem(KEY, hash);
+/** The later test counts, whichever link was opened last. */
+export const newer = (a: FromHome | null | undefined, b: FromHome | null): FromHome | null => (a && a.at >= (b?.at ?? 0) ? a : b);
 
 const date = (at: number) => new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 type Key = (typeof DIRECTIONS)[number];
@@ -106,6 +110,8 @@ export function culprit(e: Entry, k: Pick<Evidence, "plan" | "link">, home: From
   if (wifi?.kind === "same" && wifi.cable) return { who: "provider or router", why: check };
   return null;
 }
+
+const clears = (by: Culprit | null): Pick<OneAnswer, "notWifi"> => (by?.who === "line" || by?.who === "provider or router" ? { notWifi: true } : {});
 
 /** "20% of the download and 50% of the upload" */
 const parts = (r: Result, plan: Plan, keys: Key[]) => keys.map((key) => `${Math.round(share(r, plan, key)! * 100)}% of the ${key}`).join(" and ");
@@ -175,14 +181,14 @@ function slowOnly(e: Entry, keys: Key[], k: Evidence, home: FromHome | null, wif
   if (low.length && by?.who === "router") return { kind: "unclear", says: "It's slow beside your router too, so better Wi-Fi in this room won't be enough.", reasons: [...paid, by.why], next: TRY_CABLE };
   if (low.length && !by && k.link === "cable") return { kind: "unclear", says: "You get much less than you pay for, and it isn't this device's Wi-Fi.", reasons: [...paid, "You're on a cable, so it's the cable or its port, the router or your provider."], next: FINDER };
   if (low.length) return by
-    ? { kind, says: by.who === "line" ? "It's likely your internet line, not your Wi-Fi." : "It's likely your provider or the router, not your Wi-Fi.", reasons: [...paid, by.why], next: REPORT }
+    ? { kind, says: by.who === "line" ? "It's likely your internet line, not your Wi-Fi." : "It's likely your provider or the router, not your Wi-Fi.", reasons: [...paid, by.why], next: REPORT, ...clears(by) }
     : { kind: "unclear", says: "You get much less than you pay for. It isn't clear yet why.", reasons: paid, next: WIFI };
   // It can't be the plan if the same plan is usually faster.
-  if (!known && below(r, others)) return { kind: "unclear", says: `Your ${both(keys)} ${are(keys)} slow now, but not in most of your other tests.`, reasons: [usually(others), ...(by ? [by.why] : [])], next: by || k.link === "cable" ? FINDER : WIFI };
-  if (!known) return { kind: "unclear", says: `Your ${both(keys)} ${are(keys)} slow, but that may be what you pay for.`, reasons: by ? [by.why] : [], next: PLAN };
+  if (!known && below(r, others)) return { kind: "unclear", says: `Your ${both(keys)} ${are(keys)} slow now, but not in most of your other tests.`, reasons: [usually(others), ...(by ? [by.why] : [])], next: by || k.link === "cable" ? FINDER : WIFI, ...clears(by) };
+  if (!known) return { kind: "unclear", says: `Your ${both(keys)} ${are(keys)} slow, but that may be what you pay for.`, reasons: by ? [by.why] : [], next: PLAN, ...clears(by) };
   const part = almost(e, keys, k, home, wifi);
   if (part) return part;
-  return { kind, says: "Your plan itself is what limits you.", reasons: ["You get about what you pay for. Only a faster plan raises that."], next: null };
+  return { kind, says: "Your plan itself is what limits you.", reasons: ["You get about what you pay for. Only a faster plan raises that."], next: null, ...clears(by) };
 }
 
 export function answer(e: Entry, k: Evidence, now: number): OneAnswer {
@@ -280,11 +286,11 @@ function judge(e: Entry, k: Evidence, now: number): OneAnswer {
     const reasons = [jumpText(jumps)];
     // The finder watches for days, and knows on which side pings get slow or lost.
     const seen = k.found && guide("calls", { ...k, now });
-    if (seen?.evidence[0]?.startsWith("Problem finder")) return { kind: "problem", says: `Your connection is unsteady. ${seen.says}`, reasons: [...reasons, seen.evidence[0]], next: seen.next };
+    if (seen?.evidence[0]?.startsWith("Problem finder")) return { kind: "problem", says: `Your connection is unsteady. ${seen.says}`, reasons: [...reasons, seen.evidence[0]], next: seen.next, ...(seen.says.includes("your provider") && { notWifi: true as const }) };
     // Spikes aren't about speed, so what the first spot got doesn't matter.
     const by = culprit(e, k, home, wifi && { ...wifi, near: undefined }, "download");
     if (by?.who === "wifi") return { kind: "problem", says: "Your connection is unsteady, and it's likely the Wi-Fi.", reasons: [...reasons, by.why], next: WALK };
-    if (by?.who === "provider or router") return { kind: "unclear", says: "Your connection is unsteady, but probably not because of Wi-Fi.", reasons: [...reasons, by.why], next: FINDER };
+    if (by?.who === "provider or router") return { kind: "unclear", says: "Your connection is unsteady, but probably not because of Wi-Fi.", reasons: [...reasons, by.why], next: FINDER, ...clears(by) };
     if (k.link === "cable") return { kind: "unclear", says: "Your connection is unsteady.", reasons: [...reasons, ON_CABLE], next: FINDER };
     return { kind: "unclear", says: "Your connection is unsteady. That often means weak or crowded Wi-Fi.", reasons, next: WIFI };
   }
@@ -303,7 +309,7 @@ function judge(e: Entry, k: Evidence, now: number): OneAnswer {
   };
   if (unplanned) return { kind: "unclear", says: `This works for most things, but your ${both(modest)} ${are(modest)}n't fast.`, reasons: ["That may simply be the plan you pay for."], next: PLAN };
   if (modest.length) return almost(e, modest, k, home, wifi)
-    ?? { kind: "fine", says: "You get about what you pay for.", reasons: [`Only a faster plan will raise your ${both(modest)}.`], next: null };
+    ?? { kind: "fine", says: "You get about what you pay for.", reasons: [`Only a faster plan will raise your ${both(modest)}.`], next: null, ...clears(culprit(e, k, home, wifi, modest[0]!)) };
   // What wasn't measured isn't called fine.
   const unmeasured = busy ? [] : ["It couldn't check how ping holds up while the connection is busy."];
   const small = (key: Key) => r[key] < COMFORT[key];

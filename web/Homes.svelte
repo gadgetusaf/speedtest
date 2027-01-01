@@ -8,6 +8,7 @@
   import { qr } from "./qr.ts";
   import Qr from "./Qr.svelte";
   import type { State } from "./tools.ts";
+  import Words from "./Words.svelte";
 
   interface Props {
     /** A home's key from the address; null if it was broken. */
@@ -352,10 +353,10 @@
             <div class="head">
               <div>
                 <h3>{nameOf(home)}</h3>
-                <p class="mood">{@render sign(mood?.tone ?? "unknown")}<span>{mood?.text ?? "Looking…"}</span></p>
-                {#if mood?.note}<p class="note">{mood.note}</p>{:else if k?.view}<p class="note">Last news: {clock(k.view.heard, now)}</p>{/if}
+                <p class="mood">{@render sign(mood?.tone ?? "unknown")}<span><Words text={mood?.text ?? "Looking…"} /></span></p>
+                {#if mood?.note}<p class="note"><Words text={mood.note} /></p>{:else if k?.view}<p class="note"><Words text={`Last news: ${clock(k.view.heard, now)}`} /></p>{/if}
               </div>
-              <button class={["quiet", { more: isOpen || !openKey }]} aria-expanded={isOpen} onclick={() => toggle(home)}>{isOpen ? "Close" : "Details"}<span class="sr">{" "}of {nameOf(home)}</span></button>
+              <button class={["quiet", { more: isOpen || !openKey }]} aria-expanded={isOpen} onclick={() => toggle(home)}><Words text={isOpen ? "Close" : "Details"} /><span class="sr">{" "}of {nameOf(home)}</span></button>
             </div>
             {#if isOpen}{@render details(home, k)}{/if}
           </li>
@@ -379,7 +380,7 @@
     {/if}
     {#if homes.length}<p class="note">To see a home on another device, open its link there. Backups and "Move to another device" leave homes out, as whoever has the link can delete the home.</p>{/if}
   {/if}
-  <p role="status" id="homes-says" class={{ fresh: fresh && message !== "" }}>{message}</p>
+  <p role="status" id="homes-says" class={{ fresh: fresh && message !== "" }}><Words text={message} /></p>
 </div>
 
 {#snippet sign(tone: "fine" | "trouble" | "unknown")}
@@ -404,7 +405,7 @@
     {/if}
     {#if k?.view?.state}<p class="note">{finderText(k.view.state)} <a href="https://github.com/gadgetusaf/speedtest#installing-it">Where to get the newest</a></p>{/if}
     {#if k?.view?.push && canPush()}
-      <div class="row"><button class="quiet" aria-disabled={busy} aria-pressed={!!home.push} onclick={() => messages(home)}>Messages when this home goes silent{home.push ? ": on" : ""}</button></div>
+      <div class="row"><button class="quiet" aria-disabled={busy} aria-pressed={!!home.push} onclick={() => messages(home)}><Words text={`Messages when this home goes silent${home.push ? ": on" : ""}`} /></button></div>
     {/if}
     <div class="row">
       <button class="quiet" aria-expanded={panel === "name"} onclick={() => openPanel("name", home)}>Rename</button>

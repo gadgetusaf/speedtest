@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import Words from "./Words.svelte";
 
   interface Props {
     title: string;
@@ -19,7 +20,7 @@
   <summary onclick={() => onchoose(!open)}>
     <h2>{title}</h2>
     <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
-    {#if !open}<span class="news">{news}</span>{/if}
+    {#if !open}<span class="news"><Words text={news} /></span>{/if}
   </summary>
   <div class="inside">{@render children()}</div>
 </details>

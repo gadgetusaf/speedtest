@@ -9,6 +9,8 @@
   import Qr from "./Qr.svelte";
   import { type Entry, MAX_NAME, tidyName } from "./record.ts";
   import type { State } from "./tools.ts";
+  import { held, once } from "./twice.ts";
+  import Words from "./Words.svelte";
   import { doubtOf } from "./wifi.ts";
 
   interface Props {
@@ -169,15 +171,15 @@
   {/if}
   <div class="row">
     <!-- One button for both, so that it keeps the focus. -->
-    <button class={["quiet", { go: !step && !done }]} disabled={!step && busy} onclick={() => (step ? stop() : measure())}>{step ? "Stop" : done ? "Test this device again" : "Test this device"}</button>
+    <button class={["quiet", { go: !step && !done }]} disabled={!step && busy} onclick={once(() => (step ? stop() : measure()))} onkeydown={held}><Words text={step ? "Stop" : done ? "Test this device again" : "Test this device"} /></button>
     {#if step}<span class="parts" aria-hidden="true">{#each { length: EACH }, i}<i class={{ done: i + 1 < step, at: i + 1 === step }}></i>{/each}</span>{/if}
-    <span class="note" role="status">{step ? `Testing, ${step} of ${EACH}. Leave it where it is.` : ""}</span>
+    <span class="note" role="status"><Words text={step ? `Testing, ${step} of ${EACH}. Leave it where it is.` : ""} /></span>
   </div>
   <div role="status">
-    {#if said}<p>{said}</p>{/if}
+    {#if said}<p><Words text={said} /></p>{/if}
     {#if verdict}
       <div class="verdict">
-        <h3>{verdict.headline}</h3>
+        <h3><Words text={verdict.headline} /></h3>
         {#each verdict.notes as n (n)}<p>{n}</p>{/each}
       </div>
     {:else if done && doubt.mobile && !kept.other}<p>Some of these tests ran on mobile data. Connect to the Wi-Fi and turn mobile data off, then test again.</p>
@@ -187,7 +189,7 @@
   </div>
   {#if link}
     {#if dots}<Qr {dots} label="QR code that opens this page on another device with these speeds" />{/if}
-    <div class="row"><button class="quiet" onclick={copy}>Copy the link</button><span class="note" role="status">{copied}</span></div>
+    <div class="row"><button class="quiet" onclick={copy}>Copy the link</button><span class="note" role="status"><Words text={copied} /></span></div>
     {#if showLink}<input class="link" readonly value={link} aria-label="Link for the other device" onfocus={(e) => e.currentTarget.select()} />{/if}
     <p class="note">The link holds only these speeds, the time and the name. Our server never gets them.</p>
   {/if}

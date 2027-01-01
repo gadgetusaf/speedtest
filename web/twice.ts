@@ -3,3 +3,5 @@
 export const once = (act: () => unknown) => (e: MouseEvent) => {
   if (e.detail < 2) act();
 };
+/** Holding Enter presses a button again and again, which would stop what the first press started. */
+export const held = (e: KeyboardEvent) => { if (e.repeat && e.key === "Enter") e.preventDefault(); };
