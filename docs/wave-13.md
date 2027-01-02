@@ -146,8 +146,8 @@ A reviewer who didn't build it looks at 4, 5 and 6 before they count as done, as
   a message can't be sent, or homes go silent together, only those homes are in doubt and not all. The page doesn't
   believe an answer that is more than 15 minutes old. A stolen copy of the server's folder does show when each home
   was last heard from and its last long silence, and which devices get messages.
-- **Test inside the home:** its link back is `#inside=…`, as `#home=…` belongs to My homes. The page keeps the last one
-  in the browser, as evidence for later results.
+- **Test inside the home:** its link back is `#inside=…`, as `#home=…` belongs to My homes. The page keeps the latest
+  one in the browser, by when it was tested, as evidence for later results.
 - **One clear answer:** a home test, Wi-Fi check or outage counts only if it fits the result on screen. If not, the
   answer says less instead of blaming something. The numbers stay on the first screen, below the button. Everything
   else is in two parts, "All the numbers" and "Tools", both closed at first. A running tool and a browser that can't

@@ -163,10 +163,13 @@ strip shows each reply as it comes. At the end the rooms are ranked:
 - A room needs 20 seconds to count. Its first 3 seconds belong to the way there.
 - A trouble in the internet looks the same as bad Wi-Fi. So it asks to begin beside the router for 20
   seconds, and to visit the worst room again. Only a room that is worse both times is called bad.
-- The screen stays on by itself. If the phone locks or the page goes to the back, that time is left out.
+  Both visits have to be in one walk, with another room in between.
+- The screen stays on by itself. If the phone locks or the page goes to the back, that time is left out. So is a restart of the site, for up to a minute.
 - **Sound** is optional and off at first: a soft tick per reply, and silence means trouble. iPhones
   may mute it with the ring switch, so the strip always shows the same.
 - *Risk:* browsers can't see signal strength or which mesh unit is in use. Causes stay "perhaps".
+- *Risk:* a phone goes on over mobile data where the Wi-Fi ends, so that room can look fine. The page asks to turn mobile
+  data off first. Where the browser can tell (Chrome on Android), such replies don't count as Wi-Fi.
 - *Done when:* a made-up walk with one bad room, one gap between rooms and one internet hiccup is
   ranked right; and a real walk on an iPhone finds a spot the owner knows is bad.
 

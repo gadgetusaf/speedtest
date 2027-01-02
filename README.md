@@ -106,7 +106,8 @@ own tests, only the one of `LONG_TEST` takes that long. Without it, a minute is 
 any test take; the setting only decides whether the page offers it.
 A usual test moves 10 to 20 seconds' worth of the visitor's connection: roughly
 130 to 260 MB at 100 Mbps each way, and 1.3 to 2.6 GB at a gigabit each way. Each direction
-ends once its speed and ping have held still for 3 seconds, and after 10 seconds at the latest.
+ends once its speed and ping have held still for 3 seconds, and usually after 10 seconds at the latest. On a slow
+connection whose answers come late, an upload can take longer.
 
 ### Results and looks
 
@@ -144,7 +145,7 @@ All off at first.
 | `ADMIN_HOSTS` | `-admin-hosts` | empty | The only names that pages without a password answer to, such as `status.example.com`, separated by commas. IP addresses and local names always work. See [Monitoring](#monitoring). |
 | `LOG_DAYS` | `-log-days` | 0, off | Keeps a record of each test for up to this many days, at most 400. See [Test log](#test-log). |
 | `LOG_ADDRESSES` | `-log-addresses` | full | What the records keep of visitors' addresses: `full`, `short` (the first part, a /24 or /48) or `none`. Changing it [doesn't change older records](#test-log). |
-| `LOG_MAX_MB` | `-log-max-mb` | 500 | The most room for the records. Then the oldest days are deleted first. One visitor can fill a 200th of it a day, or 0.5 MB if that is more. |
+| `LOG_MAX_MB` | `-log-max-mb` | 500 | The most room for the records. Then the oldest days are deleted first. One visitor can fill a 200th of it a day, or 0.5 MB if that is more. A whole IPv6 /48 counts as one visitor here. |
 | `TIME_ZONE` | `-time-zone` | empty, UTC | Your time zone for the hours in [Trends](#test-log), such as `America/New_York`. |
 | `LINK_DAYS` | `-link-days` | 0, off | Lets visitors make [short links](#short-links) to their results, kept for this many days, at most 365. |
 | `HOMES` | `-homes` | 0, off | The most [homes](#my-homes) that can be watched here, up to 100. |
@@ -189,10 +190,13 @@ running programs. With `docker run`, your pages need a port and a password:
 
 - It must provide HTTPS. Sharing, copying links, moving history to another device, My homes and helping someone
   need it.
-- It must use HTTP/1.1 towards browsers or let WebSockets through, because HTTP/2
-  squeezes the test's five connections into one. The drop monitor and helping someone always need WebSockets.
+- It must use HTTP/1.1 towards browsers, or let WebSockets through with a connection for each, because HTTP/2
+  squeezes the test's five connections into one. Some proxies also offer WebSockets over HTTP/2 (RFC 8441), which
+  puts them on one connection again. Fast lines then read low, and the page can't notice. Turn that off: in HAProxy
+  with `h2-workaround-bogus-websocket-clients` in the `global` section, or `alpn http/1.1` on the `bind` line. The drop monitor and helping someone always need WebSockets.
 - It must pass the `Host` header on unchanged: `proxy_set_header Host $http_host;` in nginx, `ProxyPreserveHost On`
-  in Apache. Otherwise the drop monitor, the Wi-Fi walk, My homes and helping someone fail in some browsers.
+  in Apache. Otherwise the speed test itself, the drop monitor, the Wi-Fi walk, My homes and helping someone fail in some
+  browsers. The server's log says so once.
 - It must pass data on as it arrives, not store it first.
 - It must add visitors' addresses to `X-Forwarded-For`. Only the last address is read, so a second proxy
   in front, such as Cloudflare, would be mistaken for the visitor.
@@ -253,6 +257,8 @@ from your computer with
 read the status page unless a firewall stops them, and your password for the other pages travels
 unprotected. If you do this, let only your own address in, with your hosting company's firewall or a router.
 **`ufw` on the server doesn't protect this port**, as Docker's published ports bypass it.
+Open it by IP address or under another name than the site's own: a browser that has visited the site over HTTPS
+refuses plain HTTP on every port of that name.
 
 `SECUREADMIN=1` takes the password off all these pages, for when your proxy asks for a sign-in before it lets
 anyone through. `ADMIN_PASSWORD` is then not needed, and not used if it is set. The server can't tell who came
@@ -337,12 +343,12 @@ the matches as CSV or JSON lines, and delete a test or everything from an addres
 
 **Trends**, at `/trends`, shows typical speeds by hour, weekday, browser and network, and names the
 slowest hour and day if they stand out. The hours are in UTC unless
-you set `TIME_ZONE`, which also knows when the clocks change. You can enter a fixed difference in hours on the page instead. Different people test at
+you set `TIME_ZONE`, which also knows when the clocks change. The days you choose always begin at midnight UTC, as on `/tests`. You can enter a fixed difference in hours on the page instead. Different people test at
 different hours, so a slow hour can also mean slow visitors.
 
 **Names and notes.** On a test's own page you can name its address or a range, such as "Office", and write a
 note. Lists and exports show both, and you can search for a name. Notes go with their test; names stay
-until you delete them, at `/names`.
+until you delete them, at `/names`. With `LOG_ADDRESSES=short` you can name ranges from a /24 (IPv6: /48) up, and with `none` you can't give new names.
 
 ### Block list
 
@@ -352,7 +358,8 @@ move their history, make short links, help someone or use My homes. A drop monit
 
 - Many homes can share one address, and one block then stops them all.
 - If the proxy doesn't pass on visitors' addresses, everybody looks the same, and one block stops everybody.
-- Blocks go on to their end even if you take the password away.
+- Blocks go on to their end even if you take the password away, and also if the data folder can't be written. If the
+  list itself can't be read, the server doesn't start.
 
 ### Short links
 
@@ -362,6 +369,9 @@ that many days or until the visitor deletes it, and the policy says so. Nothing 
 Each visitor can make 20 an hour and have 100 (an IPv6 /48: 80 and 200), and there can be 10,000 at a time. A restart forgets who made which, so those then start again. To delete one for someone, use `/links` on
 the status page's address. It also shows how many were made each day, and can delete all of a day, for when somebody fills the
 list. A page that still shows a deleted one goes back to the long link. The server's log says once when it is full. The long link still works for ever and stores nothing.
+
+With `LINK_DAYS=0` again, old links no longer open, and each is still deleted when its time is over. Until then
+visitors can't delete theirs themselves.
 
 ### My homes
 
@@ -416,7 +426,7 @@ With Compose, everything is in the Docker volume `data`, which `docker compose d
 |---|---|---|
 | `totals.json` | counts for the status page and the daily limit, saved every 10 seconds | you delete it |
 | `blocks.json` | blocked addresses | each block ends |
-| `links.json` | results behind short links | `LINK_DAYS`, or deleted |
+| `links.json` | results behind short links | each link's own end, also after you set `LINK_DAYS=0`, or deleted |
 | `tests-*.jsonl` | the test log | `LOG_DAYS` |
 | `names.json` | names and notes | you delete them; notes with their test |
 | `homes/` | each home's encrypted results and state, and the devices that get messages | the home is deleted, or silent for 90 days |
@@ -446,7 +456,8 @@ ahead of it, the server says so and deletes nothing old until it has run for an 
 anew. That also happens after a break of more than 2 days.
 
 The time limits don't reach copies, so delete those yourself. A file with damaged contents is renamed to
-`.damaged`, and the server starts without it.
+`.damaged`, and the server starts without it. A damaged `names.json` is kept for at least 7 more days, so that you can
+save names out of it. The log says until when.
 
 ## Problem finder
 
@@ -481,7 +492,8 @@ On Windows, in PowerShell:
 For Windows on an Arm processor, it is `finder-windows-arm64.exe`.
 
 On Linux, `sudo ./finder install` takes along the results, alerts and pairing that you had without `sudo`, and says what it
-took. Installing as administrator on Windows does the same. If you started that finder with `./finder run`, stop it first;
+took. Installing as administrator on Windows does the same for a finder of the same Windows account. One that another account
+installed for itself stays, and starts again when that account logs in: run `.\finder.exe uninstall` there, without admin rights. If you started that finder with `./finder run`, stop it first;
 while it runs, nothing is installed.
 
 On Windows, open PowerShell with "Run as administrator" to install it for the computer. It then starts with Windows
@@ -542,13 +554,13 @@ It can also test your speed at random moments, and tell whether slow hours were 
   each test, so there are then fewer a day, spread over the whole month. About 20 GB allow one a day at 500 Mbps
   each way. A little is kept for tests after an outage or a low result.
 - After an outage of 2 minutes or more, the next test comes within about half an hour of the internet's return, to see
-  if the line is as fast as before. That happens at most every 3 hours, and not
+  if the line is as fast as before, unless the computer is then on another network, such as a phone's hotspot. That happens at most every 3 hours, and not
   once the month's data is used up.
 - A result under 80% of what is usual is tested once more after 10 minutes before it counts as low.
   [Alerts](#alerts) can tell you about those.
 - Each result says if the computer was on a cable or Wi-Fi, and how fast its network port runs, if the system tells.
-  In a virtual machine or through a VPN that stays unknown. Where Wi-Fi or the port may be the reason for a low
-  result, the report says so, and the report for your provider leaves out tests over Wi-Fi if there are others.
+  In a virtual machine or through a VPN that stays unknown. Where a VPN, Wi-Fi or the port may be the reason for a low
+  result, the report says so, and the report for your provider leaves out tests over Wi-Fi or through a VPN if there are others. Tests through a VPN are only compared with each other.
 - Many routers count their traffic and tell it over UPnP. If yours does, the finder reads the totals
   every 10 seconds and changes nothing. If it doesn't, the report leaves this out. `-no-router` turns it off.
 - If the site is far away, with a ping of 80 ms or more, the upload can read a few percent lower than on the page.
@@ -568,7 +580,8 @@ and compare rooms. `-home` with `run` or `install` keeps the page open, and `-po
 - It is most useful with this computer on a cable. The page says if it isn't, or if that isn't known.
 - Only devices in your home that have the link can use it. The link isn't encrypted on its way, so
   someone who can listen in on your network could use it too, to run tests.
-- The line tests count towards `-monthly-gb`, and there are at most four an hour. Their results are kept with the
+- The line tests count towards `-monthly-gb`, and there are at most four an hour. One that
+  the site refused before it used any data doesn't count. Their results are kept with the
   finder's others, and go wherever those go. They help it learn how fast your line is, but don't count as usual or low.
 
 ### Alerts
@@ -590,13 +603,15 @@ and without `-after` the shortest outage to tell about stays as it was.
 - Messages about slow internet are off unless you say yes when asked. They need the finder's own [speed tests](#speed-tests),
   so `-tests`. You get one when two tests in a row were under 80% of usual, and one when a test is back at 80% or more.
   Tests while your home or others used the line or the site don't count as low, nor do those that someone asked for.
-  The message says if the computer was on Wi-Fi, or if it isn't known what else your home was doing. If it stays slow
+  The message says if the computer was on Wi-Fi or used a VPN, or if it isn't known what else your home was doing. If it stays slow
   for 30 days, that becomes the usual speed and no second message comes.
 - There is at most one message every 15 minutes, with everything since the last one. If it can't
   be sent, it is tried again for a day, also after a restart.
 - To hear about an outage while it lasts, or about a power cut, enter a second address when asked,
   such as a check at [Healthchecks.io](https://healthchecks.io). The finder calls it every
   5 minutes, and that service alerts you when the calls stop.
+- Times in the messages name their time zone. If you change the computer's time zone, restart the finder: until then it
+  goes on with the old one.
 - The address works like a password, so the finder never prints, logs or exports it. It is
   kept in `alert.json` beside the results, where only the finder and administrators can read it.
   It must start with `https://`, unless it is inside your home network.
@@ -616,7 +631,8 @@ and without `-after` the shortest outage to tell about stays as it was.
 - If the computer sends its internet traffic through a VPN, the provider is hidden and
   the finder says so.
 - `-site=https://speedtest.example.com/healthz` after `install`, `run` or `check` also
-  watches your own site.
+  watches your own site. If its certificate is wrong, the finder also connects to Cloudflare, Google and Quad9 over
+  HTTPS, to tell a broken site from a sign-in page that answers for everyone. Such a sign-in page can count as working internet.
 - It pings Cloudflare, Google and Quad9, which see your address, and looks up made-up names
   under `example.com`. It uses about 17 MB a day without speed tests. It opens no port unless you
   use `home`, and sends results nowhere unless you set up alerts or [pair it with a site](#my-homes).
@@ -667,6 +683,7 @@ in the terminal. Anyone on the same network can reach it while it runs.
 - `server/cmd/finder/`: the problem finder; `scripts/finder-net.sh` tests it on a small
   simulated network in Docker, and `scripts/finder-build.sh` builds the downloads
 - `scripts/image-tag.sh`: gives an image its commit's number in the weekly run, if it has none yet
+- `scripts/still-newest.sh`: keeps an old run that is started again from publishing an older version
 - `scripts/page-starts.sh` and `scripts/finder-image.sh`: try both Docker images before they are published
 - `tests/`: more unit tests, and tests of the page in Chrome
 - `scripts/mutate.mjs FILE`: puts small faults in a file and lists those no test notices
@@ -697,7 +714,8 @@ and where they come from are at the top of the file.
 - 5 parallel HTTP/1.1 connections, 2 s warm-up discarded, then an average over 3 to 8 s:
   it ends once the speed and ping have settled.
 - If the browser reaches the site over HTTP/2 or 3, requests would all share one
-  connection, so the data goes over WebSockets instead: each has its own. Over HTTPS
+  connection, so the data goes over WebSockets instead: each has its own, unless the
+  [proxy](#before-putting-it-on-the-internet) offers WebSockets over HTTP/2. Over HTTPS
   that also happens if the browser doesn't say which version it uses. If a
   proxy blocks them on HTTP/2 or 3, the test shares one connection and the page says so.
 - Download is counted in the browser as bytes arrive.

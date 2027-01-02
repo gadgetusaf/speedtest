@@ -113,6 +113,44 @@ Around it:
 - **The weekly image** gets its commit's number as a tag if an earlier run couldn't give it, so you can go back to it.
 - **The check that `uninstall` stops the finder** can now fail. Before, it passed whatever happened.
 
+## Fixed after a third scan
+
+Every part was read again on January 1, 2027, and 136 problems were found, mostly small. What people may notice:
+
+On the page:
+
+- **An old tab** left open from before December 31 no longer deletes newer saved tests.
+- **The answer, the guide, "What this means" and the ratings** agree in more cases. A Wi-Fi check with a cable counts
+  against the provider only for a result about as fast as it was then.
+- **Translated by the browser**, the page goes on updating its numbers, buttons and messages.
+- **Start and stop buttons** ignore the second click of a double one, and Enter that is held down.
+- **Tests in a background tab or over one connection** no longer count for usual speeds, if there are better ones.
+- **The provider's report** has the drop monitor's dropouts even without speed tests, and says so if the problem finder
+  couldn't tell where an outage was.
+- **The Wi-Fi walk** leaves out a restart of the site, and on Android what came over mobile data.
+- **Helping someone** ends for both sides more surely, and no longer misses a test started right after a reload.
+
+On the server:
+
+- **One visitor** behind the proxy can have 500 requests open at once (an IPv6 /48: 1,000), and no longer take all
+  connections. Visitors whose address is private or unknown aren't counted.
+- **Blocks** stay in force if the data folder can't be written.
+- **Daily limits** count what tiny pieces of an upload really move.
+- **Short links** made before `LINK_DAYS=0` are still deleted in time.
+- **The owner's files** open with accents in Excel, and can't run formulas hidden behind a quote mark.
+
+In the problem finder:
+
+- **Blame** is right more often: restarting the router during the provider's outage, one missed check, and very full
+  lines no longer move it. VPNs that replace the default route are noticed.
+- **Alerts** no longer join two outages or wait for your own site to be back, and name their time zone.
+- **Speed tests** wait for a quiet line more surely, aren't tried again without end, and don't compare a VPN with the line.
+- **A paired home** isn't called silent after a few minutes of trouble at the proxy.
+- **On Windows**, a folder that another user prepared before the install no longer stays open to them.
+- **Results** survive a second start with a clock that is years ahead; old ones go an hour after the start.
+
+Publishing goes on without a Mac, as meant before, and an old run that is started again can't publish an older version.
+
 ## What stays true
 
 - A new visitor sees one button and two closed parts.
