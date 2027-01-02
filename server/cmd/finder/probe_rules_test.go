@@ -476,6 +476,8 @@ func TestRulesfndprobeSite(t *testing.T) {
 		}
 	})
 	t.Run("a certificate nobody trusts", func(t *testing.T) {
+		provenAt.Store(time.Now().UnixNano()) // so that it asks no public service
+		defer provenAt.Store(0)
 		secure := httptest.NewUnstartedServer(mux)
 		secure.Config.ErrorLog = log.New(io.Discard, "", 0)
 		secure.StartTLS()

@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"os/exec"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -28,3 +29,8 @@ func connected(i *net.Interface) connection {
 // tunnel knows feth, a made-up Ethernet that ZeroTier uses here. No real network has that
 // name. This is from ZeroTier's source and not tried on a Mac with it.
 func tunnel(i *net.Interface) bool { return strings.HasPrefix(i.Name, "feth") }
+
+// surelyVPN leaves out the other links without a router, which can be the home's own line.
+func surelyVPN(i *net.Interface) bool {
+	return tunnel(i) || slices.ContainsFunc([]string{"utun", "tun", "ipsec"}, func(s string) bool { return strings.HasPrefix(i.Name, s) })
+}
