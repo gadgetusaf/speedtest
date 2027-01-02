@@ -330,7 +330,8 @@ func (s *store) rewrite(r results) error {
 	for i := range r.Tests {
 		enc.Encode(entry{Test: &r.Tests[i]})
 	}
-	if err := replace(filepath.Join(s.dir, logName), b.Bytes(), 0o600); err != nil {
+	// After "sudo finder run", the installed finder must still be able to read it.
+	if err := savePrivately(s.dir, logName, b.Bytes()); err != nil {
 		return err
 	}
 	if err := os.Remove(filepath.Join(s.dir, nowName)); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -404,7 +405,13 @@ var settle = (*os.File).Sync
 
 // flush adds the unsaved lines to the log: all of them, or none if there is no room.
 func (s *store) flush() error {
-	f, err := os.OpenFile(filepath.Join(s.dir, logName), os.O_RDWR|os.O_CREATE, 0o600)
+	path := filepath.Join(s.dir, logName)
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		if err = savePrivately(s.dir, logName, nil); err == nil { // a new one is for the folder's owner too
+			f, err = os.OpenFile(path, os.O_RDWR, 0)
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -485,7 +492,7 @@ func (s *store) now(h hour, open ...*outage) {
 	s.part, s.open = cmp.Or(s.part, rand.Text()), len(open) > 0
 	b, err := json.Marshal(note{Outages: open, Hour: &h, Part: s.part})
 	if err == nil {
-		err = replace(filepath.Join(s.dir, nowName), b, 0o600)
+		err = savePrivately(s.dir, nowName, b)
 	}
 	s.check(err)
 }

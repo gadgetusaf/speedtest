@@ -1,7 +1,9 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -84,6 +86,25 @@ func adopt(from, to string) error {
 	}
 	if len(left) > 0 {
 		fmt.Printf("Still in %s, as the installed finder has its own: %s.\n", from, strings.Join(left, ", "))
+	}
+	return nil
+}
+
+// handOver gives the results to the user the service runs as. After running the finder with
+// sudo, they may be root's.
+func handOver(dir string, give func(root *os.Root, name string) error) error {
+	root, err := os.OpenRoot(dir) // never leads outside the folder
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	for _, name := range []string{".", "lock", logName, nowName, alertName, queueName, testsName, homeName, pairName, pairStateName} {
+		if err := give(root, name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
 	}
 	return nil
 }

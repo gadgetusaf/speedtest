@@ -114,6 +114,9 @@ func readSmall(path string) (b []byte, err error) {
 	return b, err
 }
 
+// giveAway is giveToOwner. Tests replace it, as only root can give files away.
+var giveAway = giveToOwner
+
 // savePrivately writes a file for the owner of the folder and nobody else. On Linux the
 // installed finder is a user of its own, who couldn't read a file that is root's.
 // Links in the folder are never followed, as root may be writing in someone else's.
@@ -131,10 +134,10 @@ func savePrivately(dir, name string, b []byte) error {
 	if err != nil {
 		return err
 	}
-	err = giveToOwner(f, root)
-	if err == nil {
-		_, err = f.Write(b)
-	}
+	// This fails where root has few rights, as in Docker, and on some network drives. The finder
+	// that writes there is then also the one that reads it, so it goes on.
+	giveAway(f, root)
+	_, err = f.Write(b)
 	if err == nil {
 		err = settle(f)
 	}

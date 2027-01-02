@@ -17,11 +17,13 @@ import (
 // install_darwin.go, install_linux.go and install_windows.go:
 //
 //	allowed()              says why this user can't install, if so
+//	mayRemove()            says why this user can't uninstall, if so
 //	turnPath()             a file to lock, so that only one installs at a time
 //	installedDir()         where the installed one keeps its results
 //	programPath()          where the installed copy goes
 //	begin(program, site, more...)  starts it with these options, now and with the computer
 //	end()                  undoes begin; fine if there is nothing to undo
+//	ownToo()               if end also removes one that isn't at programPath
 //	another()              the folder of a finder that end doesn't stop and begin takes over; "" if none
 //	savedOptions()         what the one installed now was given, and what can't be trusted
 //	typed(command)         a command for its results, with admin rights if those need them
@@ -38,7 +40,7 @@ func install(site string, more ...string) error {
 }
 
 func uninstall() error {
-	if err := allowed(); err != nil {
+	if err := mayRemove(); err != nil {
 		return err
 	}
 	return alone(turnPath(), uninstallNow)
@@ -84,7 +86,7 @@ func installNow(site string, more ...string) error {
 		return err
 	}
 	_, err = os.Stat(program)
-	older := err == nil
+	older := err == nil || ownToo()
 	// The older version goes on until the new one is on the disk, which may be full.
 	put, drop, err := stage(self, program)
 	if err != nil {
@@ -148,9 +150,7 @@ func uninstallNow() error {
 	if err := os.Remove(program); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	for _, left := range []string{".new", ".next"} { // by an install that was cut short
-		os.Remove(program + left)
-	}
+	clearCutShort(program)
 	fmt.Println("The finder is stopped and removed.")
 	if _, err := os.Stat(filepath.Join(dir, logName)); err == nil {
 		fmt.Println(resultsLeft(dir))
@@ -162,6 +162,14 @@ func uninstallNow() error {
 		fmt.Println("This home is still paired with a site, where it now counts as silent. To delete it there, with the finder you downloaded: " + typed("unpair"))
 	}
 	return nil
+}
+
+// clearCutShort removes what an install that was cut short left next to the program.
+func clearCutShort(program string) {
+	// A file is first written with .new after its name, and .xml is the task for Windows.
+	for _, left := range []string{".new", ".next", ".next.new", ".xml", ".xml.new"} {
+		os.Remove(program + left)
+	}
 }
 
 // resultsLeft says where the results are. For a service with a user of its own, systemd keeps
