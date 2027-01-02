@@ -143,8 +143,12 @@ func TestHelpPassesFramesBothWaysAndKeepsNothing(t *testing.T) {
 		t.Errorf("logged %s", &logged)
 	}
 	c.reg.sweep(time.Now().Add(helpLife))
-	if v := c.reg.helps; len(v.rooms) != 0 || len(v.buckets) != 0 {
-		t.Errorf("after an hour: %d rooms, %d buckets", len(v.rooms), len(v.buckets))
+	if v := c.reg.helps; v.rooms[helpRoomName].client != "" || len(v.buckets) != 0 {
+		t.Errorf("after an hour: %q, %d buckets", v.rooms[helpRoomName].client, len(v.buckets))
+	}
+	c.reg.sweep(time.Now().Add(2 * helpLife)) // until then, pages that were away can learn that it is over
+	if v := c.reg.helps; len(v.rooms) != 0 {
+		t.Errorf("after two hours: %d rooms", len(v.rooms))
 	}
 }
 

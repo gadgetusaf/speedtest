@@ -246,6 +246,7 @@ type filter struct {
 	slower                                        float64
 	network                                       netip.Prefix
 	named                                         []netip.Prefix // if the address is a name instead
+	shown                                         bool           // the browser is a word of browserName's
 }
 
 // ends are all the ways a test can end.
@@ -298,6 +299,7 @@ func readFilter(q url.Values, now time.Time) (filter, error) {
 		f.End, f.Slower, f.slower = "", "", 0 // only tests have these
 	}
 	f.network = readNetwork(f.Address)
+	f.shown = shownName(f.Browser)
 	return f, nil
 }
 
@@ -326,12 +328,22 @@ func from(r record, text string, network netip.Prefix) bool {
 	return p.IsValid() && p.Bits() >= network.Bits() && network.Contains(p.Addr())
 }
 
+// inBrowser says if the record's browser is what was asked for. The names that the pages show only
+// find those, as the whole text of Chrome, Edge and others has "Safari" in it too.
+func (f filter) inBrowser(r record) bool {
+	text := browserName(r.Agent)
+	if !f.shown {
+		text = r.Agent + " " + text
+	}
+	return strings.Contains(strings.ToLower(text), strings.ToLower(f.Browser))
+}
+
 func (f filter) match(r record) bool {
 	day := r.Start.UTC().Format(time.DateOnly)
 	return r.Kind == f.Kind && day >= f.From && day <= f.To &&
 		(f.Address == "" || from(r, f.Address, f.network) || slices.ContainsFunc(f.named, func(p netip.Prefix) bool { return from(r, "", p) })) &&
 		(f.End == "" || r.End == f.End) &&
-		(f.Browser == "" || strings.Contains(strings.ToLower(r.Agent+" "+browserName(r.Agent)), strings.ToLower(f.Browser))) &&
+		(f.Browser == "" || f.inBrowser(r)) &&
 		(f.slower == 0 || r.Result != nil && *r.Result.Download < f.slower)
 }
 
@@ -483,7 +495,12 @@ func (a *admin) list(w http.ResponseWriter, r *http.Request) {
 	var down, up, ping []float64
 	var rows []record // newest first
 	counts := map[string]int{}
-	for _, day := range a.log.between(f.From, f.To) {
+	days, err := a.log.between(f.From, f.To)
+	if err != nil {
+		a.problem(w, http.StatusInternalServerError, "The log couldn't be read: "+err.Error())
+		return
+	}
+	for _, day := range days {
 		want := max(0, page*perPage-passed)
 		var last []record // the day's newest, oldest first
 		err := a.read(r, day, func(x record) bool {
@@ -593,7 +610,8 @@ func dayBars(f filter, counts map[string]int) (bars []dayBar, most int) {
 
 // find decodes only days that have the ID somewhere, which is many times faster.
 func (a *admin) find(r *http.Request, id string) (found record, ok bool, err error) {
-	for _, day := range a.log.between("", "9") {
+	days, err := a.log.between("", "9")
+	for _, day := range days {
 		here := false
 		bad := readLines(a.log.path(day), func(line []byte) (bool, error) {
 			here = bytes.Contains(line, []byte(id))
@@ -672,12 +690,16 @@ func (a *admin) export(w http.ResponseWriter, r *http.Request, kind, name string
 	if !ok {
 		return
 	}
+	days, err := a.log.between(f.From, f.To)
+	if err != nil {
+		a.problem(w, http.StatusInternalServerError, "The log couldn't be read: "+err.Error())
+		return
+	}
 	patient(w)
 	w.Header().Set("Content-Type", kind)
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="tests-%s-to-%s.%s"`, f.From, f.To, name))
 	out := bufio.NewWriter(&patientWriter{ResponseWriter: w})
 	put := each(out)
-	days := a.log.between(f.From, f.To)
 	slices.Reverse(days)
 	for _, day := range days {
 		patient(w) // even if nothing in it matches
@@ -697,12 +719,20 @@ func (a *admin) export(w http.ResponseWriter, r *http.Request, kind, name string
 
 func (a *admin) jsonl(w http.ResponseWriter, r *http.Request) {
 	a.export(w, r, "application/jsonl", "jsonl", func(out io.Writer) func(record) error {
-		return func(x record) error { return json.NewEncoder(out).Encode(x) }
+		namer := a.names.namer()
+		return func(x record) error {
+			return json.NewEncoder(out).Encode(struct {
+				record
+				Name string `json:"name,omitempty"`
+				Note string `json:"note,omitempty"`
+			}{x, namer(x.Address), a.names.note(x.ID)})
+		}
 	})
 }
 
 func (a *admin) csv(w http.ResponseWriter, r *http.Request) {
 	a.export(w, r, "text/csv; charset=utf-8", "csv", func(out io.Writer) func(record) error {
+		io.WriteString(out, "\uFEFF") // or Excel garbles accents
 		c := csv.NewWriter(out)
 		c.Write([]string{"id", "kind", "start_utc", "seconds", "ended", "address", "browser", "download_mbps", "upload_mbps",
 			"ping_ms", "jitter_ms", "ping_spikes", "ping_count", "ping_while_downloading_ms", "ping_while_uploading_ms",
@@ -739,8 +769,9 @@ func (a *admin) csv(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// Where a comma marks decimals, a spreadsheet may start a new cell at each semicolon.
-var hiddenFormula = regexp.MustCompile(`([;,\t])([=+@-])`)
+// Where a comma marks decimals, a spreadsheet may start a new cell at each semicolon. It takes
+// quotes at the start of a cell for the file's own, and drops them.
+var hiddenFormula = regexp.MustCompile(`([;,\t]"*)([=+@-])`)
 
 // cell is text that a spreadsheet won't run as a formula.
 func cell(s string) string {
@@ -774,7 +805,12 @@ func (a *admin) askDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer done()
-	n, days := len(a.log.counting(match)), a.log.between("", "9")
+	n := len(a.log.counting(match))
+	days, err := a.log.between("", "9")
+	if err != nil {
+		a.problem(w, http.StatusInternalServerError, "The log couldn't be read: "+err.Error())
+		return
+	}
 	if id != "" {
 		_, ok, err := a.find(r, id)
 		if err != nil {
@@ -823,6 +859,9 @@ func (a *admin) delete(w http.ResponseWriter, r *http.Request) {
 		}
 		return false
 	})
+	if err != nil {
+		address = "" // some of its records may still be there, and they need its name
+	}
 	// Notes on what is gone go too, even if a full disk kept some of the records.
 	if err = errors.Join(err, a.names.forget(gone, address)); err != nil {
 		a.problem(w, http.StatusInternalServerError, fmt.Sprintf("%d records were deleted, but not everything: %v", n, err))
@@ -865,6 +904,11 @@ func (a *admin) back(w http.ResponseWriter, r *http.Request, to string, err erro
 }
 
 func (a *admin) saveNote(w http.ResponseWriter, r *http.Request) {
+	// A form that was cut off on its way looks empty, and an empty note deletes the saved one.
+	if err := r.ParseForm(); err != nil || !r.PostForm.Has("note") {
+		a.problem(w, http.StatusBadRequest, "The note didn't arrive whole, so nothing was changed. Try again.")
+		return
+	}
 	// Browsers send a new line as two characters, but count it as one of the 500.
 	note, done := strings.ReplaceAll(r.PostFormValue("note"), "\r\n", "\n"), "note"
 	free, ok := a.turn(w, r)
@@ -1089,9 +1133,27 @@ func curveLine(points []float64, top, over float64) string {
 	return strings.TrimSpace(b.String())
 }
 
+// What browsers and systems call themselves, each followed by our name for it. The first one counts.
+var (
+	browserWords = []string{"Edg", "Edge", "OPR/", "Opera", "SamsungBrowser", "Samsung", "Firefox/", "Firefox", "FxiOS", "Firefox", "Chrome/", "Chrome", "CriOS", "Chrome", "Safari/", "Safari"}
+	systemWords  = []string{"iPhone", "iPhone", "iPad", "iPad", "Android", "Android", "Windows", "Windows", "CrOS", "ChromeOS", "Mac OS", "Mac", "Linux", "Linux"}
+)
+
+// shownName says if it is a whole word of what browserName returns.
+func shownName(s string) bool {
+	for _, words := range [][]string{browserWords, systemWords, {"", "other"}} {
+		for i := 1; i < len(words); i += 2 {
+			if strings.EqualFold(words[i], s) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // browserName is a guess for reading at a glance; the record has the whole text.
 func browserName(agent string) string {
-	first := func(pairs ...string) string {
+	first := func(pairs []string) string {
 		for i := 0; i < len(pairs); i += 2 {
 			if strings.Contains(agent, pairs[i]) {
 				return pairs[i+1]
@@ -1099,8 +1161,7 @@ func browserName(agent string) string {
 		}
 		return ""
 	}
-	name := first("Edg", "Edge", "OPR/", "Opera", "SamsungBrowser", "Samsung", "Firefox/", "Firefox", "FxiOS", "Firefox", "Chrome/", "Chrome", "CriOS", "Chrome", "Safari/", "Safari")
-	system := first("iPhone", "iPhone", "iPad", "iPad", "Android", "Android", "Windows", "Windows", "CrOS", "ChromeOS", "Mac OS", "Mac", "Linux", "Linux")
+	name, system := first(browserWords), first(systemWords)
 	switch {
 	case name == "" && system == "":
 		return "other"

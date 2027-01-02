@@ -256,7 +256,7 @@ func (l *testLog) addRefused(v visitor, reason string, now time.Time) {
 	// addresses than the log has room for, so they share a record with the first of them.
 	from, who := v.address, ""
 	if l.form == "full" && v.key != "" {
-		from, who = scramble(v.key), scramble(cmp.Or(wideOf(v.key), v.key))
+		from, who = scramble(v.key), sharer(v.key)
 	}
 	key := refusedKey{from, reason}
 	r := l.refused[key]
@@ -321,7 +321,7 @@ func (l *testLog) monitorOpened(v visitor, now time.Time) *record {
 	if l == nil {
 		return nil
 	}
-	m := &record{Kind: kindMonitor, Start: now, Address: v.address, Agent: v.agent, who: scramble(v.key)}
+	m := &record{Kind: kindMonitor, Start: now, Address: v.address, Agent: v.agent, who: sharer(v.key)}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.monitors[m] = struct{}{}
@@ -439,6 +439,10 @@ func (l *testLog) forget(now time.Time) {
 	}
 }
 
+// sharer is whose share of the log's room a record takes, scrambled. All of an IPv6 /48 is one
+// visitor here: one person can have it all, and use a new /64 for each record.
+func sharer(key string) string { return scramble(cmp.Or(wideOf(key), key)) }
+
 // fits counts what a visitor's records take today, up to a share. Without it, one visitor could
 // fill the log and so push out everybody's older tests. l.files must be held.
 func (l *testLog) fits(who string, n int64, now time.Time) bool {
@@ -494,21 +498,29 @@ type logFile struct {
 	size int64
 }
 
-// list returns the log's files, oldest first.
+// list returns the log's files, oldest first, as far as they can be found.
 func (l *testLog) list() []logFile {
+	fs, _ := l.listAll()
+	return fs
+}
+
+// listAll also says if some may be missing, as a folder that can't be read isn't an empty one.
+func (l *testLog) listAll() (fs []logFile, err error) {
 	entries, err := os.ReadDir(l.dir)
-	if err != nil {
-		l.lost(0, err)
-	}
-	var fs []logFile
 	for _, e := range entries {
 		if m := logName.FindStringSubmatch(e.Name()); m != nil {
-			if s, err := e.Info(); err == nil && s.Mode().IsRegular() {
+			s, bad := e.Info()
+			if bad == nil && s.Mode().IsRegular() {
 				fs = append(fs, logFile{m[1], s.Size()})
+			} else if bad != nil && !errors.Is(bad, os.ErrNotExist) { // that one was just deleted
+				err = cmp.Or(err, bad)
 			}
 		}
 	}
-	return fs // ReadDir sorts by name
+	if err != nil {
+		l.lost(0, err)
+	}
+	return fs, err // ReadDir sorts by name
 }
 
 // dropCopies deletes what a crash left of a file that was being replaced. It has
@@ -642,13 +654,14 @@ func (l *testLog) remove(match func(record) bool) (int, error) {
 	l.files.Lock()
 	defer l.files.Unlock()
 	defer l.lookAgain()
-	for _, f := range l.list() {
+	fs, missing := l.listAll()
+	for _, f := range fs {
 		n, err := removeFrom(l.path(f.day), match)
 		if removed += n; err != nil {
 			return removed, err
 		}
 	}
-	return removed, nil
+	return removed, missing
 }
 
 // removeOne deletes one record. Only the file of the day it began on can have it.
@@ -762,7 +775,11 @@ func (l *testLog) lookAgain() {
 // olderUntil finds the last day, up to this one, that has fuller addresses. It doesn't decode
 // the records, as a log can be large: what a visitor sent can't hold this text unescaped.
 func (l *testLog) olderUntil(last string) (string, error) {
-	for _, day := range l.between("", last) {
+	days, err := l.between("", last)
+	if err != nil {
+		return "", err
+	}
+	for _, day := range days {
 		found := false
 		if err := readLines(l.path(day), func(line []byte) (bool, error) {
 			if _, rest, ok := bytes.Cut(line, []byte(`"address":"`)); ok {
@@ -913,16 +930,16 @@ func (l *testLog) state() logState {
 	return s
 }
 
-// between returns the days of the log in this range, newest first.
-func (l *testLog) between(from, to string) []string {
-	var days []string
-	for _, f := range l.list() {
+// between returns the days of the log in this range, newest first, or an error if some may be missing.
+func (l *testLog) between(from, to string) (days []string, err error) {
+	fs, err := l.listAll()
+	for _, f := range fs {
 		if f.day >= from && f.day <= to {
 			days = append(days, f.day)
 		}
 	}
 	slices.Reverse(days)
-	return days
+	return days, err
 }
 
 // leftOver says if a log that was turned off left something, which nothing deletes.
