@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -230,8 +232,10 @@ func TestCheckNamesAServiceAnsweredAtHome(t *testing.T) {
 
 func TestFindsServicesAnsweredAtHome(t *testing.T) {
 	all := [len(publicServices)]netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("127.0.0.2"), netip.MustParseAddr("127.0.0.3")}
-	was, was6, ping := publicServices, publicServices6, sendPing
-	t.Cleanup(func() { publicServices, publicServices6, sendPing = was, was6, ping; aim.Store(0) })
+	was, was6, ping, dial := publicServices, publicServices6, sendPing, connect
+	t.Cleanup(func() { publicServices, publicServices6, sendPing, connect = was, was6, ping, dial; aim.Store(0) })
+	// On some computers, a program of their own answers for all of these addresses.
+	connect = func(string, string, time.Duration) (net.Conn, error) { return nil, syscall.ECONNREFUSED }
 	publicServices, publicServices6 = all, [len(publicServices)]netip.Addr{}
 	yes, no := true, false
 	for _, c := range []struct {
@@ -260,10 +264,12 @@ func TestFindsServicesAnsweredAtHome(t *testing.T) {
 			}
 			return reply{from: netip.MustParseAddr("192.168.1.1"), rtt: time.Millisecond, expired: true}, nil
 		}
-		near, far := (realProber{}).near()
-		if near != c.near || far != c.far || aim.Load() != c.aim {
-			t.Errorf("%s: near %v, far %v, and it follows the way to number %d", c.name, near, far, aim.Load())
-		}
+		synctest.Test(t, func(t *testing.T) {
+			near, far := (realProber{}).near()
+			if near != c.near || far != c.far || aim.Load() != c.aim {
+				t.Errorf("%s: near %v, far %v, and it follows the way to number %d", c.name, near, far, aim.Load())
+			}
+		})
 	}
 }
 

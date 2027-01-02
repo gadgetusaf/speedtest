@@ -209,7 +209,10 @@ var stopwatch = func() (elapsed func() time.Duration) {
 	return func() time.Duration { return time.Since(start) }
 }
 
-var sendPing = ping // tests delay it
+var (
+	sendPing = ping            // tests delay it
+	connect  = net.DialTimeout // and decide what this reaches
+)
 
 // ask is for a router. Being refused is an answer too: it is there.
 func ask(a netip.Addr, second bool, ports ...uint16) (time.Duration, bool) {
@@ -259,7 +262,7 @@ func try(a netip.Addr, second, refusalCounts bool, ports []uint16) (time.Duratio
 			n++
 			go func() {
 				elapsed := stopwatch()
-				c, err := net.DialTimeout("tcp", netip.AddrPortFrom(a, port).String(), wait)
+				c, err := connect("tcp", netip.AddrPortFrom(a, port).String(), wait)
 				if err == nil {
 					c.Close()
 				}
