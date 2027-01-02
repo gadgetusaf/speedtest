@@ -24,14 +24,17 @@ const round = (n: number) => +n.toFixed(2);
 /**
  * Packs a test into text that is safe in a URL, such as
  * "1_mjq2k1c0_94.2_18.1_22,21,30,1,0,20_41,30,80,2,0,60_n". Saved tests with a
- * name have it at the end; links leave it out.
+ * name have it at the end; links leave it out. The history is `plain`: older pages can't
+ * read a test with its range.
  */
-export function encode({ at, result: r, name }: Entry, withName = false): string {
-  const ping = (p: Latency | null) => (p ? [...PING_KEYS, ...(p.low !== undefined && p.high !== undefined ? RANGE_KEYS : [])].map((k) => round(p[k]!)).join(",") : "n");
+export function encode({ at, result: r, name }: Entry, withName = false, plain = false): string {
+  const ping = (p: Latency | null) => (p ? [...PING_KEYS, ...(!plain && p.low !== undefined && p.high !== undefined ? RANGE_KEYS : [])].map((k) => round(p[k]!)).join(",") : "n");
   return [VERSION, Math.round(at).toString(36), round(r.download), round(r.upload), ping(r.ping), ping(r.downloadPing), ping(r.uploadPing)]
     .concat(withName && name ? encodeURIComponent(name).replaceAll("_", "%5F") : [])
     .join("_");
 }
+
+const inOrder = (p: Latency) => p.low === undefined || (p.min <= p.low && p.low <= p.median && p.median <= p.high! && p.high! <= p.max);
 
 /** Links and storage can be edited by anyone, so nothing is taken on trust. */
 export function decode(text: string): Entry | null {
@@ -44,8 +47,7 @@ export function decode(text: string): Entry | null {
     const keys = ranged && v.length > PING_KEYS.length ? [...PING_KEYS, ...RANGE_KEYS] : PING_KEYS;
     if (v.length !== keys.length || v.some(Number.isNaN)) return undefined;
     const p = Object.fromEntries(keys.map((k, i) => [k, v[i]])) as unknown as Latency;
-    const sane = p.count >= 1 && p.spikes <= p.count && p.min <= p.median && p.median <= p.max &&
-      (p.low === undefined || (p.min <= p.low && p.low <= p.median && p.median <= p.high! && p.high! <= p.max));
+    const sane = p.count >= 1 && p.spikes <= p.count && p.min <= p.median && p.median <= p.max && inOrder(p);
     return sane ? p : undefined;
   };
   const at = parseInt(parts[1]!, 36);
@@ -94,13 +96,66 @@ const KEY = "speedtest.history";
 export const MAX_ENTRIES = 5000;
 type Store = Pick<Storage, "getItem" | "setItem">;
 
+/** What ping usually lies between, by the test's time. Kept apart from the history, because a tab
+ * still open with an older page would drop saved tests it can't read. */
+const RANGES = "speedtest.ranges";
+type Ranges = Map<number, [low: number, high: number]>;
+function loadRanges(store: Pick<Storage, "getItem">): Ranges {
+  try {
+    const saved: unknown = JSON.parse(store.getItem(RANGES) ?? "[]");
+    const good = (r: unknown): r is number[] => Array.isArray(r) && r.length === 3 && r.every(Number.isFinite);
+    return new Map(Array.isArray(saved) ? saved.filter(good).map(([at, low, high]) => [at!, [round(low!), round(high!)]]) : []);
+  } catch {
+    return new Map();
+  }
+}
+/** Tests without one here may have one that another tab saved, so that stays. */
+function saveRanges(store: Store, entries: Entry[]): void {
+  const had = loadRanges(store);
+  const ranges = entries.flatMap(({ at, result: { ping: { low, high } } }) => {
+    const r = low !== undefined && high !== undefined ? [round(low), round(high)] : had.get(at);
+    return r ? [[at, ...r]] : [];
+  });
+  if (!ranges.length && !had.size) return;
+  try {
+    store.setItem(RANGES, JSON.stringify(ranges));
+  } catch {
+    // The tests themselves are saved, which matters more.
+  }
+}
+function withRange(e: Entry, ranges: Ranges): Entry {
+  const r = e.result.ping.low === undefined && ranges.get(e.at);
+  if (!r) return e;
+  const ping = { ...e.result.ping, low: r[0], high: r[1] };
+  return inOrder(ping) ? { ...e, result: { ...e.result, ping } } : e;
+}
+/** For a while, the ranges were saved in the history itself. Takes them out of it before a tab
+ * with an older page saves. Anything else in there stays as it is, readable or not. */
+export function partRanges(store: Store): void {
+  try {
+    const saved: unknown = JSON.parse(store.getItem(KEY) ?? "[]");
+    if (!Array.isArray(saved)) return;
+    const ranged = new Map(saved.flatMap((s) => {
+      const e = typeof s === "string" ? decode(s) : null;
+      return e?.result.ping.low === undefined ? [] : [[s as string, e] as const];
+    }));
+    if (!ranged.size) return;
+    const all = load(store);
+    store.setItem(KEY, JSON.stringify(saved.map((s) => (ranged.has(s) ? encode(ranged.get(s)!, true, true) : s))));
+    saveRanges(store, all);
+  } catch {
+    // The next test that is saved does the same.
+  }
+}
+
 /** Newest first. Unreadable and repeated entries are skipped. */
 export function load(store: Store): Entry[] {
   try {
     const saved: unknown = JSON.parse(store.getItem(KEY) ?? "[]");
     if (!Array.isArray(saved)) return [];
     const entries = saved.flatMap((s) => (typeof s === "string" ? (decode(s) ?? []) : []));
-    return [...new Map(entries.map((e) => [e.at, e])).values()].sort((a, b) => b.at - a.at);
+    const ranges = loadRanges(store);
+    return [...new Map(entries.map((e) => [e.at, withRange(e, ranges)])).values()].sort((a, b) => b.at - a.at);
   } catch {
     return [];
   }
@@ -108,12 +163,14 @@ export function load(store: Store): Entry[] {
 
 /** False if the browser refused, as it may in private windows. */
 export function save(store: Store, entries: Entry[]): boolean {
+  const kept = entries.slice(0, MAX_ENTRIES);
   try {
-    store.setItem(KEY, JSON.stringify(entries.slice(0, MAX_ENTRIES).map((e) => encode(e, true))));
-    return true;
+    store.setItem(KEY, JSON.stringify(kept.map((e) => encode(e, true, true))));
   } catch {
     return false;
   }
+  saveRanges(store, kept);
+  return true;
 }
 
 /** What is saved now, with what changed here since `before` was read or saved:
@@ -175,8 +232,9 @@ export function byName(entries: Entry[]): Group[] {
     .sort((a, b) => b.download - a.download);
 }
 
-/** Quoted, and never something a spreadsheet would run as a formula. */
-const csvText = (s: string) => `"${/^[=+\-@]/.test(s) ? "'" : ""}${s.replaceAll('"', '""')}"`;
+/** Quoted, and never something a spreadsheet would run as a formula. Where a comma marks
+ * decimals, it may start a new cell at each semicolon. */
+const csvText = (s: string) => `"${s.replace(/(^|[;,\t]"*)(?=[=+\-@])/g, "$1'").replaceAll('"', '""')}"`;
 
 export function toCsv(entries: Entry[], crowded: ReadonlySet<number> = new Set(), mobile: ReadonlySet<number> = new Set()): string {
   const header = [

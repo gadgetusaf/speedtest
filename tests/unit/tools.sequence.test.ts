@@ -83,7 +83,7 @@ function browser(t: TestContext, permission: string, prompt: () => Promise<strin
   return b;
 }
 const alert = (by: Shown["by"], got: string, limit: string): Shown =>
-  ({ by, title: `Slow: ${got} Mbps`, options: { body: `Download is below your limit of ${limit} Mbps.`, tag: "slow", icon: "/icon-192.png" } });
+  ({ by, title: `Slow: ${got} Mbps`, options: { body: `Download is below your limit of ${limit} Mbps.`, tag: "slow", renotify: true, icon: "/icon-192.png" } });
 
 // Asking for permission
 

@@ -13,7 +13,7 @@ export const entry = (at: number, more: Partial<Result> = {}, name?: string): En
 
 function packed(use: (store: { getItem(k: string): null; setItem(k: string, v: string): void; removeItem(k: string): void }) => void): string {
   let kept = "";
-  use({ getItem: () => null, setItem: (_, v) => void (kept = v), removeItem() {} });
+  use({ getItem: () => null, setItem: (_, v) => void (kept ||= v), removeItem() {} });
   return kept;
 }
 /** For `storage`: { "speedtest.history": history(...), "speedtest.watches": …, "speedtest.finder": … } */

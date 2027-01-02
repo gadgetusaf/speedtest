@@ -326,7 +326,7 @@ test("only outages that make sense reach the provider, and an older finder's fil
     hours: [{ watched: HOUR }, { watched: 3 * HOUR }, { watched: HOUR, lost: 2000 }].map((h, i) => ({ at: at + i * HOUR, rounds: 1800, lost: 900, router: 1800, provider: 1800, vpn: 0, routerPing: 2, internetPing: 12, ...h })),
   }) } });
   await p.click(MAKE);
-  assert.equal(await says(p, `${REPORT} p:nth-of-type(2)`), "A program on a computer at home checked the connection every 2 seconds for 1 h. It found 3 outages, 41 s in total, in which the home router still answered but the internet didn't.");
+  assert.equal(await says(p, `${REPORT} p:nth-of-type(2)`), "A program on a computer at home checked the connection every 2 seconds for 1 h. It found 3 outages, 41 s in total, in which the home router still answered but the internet didn't. For 1 more, 12 s in total, it couldn't tell where the problem was.");
   assert.deepEqual((await table(p, "Longest outages", REPORT))!.map((r) => r.slice(1)), [["Provider's network or beyond", "20 s"], ["After your router", "11 s"], ["Modem, line or provider", "10 s"]]);
   assert.doesNotMatch(await says(p, REPORT), /pings/, "nothing about lost or slow pings");
   assert.equal(await printable(p), true);

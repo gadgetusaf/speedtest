@@ -32,7 +32,7 @@
   import { loadNumbers, type Numbers, numbersOf, saveNumbers } from "./number.ts";
   import PlanForm from "./PlanForm.svelte";
   import RecordNumber from "./RecordNumber.svelte";
-  import { compare, encode, type Entry, fromHash, load, rebase, save, settle, tidyName, toHash } from "./record.ts";
+  import { compare, encode, type Entry, fromHash, load, partRanges, rebase, save, settle, tidyName, toHash } from "./record.ts";
   import { type Missed, missed, testGB } from "./repeat.ts";
   import { logNotice, site } from "./site.ts";
   import Share from "./Share.svelte";
@@ -74,6 +74,7 @@
   /** Set while the count and the limit couldn't be saved, as when storage is full: what is saved is then out of date. */
   let dataUnsaved = false;
   const readData = (or: DataUse) => stored(() => loadData(dataUnsaved ? { getItem: () => JSON.stringify(or) } : localStorage), or);
+  stored(() => partRanges(localStorage), undefined);
   /** What was last read or saved, to tell what changed here from what another tab changed. */
   const disk = { history: readHistory(), marks: { crowded: [], hidden: [], shared: [], mobile: [] } as Record<MarkName, number[]>, plan: readPlan(), watches: readWatches(), found: readFound() };
   for (const name of MARKS) disk.marks[name] = [...readMarks(disk.history, name)];
@@ -505,7 +506,7 @@
    * dropouts saves again and again, and thousands of tests needn't be read again for that. */
   function catchUp(key: string | null = null) {
     const has = (name: string) => key === null || key === `speedtest.${name}`;
-    if (has("history") || has("records") || MARKS.some(has)) setHistory(history, false);
+    if (has("history") || has("ranges") || has("records") || MARKS.some(has)) setHistory(history, false);
     if (has("plan")) setPlan(plan, false);
     // While watching here, each save reads them too, and the session on show stays.
     if (has("watches") && !states.monitor?.on) setWatches(watches, false);

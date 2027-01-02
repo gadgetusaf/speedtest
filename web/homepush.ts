@@ -44,7 +44,9 @@ export function newsOf(w: Watched, a: Alive | null): { news: string; body: strin
   return news && news !== w.news ? { news, body } : null;
 }
 
-type Show = (title: string, options: NotificationOptions) => Promise<void>;
+/** News takes the place of older news, which browsers do in silence unless told to `renotify`.
+ * TypeScript doesn't know that one. */
+type Show = (title: string, options: NotificationOptions & { renotify: boolean }) => Promise<void>;
 /** Always shows something, or browsers take the permission away. */
 export async function onPush(show: Show, store: Pick<typeof kept, "all" | "put"> = kept): Promise<void> {
   const homes = await store.all().catch(() => []);
@@ -54,9 +56,9 @@ export async function onPush(show: Show, store: Pick<typeof kept, "all" | "put">
     return { w, news: newsOf(w, a) };
   }));
   const fresh = found.flatMap(({ w, news }) => (news ? [{ w, ...news }] : []));
-  if (!fresh.length) return show("News from one of your homes", { body: "Open the page to see how they are.", tag: "homes", icon: "/icon-192.png" });
+  if (!fresh.length) return show("News from one of your homes", { body: "Open the page to see how they are.", tag: "homes", renotify: true, icon: "/icon-192.png" });
   for (const { w, news, body } of fresh) {
-    await show(w.name, { body, tag: `home-${w.id}`, icon: "/icon-192.png" });
+    await show(w.name, { body, tag: `home-${w.id}`, renotify: true, icon: "/icon-192.png" });
     await store.put({ ...w, news }).catch(() => {});
   }
 }

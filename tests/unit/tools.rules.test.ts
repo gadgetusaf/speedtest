@@ -167,7 +167,7 @@ test("a browser without notifications says so, and a slow test there does no har
   await notifySlow(result(5), 10);
 });
 
-const note = ["Slow: 9.4 Mbps", { body: "Download is below your limit of 1,200 Mbps.", tag: "slow", icon: "/icon-192.png" }];
+const note = ["Slow: 9.4 Mbps", { body: "Download is below your limit of 1,200 Mbps.", tag: "slow", renotify: true, icon: "/icon-192.png" }];
 
 test("a slow test is told through the service worker, and only once", async () => {
   const told: unknown[][] = [];

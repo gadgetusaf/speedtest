@@ -375,7 +375,8 @@ test("no name can add a row, a column or a formula to the exported file", async 
   for (const [i, e] of all.entries()) {
     const name = e.name ?? "";
     assert.equal(body[i]!.length, head!.length, `columns for ${JSON.stringify(name)}`);
-    assert.equal(body[i]![at], /^[=+\-@]/.test(name) ? `'${name}` : name, `name ${JSON.stringify(name)}`);
+    // A mark before each formula, also one that only starts where a spreadsheet splits at semicolons.
+    assert.equal(body[i]![at], name.replace(/(^|[;,\t]"*)(?=[=+\-@])/g, "$1'"), `name ${JSON.stringify(name)}`);
     assert.equal(body[i]![0], new Date(e.at).toISOString(), `time for ${JSON.stringify(name)}`);
   }
   await p.close();

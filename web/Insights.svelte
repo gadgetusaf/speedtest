@@ -6,7 +6,7 @@
   import { fairTests, faultText, type Found, lowTests, plannedTests, providerOutages, providerTests, providerTroubles, providerUse, since, testNote } from "./finder.ts";
   import { alone, atHome, type Crowded, isUnsure, SURE, surest, type Unsure } from "./crowded.ts";
   import HoursChart from "./HoursChart.svelte";
-  import { slowTimes, soFar } from "./hours.ts";
+  import { slowTimes, soFar, timedTests } from "./hours.ts";
   import { LOW_SHARE, type Plan } from "./plan.ts";
   import type { Entry } from "./record.ts";
   import { type Line, PERIODS, planSummary, slowest, summarize, summarizeFinder, telling, watchedWithin, within, withoutOwn } from "./report.ts";
@@ -41,10 +41,12 @@
     const n = (x: string) => kept.filter((e) => (e.name ?? "") === x).length;
     return ["", ...names].every((x) => x === months.name || n(x) < n(months.name));
   });
-  const inReport = $derived(made ? within(picked, days, made) : []);
+  /** What comes in while the report is open joins it, unless its date is in the future. */
+  const upto = () => Math.max(made, Date.now());
+  const inReport = $derived(made ? within(picked, days, made, upto()) : []);
   /** Left out as they ran on mobile data: of all tests, and of those the report would have. */
   const away = $derived((name ? every.filter((e) => e.name === name) : every).filter((e) => mobile?.has(e.at)));
-  const awayInReport = $derived(made ? within(away, days, made).length : 0);
+  const awayInReport = $derived(made ? within(away, days, made, upto()).length : 0);
   const awayText = (n: number) => `${n} ${n === 1 ? "test" : "tests"} on mobile data ${n === 1 ? "is" : "are"} left out here.`;
   /** The names, if there is more than one kind of test. */
   function mixedNames(es: Entry[]): string[] {
@@ -56,14 +58,14 @@
   const hidden = $derived(inReport.filter((e) => unsure.hidden.has(e.at)).length);
   const shared = $derived(inReport.filter((e) => unsure.shared.has(e.at)).length);
   const mixed = $derived(mixedNames(inReport));
-  const all = $derived(withoutOwn(made ? watchedWithin(watches, days, made).filter((w) => w.pings > 0) : []));
+  const all = $derived(withoutOwn(made ? watchedWithin(watches, days, made, upto()).filter((w) => w.pings > 0) : []));
   const watched = $derived(all.watches);
   const own = $derived(all.left);
   const longest = $derived(dropouts(watched).sort((a, b) => b.end - b.start - (a.end - a.start)).slice(0, 5));
-  const outages = $derived(made && found ? providerOutages(since(found, days, made, made)) : null);
-  const afterRouter = $derived(made && found ? providerTroubles(since(found, days, made, made), found) : "");
-  const homeUse = $derived(made && found ? providerUse(since(found, days, made, made), found) : "");
-  const tested = $derived(made && found ? since(found, days, made, made) : null);
+  const tested = $derived(made && found ? since(found, days, made, upto()) : null);
+  const outages = $derived(tested && providerOutages(tested));
+  const afterRouter = $derived(tested && found ? providerTroubles(tested, found) : "");
+  const homeUse = $derived(tested && found ? providerUse(tested, found) : "");
   const fair = $derived(tested ? fairTests(tested) : null);
   const finderTests = $derived(fair ? plannedTests(fair.found) : []);
   /** Over Wi-Fi or through a VPN, a low result is no sign that the line is slow. */
@@ -72,6 +74,9 @@
   const lines = $derived(judged.length ? summarize(judged, plan) : []);
   const claim = $derived(planSummary(lines, judged.length));
   const reportTimes = $derived(slowTimes(inReport, crowded, unsure));
+  const timed = $derived(reportTimes.enough ? timedTests(inReport, crowded, unsure) : surest(alone(inReport, crowded), unsure));
+  /** The times compare the tests that the figures leave out. */
+  const fromUnsure = $derived(timed.some((e) => isUnsure(e.at, unsure)) && !judged.some((e) => isUnsure(e.at, unsure)));
   const pct = (n: number) => `${Math.round(n * 100)}%`;
   const zone = $derived(made && Intl.DateTimeFormat().resolvedOptions().timeZone); // it changes when a laptop travels
 
@@ -86,6 +91,19 @@
     opener?.focus();
   }
 </script>
+
+{#snippet dropped()}
+  {#if watched.length}
+    <h4>Dropouts</h4>
+    <p>{watchText(watched)}{#if own.dropouts}{" "}{own.dropouts} more {own.dropouts === 1 ? "is" : "are"} left out ({lasted(own.time)} in total), as this device itself had no network then.{/if}{#if longest.length && watched.some((w) => w.cut)}{" "}There were too many to keep the times of all, so the list has the longest of the later ones.{/if}</p>
+    {#if longest.length}
+      <div class="scroll"><table>
+        <thead><tr><th scope="col">Longest dropouts</th><th scope="col">Lasted</th></tr></thead>
+        <tbody>{#each longest as d}<tr><th scope="row">{dateTime(d.start)}</th><td>{lasted(d.end - d.start)}</td></tr>{/each}</tbody>
+      </table></div>
+    {/if}
+  {/if}
+{/snippet}
 
 {#snippet finderOutages()}
   {#if outages}
@@ -153,7 +171,7 @@
 {#if made}
   <div class="screen row">
     <label>Period <select bind:value={days}>{#each PERIODS as p (p.days)}<option value={p.days}>{p.name}</option>{/each}</select></label>
-    <button class="quiet" disabled={!inReport.length && !outages && !finderTests.length} onclick={() => print()}>Print or save as PDF</button>
+    <button class="quiet" disabled={!inReport.length && !watched.length && !outages && !finderTests.length} onclick={() => print()}>Print or save as PDF</button>
     <button class="quiet" onclick={close}>Close the report</button>
   </div>
   <article class="report" aria-labelledby="report">
@@ -178,18 +196,9 @@
       {#if !plan.download && !plan.upload}<p class="screen note">Enter your plan's speeds under “All the numbers” to include them.</p>{/if}
       <h4>Time of day</h4>
       <!-- How many tests it takes is for the visitor, not for the provider. -->
-      <p class={{ screen: !reportTimes.enough }}>{reportTimes.text}</p>
-      <HoursChart entries={surest(alone(inReport, crowded), unsure)} table={false} />
-      {#if watched.length}
-        <h4>Dropouts</h4>
-        <p>{watchText(watched)}{#if own.dropouts}{" "}{own.dropouts} more {own.dropouts === 1 ? "is" : "are"} left out ({lasted(own.time)} in total), as this device itself had no network then.{/if}{#if longest.length && watched.some((w) => w.cut)}{" "}There were too many to keep the times of all, so the list has the longest of the later ones.{/if}</p>
-        {#if longest.length}
-          <div class="scroll"><table>
-            <thead><tr><th scope="col">Longest dropouts</th><th scope="col">Lasted</th></tr></thead>
-            <tbody>{#each longest as d}<tr><th scope="row">{dateTime(d.start)}</th><td>{lasted(d.end - d.start)}</td></tr>{/each}</tbody>
-          </table></div>
-        {/if}
-      {/if}
+      <p class={{ screen: !reportTimes.enough }}>{reportTimes.text}{#if fromUnsure}{" "}This compares the tests that may read low, as only those cover enough of the day.{/if}</p>
+      <HoursChart entries={timed} table={false} />
+      {@render dropped()}
       {@render finderOutages()}
       <h4>Slowest downloads</h4>
       <div class="scroll"><table>
@@ -201,8 +210,9 @@
         </tbody>
       </table></div>
       <p class="note">Measured in a web browser at {site.name === "Speed test" ? "" : `${site.name}, `}{location.host}, 3 to 8 seconds each way over {shared ? (shared === inReport.length ? "one connection" : "5 connections, or one where noted") : "5 connections"}. Typical means the median. Wi-Fi, other devices and the test server can lower results; tests on a cable are the strongest evidence.</p>
-    {:else if outages || finderTests.length}
+    {:else if watched.length || outages || finderTests.length}
       <p>No speed tests in this period.{#if awayInReport}{" "}{awayText(awayInReport)}{/if} Times are in {zone}.</p>
+      {@render dropped()}
       {@render finderOutages()}
     {:else}
       <p>No tests in this period.{#if awayInReport}{" "}{awayText(awayInReport)}{/if}</p>

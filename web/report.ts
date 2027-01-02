@@ -8,14 +8,15 @@ import type { Entry } from "./record.ts";
 import type { Drop, Watch } from "./drops.ts";
 
 export const PERIODS = [{ days: 7, name: "Last 7 days" }, { days: 30, name: "Last 30 days" }, { days: 0, name: "All tests" }];
-export const within = (entries: Entry[], days: number, now: number) =>
-  days ? entries.filter((e) => e.at > now - days * 86_400_000 && e.at <= now) : entries;
+/** A report that stays open keeps its start, and goes on until `end`. */
+export const within = (entries: Entry[], days: number, now: number, end = now) =>
+  days ? entries.filter((e) => e.at > now - days * 86_400_000 && e.at <= end) : entries;
 /** A session that began before the period counts, but not its events from before. Nobody knows
  * when those were that are only counted, so they are left out of such a session. */
-export function watchedWithin(watches: Watch[], days: number, now: number): Watch[] {
+export function watchedWithin(watches: Watch[], days: number, now: number, end = now): Watch[] {
   if (!days) return watches;
   const from = now - days * 86_400_000;
-  return watches.filter((w) => w.end > from && w.start <= now).map(({ cut, ...w }) => ({ ...w, drops: w.drops.filter((d) => d.end > from), ...(cut && w.start > from && { cut }) }));
+  return watches.filter((w) => w.end > from && w.start <= end).map(({ cut, ...w }) => ({ ...w, drops: w.drops.filter((d) => d.end > from), ...(cut && w.start > from && { cut }) }));
 }
 
 /** Dropouts while this device itself had no network say nothing about the provider. `left` counts
