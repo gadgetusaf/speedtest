@@ -227,10 +227,11 @@ func TestSequenceAfterACrashfndstore(t *testing.T) {
 func TestSequenceLostIDIsReplacedOncefndstore(t *testing.T) {
 	fndstoreSequenceIn(t, func(b *fndstoreSequenceBox) {
 		o := outage{Start: b.base, End: b.base + 1, Fault: beyond}
-		b.write(logName, `{"id":"HAL`+"\n"+fndstoreSequenceLine(entry{Outage: &o}))
+		// Random ids have no 0, so a new one can't contain this by chance.
+		b.write(logName, `{"id":"H0L`+"\n"+fndstoreSequenceLine(entry{Outage: &o}))
 		_, unlock := b.open()
 		id := b.results().ID
-		if len(id) < 20 || strings.Contains(id, "HAL") {
+		if len(id) < 20 || strings.Contains(id, "H0L") {
 			b.Errorf("the new id is %q", id)
 		}
 		unlock()
