@@ -94,3 +94,17 @@ test("every limit can be set in .env, and is the server's own if it isn't", () =
     assert.match(readme, new RegExp(`^    ${name}=`, "m"));
   }
 });
+
+test("Compose uses the host network, so a first start needs no proxy network", () => {
+  const [compose, readme, workflow] = [file("compose.yaml"), file("README.md"), file(".github/workflows/check.yml")];
+  assert.match(compose, /network_mode: host/);
+  assert.match(compose, /-addr=\$\{BIND_IP:-127\.0\.0\.1\}:\$\{PORT:-8080\}/);
+  assert.match(compose, /-metrics-addr=\$\{STATUS_ADDR:-\}/);
+  assert.doesNotMatch(compose, /PROXY_NETWORK/);
+  assert.doesNotMatch(compose, /^\s+ports:/m);
+  assert.match(readme, /TRUST_PROXY=true/);
+  assert.match(readme, /STATUS_ADDR=127\.0\.0\.1:9090/);
+  assert.match(readme, /TRUSTED_PROXIES=127\.0\.0\.1/);
+  assert.doesNotMatch(readme, /PROXY_NETWORK/);
+  assert.match(workflow, /NetworkMode/);
+});

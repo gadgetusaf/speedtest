@@ -238,11 +238,11 @@ jobs:
         with: { context: ., load: true, tags: "speedtest:check", build-args: "${{ steps.version.outputs.args }}" }
       - name: Start it the way compose.yaml does, and use it
         run: |
-          docker network create speedtest
           # Without certificates, messages about homes would fail, and only once one is due.
           docker cp "$(docker create speedtest:check)":/etc/ssl/certs/ca-certificates.crt - | tar -xO | grep 'BEGIN CERTIFICATE' >/dev/null
           export IMAGE=speedtest:check SITE_NAME="Test & <check>" ACCENT='#0a7d4f' STATUS_ADDR=127.0.0.1:9090 TRUST_PROXY=true
           docker compose up -d --no-build --pull never --wait --wait-timeout 60 || { docker compose logs; exit 1; }
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$(docker compose ps -q speedtest)")" = host
           curl -fsS http://127.0.0.1:8080/ | grep -F 'Test &amp; &lt;check&gt;'
           script=$(curl -fsS http://127.0.0.1:8080/ | grep -o 'src="/assets/index-[^"]*[.]js"' | cut -d'"' -f2)
           curl -fsS "http://127.0.0.1:8080${script:?the page names no script}" -o /dev/null
