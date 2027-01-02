@@ -5,17 +5,15 @@ services:
     image: ${IMAGE:-ghcr.io/gadgetusaf/speedtest:latest}
     build: .
     restart: unless-stopped
-    ports:
-      # This computer only, so a first start isn't reachable from elsewhere. Set BIND_IP=0.0.0.0
-      # if the proxy is on another machine: whoever gets past the proxy can fake their address,
-      # unless TRUSTED_PROXIES says which address the proxy has.
-      - "${BIND_IP:-127.0.0.1}:${PORT:-8080}:8080"
-      # The owner's pages. Without STATUS_ADDR nothing answers on this port. 0.0.0.0:9191 is all
-      # addresses, but there is no HTTPS, and the status page has no password. ufw doesn't protect it.
-      - "${STATUS_ADDR:-127.0.0.1:0}:9090"
+    # Host networking: the server listens on this machine itself, so a first start needs no Docker network.
+    network_mode: host
     command:
       # An older image stops at an option it doesn't know. So those that came later are only passed if
       # they are set; else -bench=false takes their place, which every version knows and changes nothing.
+      # This computer only, so a first start isn't reachable from elsewhere. Set BIND_IP=0.0.0.0
+      # if the proxy is on another machine: whoever gets past the proxy can fake their address,
+      # unless TRUSTED_PROXIES says which address the proxy has.
+      - "-addr=${BIND_IP:-127.0.0.1}:${PORT:-8080}"
       - "${LONG_TEST:+-long-test=}${LONG_TEST:--bench=false}"
       - "-daily-gb=${DAILY_GB:-0}"
       - "${VISITOR_GB:+-visitor-gb=}${VISITOR_GB:--bench=false}"
@@ -24,7 +22,9 @@ services:
       - "-trust-proxy=${TRUST_PROXY:-false}"
       - "${TRUSTED_PROXIES:+-trusted-proxies=}${TRUSTED_PROXIES:--bench=false}"
       - "-hide-busy-ping=${HIDE_BUSY_PING:-false}"
-      - "-metrics-addr=${STATUS_ADDR:+:9090}"
+      # Without STATUS_ADDR nothing answers. 0.0.0.0:9191 is all addresses, but there is no HTTPS,
+      # and the status page has no password.
+      - "-metrics-addr=${STATUS_ADDR:-}"
       - "${ADMIN_HOSTS:+-admin-hosts=}${ADMIN_HOSTS:--bench=false}"
       - "${MAX_DOWNLOAD:+-max-download=}${MAX_DOWNLOAD:--bench=false}"
       - "${MAX_UPLOAD:+-max-upload=}${MAX_UPLOAD:--bench=false}"
@@ -48,17 +48,9 @@ services:
     volumes:
       # Totals, blocked addresses, short links, homes and the test log.
       - data:/data
-    networks: [proxy]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     mem_limit: 512m
 
 volumes:
   data:
-
-networks:
-  # Created on a first start. To join a network that already exists, set
-  # PROXY_NETWORK to its name and PROXY_NETWORK_EXTERNAL=true.
-  proxy:
-    name: ${PROXY_NETWORK:-speedtest}
-    external: ${PROXY_NETWORK_EXTERNAL:-false}

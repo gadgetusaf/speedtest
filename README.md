@@ -50,32 +50,41 @@ To put it on the internet, use [Compose behind a proxy](#running-it-with-docker)
 ## Running it with Docker
 
 Compose is for a server behind a reverse proxy. It needs `compose.yaml` from this folder, and
-settings in a file called `.env` next to it. All of them are optional:
+settings in a file called `.env` next to it. Host networking needs Linux. All of the settings
+are optional for a first start; behind a proxy, set these:
 
+    TRUST_PROXY=true                  # needed behind a proxy; the default is false
+    TRUSTED_PROXIES=127.0.0.1         # the proxy's address, if it runs on this machine
+    STATUS_ADDR=127.0.0.1:9090        # owner's pages; leave unset to keep them off
     OPERATOR='Example Co'             # who runs the site, for the privacy policy
     CONTACT=hello@example.com
     DAILY_GB=130                      # stop starting tests after this much data in a day
     MAX_TESTS=10                      # tests at the same time
     TESTS_PER_HOUR=30                 # per visitor
-    TRUST_PROXY=true                  # needed behind a proxy; the default is false
 
 Then start it. The same command updates it later, and applies changed settings:
 
     docker compose pull && docker compose up -d    # the image GitHub built and tested
     docker compose up -d --build                   # or build it here
 
-**The network.** On a first start Compose creates a Docker network named `speedtest`. Put the
-proxy on that network, or set `PROXY_NETWORK` to the network it already uses and
-`PROXY_NETWORK_EXTERNAL=true`. `docker network ls` lists yours. If the network is already
-there and Compose did not create it, set `PROXY_NETWORK_EXTERNAL=true` as well.
+Then open http://127.0.0.1:8080.
 
-**The proxy.** Point it at `http://speedtest:8080`, or at `BIND_IP` and `PORT` if it isn't on that network.
+**The network.** Compose uses the host network, so a first start needs no Docker network.
+The server listens on `BIND_IP` and `PORT` itself, `127.0.0.1:8080` unless you change them.
+
+**The proxy.** Point it at `http://127.0.0.1:8080`, or at `BIND_IP` and `PORT` if you changed those.
 [What it must do](#before-putting-it-on-the-internet) is listed below.
 
 **Keep others out.** The site listens on this computer only unless you set `BIND_IP`. Anyone who reaches it
 without the proxy can fake their address, and so dodge the limits and the block list. Leave
-`BIND_IP=127.0.0.1` if the proxy is on that network, or set `BIND_IP=0.0.0.0` and have your host's firewall
-let only the proxy in; Docker's published ports bypass `ufw`.
+`BIND_IP=127.0.0.1` if the proxy is on this machine, or set `BIND_IP=0.0.0.0` and have your host's firewall
+let only the proxy in.
+
+**The status port.** Leave `STATUS_ADDR` unset, or set `STATUS_ADDR=127.0.0.1:9090`. Compose
+passes that address to the server as it is, because host networking has no separate published port.
+
+**Proxy trust.** Set `TRUST_PROXY=true` behind a proxy. If others can reach the port, also set
+`TRUSTED_PROXIES` to the proxy's address: `127.0.0.1` when the proxy is on this machine.
 
 **Without Compose**, options go after the image name, as in [Start](#start). To build the image yourself:
 
@@ -139,7 +148,7 @@ All off at first.
 
 | In `.env` | Option | Default | What it does |
 |---|---|---|---|
-| `STATUS_ADDR` | `-metrics-addr` | off | Where your private pages and `/metrics` answer: `127.0.0.1:9090` in `.env`, `:9090` as an option. Never make that port public. See [Monitoring](#monitoring). |
+| `STATUS_ADDR` | `-metrics-addr` | off | Where your private pages and `/metrics` answer: `127.0.0.1:9090` in `.env`, `:9090` as an option. Compose uses this address as it is. Never make that port public. See [Monitoring](#monitoring). |
 | `ADMIN_PASSWORD` | none, see below | none | For all of those but the status page and `/metrics`. At least 12 characters. |
 | `SECUREADMIN` | none, see below | off | `1` takes that password off. Only behind a proxy with a sign-in; [read this first](#monitoring). |
 | `ADMIN_HOSTS` | `-admin-hosts` | empty | The only names that pages without a password answer to, such as `status.example.com`, separated by commas. IP addresses and local names always work. See [Monitoring](#monitoring). |
@@ -161,12 +170,10 @@ running programs. With `docker run`, your pages need a port and a password:
 
 | In `.env` | Option | Default | What it does |
 |---|---|---|---|
-| `PROXY_NETWORK` | none | `speedtest` | The Docker network the proxy is on. Compose creates it unless `PROXY_NETWORK_EXTERNAL` is true. |
-| `PROXY_NETWORK_EXTERNAL` | none | false | `true` joins a network that already exists, such as the one the proxy made. |
-| `BIND_IP` | none | `127.0.0.1` | Where the site listens: this computer only, or `0.0.0.0` for all of this machine's IPv4 addresses. |
-| `PORT` | none | 8080 | The port on that address. |
+| `BIND_IP` | `-addr` | `127.0.0.1` | Where the site listens: this computer only, or `0.0.0.0` for all of this machine's IPv4 addresses. |
+| `PORT` | `-addr` | 8080 | The port on that address. |
 | `IMAGE` | none | `ghcr.io/gadgetusaf/speedtest:latest` | With a commit's full number instead of `latest`, stays on one version, or [goes back](#security-updates). |
-| none | `-addr` | `127.0.0.1:8080`, all addresses in Docker | Where the server listens. Docker's health check follows it. |
+| none | `-addr` | `127.0.0.1:8080`, all addresses in Docker | Where the server listens. Docker's health check follows it. Compose sets it from `BIND_IP` and `PORT`. |
 | none | `-data-dir` | `/data` in Docker, else none | Folder for all that is [kept over a restart](#what-is-kept). The test log, short links and homes need it. |
 
 ## Before putting it on the internet
@@ -179,13 +186,9 @@ running programs. With `docker run`, your pages need a port and a password:
 - Let visitors reach the server only through the proxy. If it runs on the same machine, publish the port
   with `-p 127.0.0.1:8080:8080`. Compose already uses `BIND_IP=127.0.0.1`.
 - Set `TRUST_PROXY=true` behind a proxy. If others can reach the port, also set `TRUSTED_PROXIES` to the proxy's address, or they can pretend to be
-  anyone and dodge the limits and blocks. Use the proxy's own address, not its network's whole range: Docker
-  passes some direct visitors on from an address in it. With Compose that is its address on `PROXY_NETWORK`, which
-
-      docker network inspect speedtest
-
-  shows. Give the proxy a fixed address there, as Docker may otherwise change it at a restart. If the address
-  is wrong, all visitors count as one, and the server's log says so.
+  anyone and dodge the limits and blocks. Use the proxy's own address, not a whole range. With Compose on the
+  host network, a proxy on this machine is `127.0.0.1`. If the address is wrong, all visitors count as one, and
+  the server's log says so.
 
 **The proxy**
 
@@ -238,7 +241,7 @@ With `docker run`, restarting isn't enough. Get the new image, remove the contai
 To go back to an older version, set [`IMAGE`](#addresses-and-folders) to `ghcr.io/gadgetusaf/speedtest:` and the number
 you noted, and run `docker compose up -d`. First take settings
 that version doesn't have yet out of `.env`, or it won't start; `docker compose logs` then names the first one. If your
-`compose.yaml` still stops when the Docker network is missing, get the newest one too, as it passed every setting, also unused ones.
+`compose.yaml` still joins a Docker network for the proxy, get the newest one too, as it passed every setting, also unused ones.
 
 GitHub pauses the weekly build after 60 days without a commit; the Actions tab has a
 button to turn it back on. A weekly build without other changes has the same number; only the Go version under
@@ -257,7 +260,8 @@ from your computer with
 `STATUS_ADDR=0.0.0.0:9191` opens it on all addresses, at `http://your-server:9191`. Anyone can then
 read the status page unless a firewall stops them, and your password for the other pages travels
 unprotected. If you do this, let only your own address in, with your hosting company's firewall or a router.
-**`ufw` on the server doesn't protect this port**, as Docker's published ports bypass it.
+**With `docker run -p`, `ufw` on the server doesn't protect this port**, as Docker's published ports bypass it.
+Compose uses the host network, so a firewall on the server can.
 Open it by IP address or under another name than the site's own: a browser that has visited the site over HTTPS
 refuses plain HTTP on every port of that name.
 
@@ -267,11 +271,11 @@ through the proxy: **whoever reaches the port directly can read every visitor's 
 will.** Before you set it:
 
 - Turn on the proxy's sign-in.
-- Leave `STATUS_ADDR=127.0.0.1:9090`. A proxy on the same Docker network reaches the pages at
-  `http://speedtest:9090`, and one on the server itself at `http://127.0.0.1:9090`. No open port is needed.
-- If the proxy is on another machine and you must open the port, don't rely on `ufw`, as above. Let only the
-  proxy in with your hosting company's firewall, then check from elsewhere, such as a phone on mobile data, that
-  the port doesn't answer.
+- Leave `STATUS_ADDR=127.0.0.1:9090`. A proxy on the server itself reaches the pages at
+  `http://127.0.0.1:9090`. No open port is needed.
+- If the proxy is on another machine and you must open the port, let only the
+  proxy in with a firewall, then check from elsewhere, such as a phone on mobile data, that
+  the port doesn't answer. With `docker run -p`, don't rely on `ufw`, as above.
 
 Another website can point a name of its own at your server and have your browser read pages that need no
 password: the status page and `/metrics`, and with `SECUREADMIN=1` all of them. So set `ADMIN_HOSTS` to the name
@@ -279,9 +283,9 @@ you or your proxy use. IP addresses, `localhost`, names without a dot and those 
 `.home.arpa` always work. Without `ADMIN_HOSTS`, other names only work in an address without a port: for
 `http://status.example.com:9191`, also in Prometheus, it must be set.
 
-A VPN address also works, but if the VPN isn't up when Docker starts, Docker can't
-use the address and **the whole site stays down**. Other containers on the proxy's
-network can reach the status page too, and with `SECUREADMIN=1` all of these pages.
+A VPN address also works, but if the VPN isn't up when the server starts, it can't
+use the address and **the whole site stays down**. Anyone who can reach `STATUS_ADDR`
+can open the status page too, and with `SECUREADMIN=1` all of these pages.
 
 `/healthz` answers `ok`; Docker checks it every 30 s. `/metrics` is in Prometheus
 format, and names the version in `speedtest_build_info`. Worth an alert:

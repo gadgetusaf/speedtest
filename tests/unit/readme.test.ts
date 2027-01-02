@@ -29,6 +29,7 @@ test("an older image isn't given options it doesn't know, unless they are set", 
   const lines = command.split("\n").filter((l) => l.startsWith("      - "));
   assert.ok(lines.length > 20);
   for (const l of lines) {
+    if (l.startsWith(`      - "-addr=`)) continue; // the first image knew -addr; Compose now sets the host-network listen address
     if (first.some((o) => l.startsWith(`      - "-${o}=`))) continue;
     const [, name, option] = l.match(/"\$\{([A-Z_]+):\+-([a-z-]+)=/) ?? [];
     assert.equal(l, `      - "\${${name}:+-${option}=}\${${name}:--bench=false}"`);
