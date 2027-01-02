@@ -1,5 +1,5 @@
 import { median } from "../engine/stats.ts";
-import { culprit } from "./answer.ts";
+import { cleared, culprit } from "./answer.ts";
 import { alone, atHome, type Crowded, isUnsure, surest, type Unsure } from "./crowded.ts";
 import { diagnose, distant, fair, heldUp, unsteady } from "./diagnose.ts";
 import { dropouts, lasted, tally, type Watch } from "./drops.ts";
@@ -13,7 +13,7 @@ import { watchedWithin, within, withoutOwn } from "./report.ts";
 import { site } from "./site.ts";
 import type { Tool } from "./tools.ts";
 import { trend } from "./trends.ts";
-import { type KeptCheck, onCable, shortAtRouter, TRY_CABLE } from "./wifi.ts";
+import { atRouter, type KeptCheck, onCable, shortAtRouter, TRY_CABLE } from "./wifi.ts";
 
 // Says what is most likely wrong, from what is already saved here. Fixed rules:
 // no culprit without evidence, and always one next step.
@@ -78,6 +78,8 @@ const WALK = { text: "Walk around to find where it starts, before you move the r
 const MONITOR = { text: "Let the drop monitor watch, and press “It just froze” when it happens.", button: "Open the drop monitor", go: "monitor" } as const;
 const FINDER = { text: "The problem finder, a free program for a computer at home, tells which part failed.", button: "Open the problem finder", go: "finder" } as const;
 const DEVICE = { text: "Test this device and another one in the same spot.", button: "Compare two devices", go: "device" } as const;
+const FRONT = { ...RUN, text: "Run a test with this page in front until it's done." } as const;
+const IN_BACK = "This page was in the background, or this site's setup put each test on one connection.";
 const REPORT = { text: "Make a report and send it to your provider.", button: "Make a report", go: "times" } as const;
 
 export function guide(choice: Choice, known: Known): Answer {
@@ -101,29 +103,42 @@ export function guide(choice: Choice, known: Known): Answer {
     return those.length * 2 >= recent.length && those.length > 0 ? those : null;
   };
   const shown = (those: Entry[]) => `${those.length} of ${tests(recent.length)} from ${span(recent.map((e) => e.at))}`;
+  /** Tests that may all be off blame nobody by themselves. */
+  const shared = recent.every((e) => k.unsure?.shared.has(e.at));
+  const doubtful = recent.every((e) => isUnsure(e.at, k.unsure));
+  const held = () => most((e) => {
+    const b = diagnose(e.result).busy;
+    return b && heldUp(e.result, b);
+  });
+  const rose = (busy: Entry[]) => `Ping rose by 60 ms or more during ${shown(busy)}.`;
   /** Big transfers hold up everything else, if most tests show it. */
   const filled = (): Answer | null => {
-    const busy = most((e) => {
-      const b = diagnose(e.result).busy;
-      return b && heldUp(e.result, b);
-    });
+    const busy = doubtful ? null : held();
     return busy && {
       says: "Likely big transfers: they hold up everything else on your line.",
-      evidence: [`Ping rose by 60 ms or more during ${shown(busy)}.`],
+      evidence: [rose(busy)],
       next: { text: "Look for “Smart Queue” or “QoS” in your router's settings, turn it on and test again.", button: "Run a test", go: "run" },
     };
   };
   /** Trouble with delay. In the order of answer.ts, so that both name the same thing:
    * a full line makes pings jump as well, and that isn't the Wi-Fi's doing. */
   const delay = (): Answer | null => {
+    // Another test here would be the same if they shared one connection, so then it mustn't ask for one.
+    const unclear = (evidence: string): Answer => shared
+      ? { says: "This site may make your ping look worse than it is, so it isn't clear yet.", evidence: [evidence, "This site's setup put each test on one connection, which can raise ping while it's busy."], next: { ...FINDER, text: "The problem finder, a free program for a computer at home, can tell if your connection is slow to answer." } }
+      : { says: "Your recent tests may be off, so it isn't clear yet.", evidence: [evidence, IN_BACK], next: FRONT };
+    const busy = doubtful ? held() : null;
+    if (busy) return unclear(rose(busy));
     const full = filled();
     if (full) return full;
     const far = most((e) => distant(e.result, diagnose(e.result).busy));
     if (far) return { says: "Likely the distance: ping is high even when nothing else is going on.", evidence: [`Usually ${ms(median(recent.map((e) => e.result.ping.median)))} ms in ${tests(recent.length)} from ${span(recent.map((e) => e.at))}.`], next: { text: "Turn off any VPN and test again.", button: "Run a test", go: "run" } };
     const jumpy = most((e) => unsteady(fair(e.result)));
     if (!jumpy) return null;
+    const jumped = `Ping jumped a lot in ${shown(jumpy)}.`;
+    if (doubtful) return unclear(jumped);
     // The Wi-Fi check knows more than a guess from spikes.
-    const evidence = [`Ping jumped a lot in ${shown(jumpy)}.`, ...checked];
+    const evidence = [jumped, ...checked];
     return jumpy.every((e) => onCable(e.name))
       ? { says: "The connection is unsteady, and it isn't this device's Wi-Fi, as those tests were on a cable.", evidence, next: FINDER }
       : wifi?.kind === "same" && wifi.cable
@@ -135,17 +150,22 @@ export function guide(choice: Choice, known: Known): Answer {
     if (!recent.length) return { says: none("There's no recent test to go by."), evidence: [], next: first };
     const low = DIRECTIONS.filter((key) => k.plan[key] > 0 && usual(key) < k.plan[key] * LOW_SHARE && !atLimit(usual(key), key));
     const evidence = [measured()];
+    const wired = recent.every((e) => onCable(e.name));
     if (low.length) {
       evidence.push(`That's ${low.map((key) => `${Math.round((usual(key) / k.plan[key]) * 100)}% of the ${key}`).join(" and ")} you pay for.`, ...checked);
-      const short = wifi?.kind === "lost" && low.map((key) => shortAtRouter(wifi, key, k.plan)).find((s) => s !== null);
-      if (short) return wifi!.cable
+      // On a cable, it isn't this device's Wi-Fi, and a check without one tells nothing more. As in answer.ts.
+      const told = wifi && (wifi.cable ? wifi.kind === "lost" : wifi.kind !== "unclear" && !wired) ? wifi : null;
+      const short = told && low.map((key) => shortAtRouter(told, key, k.plan)).find((s) => s !== null);
+      if (short) return told!.cable
         ? { says: "Too little reaches your home, and your Wi-Fi loses more of it.", evidence: [...evidence, short], next: REPORT }
         : { says: "It's slow beside your router too, so Wi-Fi in one room isn't all of it.", evidence: [...evidence, short], next: TRY_CABLE };
-      if (wifi?.kind === "lost") return { says: "Your Wi-Fi is likely part of it.", evidence, next: { text: "Move the router or add an access point, then check again.", button: "Open the Wi-Fi check", go: "wifi" } };
+      // What a room loses says nothing about tests at the router.
+      if (wifi?.kind === "lost" && !recent.every((e) => atRouter(e.name))) return { says: "Your Wi-Fi is likely part of it.", evidence, next: { text: "Move the router or add an access point, then check again.", button: "Open the Wi-Fi check", go: "wifi" } };
       // Another test here would be the same, so this mustn't ask for one.
-      if (recent.every((e) => k.unsure?.shared.has(e.at))) return { says: "This site may read your line too low, so it isn't clear yet.", evidence: [...evidence, "This site's setup put each test on one connection, which slows down fast lines."], next: { ...FINDER, text: "Another speed test site can tell. If it's slow there too, the problem finder shows which part." } };
-      if (recent.every((e) => isUnsure(e.at, k.unsure))) return { says: "Your recent tests may read low, so it isn't clear yet.", evidence: [...evidence, "This page was in the background, or this site's setup put each test on one connection."], next: { ...RUN, text: "Run a test with this page in front until it's done." } };
-      if (wifi?.kind === "same" && wifi.cable) return { says: "Likely your provider or the router, as Wi-Fi was as fast as the cable.", evidence, next: REPORT };
+      if (shared) return { says: "This site may read your line too low, so it isn't clear yet.", evidence: [...evidence, "This site's setup put each test on one connection, which slows down fast lines."], next: { ...FINDER, text: "Another speed test site can tell. If it's slow there too, the problem finder shows which part." } };
+      if (doubtful) return { says: "Your recent tests may read low, so it isn't clear yet.", evidence: [...evidence, IN_BACK], next: FRONT };
+      if (cleared(wifi, usual(low[0]!), low[0]!, k.plan)) return { says: "Likely your provider or the router, as Wi-Fi was as fast as the cable.", evidence, next: REPORT };
+      if (wired) return { says: "You get much less than you pay for, and it isn't this device's Wi-Fi.", evidence: [...evidence, "Those tests were on a cable, so it's the cable or its port, the router or your provider."], next: FINDER };
       return { says: "You get much less than you pay for. It isn't clear yet whether that's Wi-Fi or your provider.", evidence, next: { ...WIFI, text: "Do the Wi-Fi check, with a cable at the router if you can." } };
     }
     const hours = slowTimesHere(within(k.entries, DAYS, k.now), k.crowded, k.unsure);
@@ -159,12 +179,14 @@ export function guide(choice: Choice, known: Known): Answer {
     if (most((e) => unplanned.some((key) => e.result[key] < COMFORT[key] && culprit(e, k, null, wifi, key)?.who === "wifi"))) return { says: "Your Wi-Fi is likely part of it.", evidence: [...evidence, ...checked], next: WALK };
     if (unplanned.length) return { says: `Your ${weak.join(" and ")} ${weak.length > 1 ? "are" : "is"} low, but that may be what you pay for.`, evidence: wifi?.kind === "same" ? [...evidence, ...checked] : evidence, next: { text: "Enter your plan's speeds to compare.", button: "Enter my plan", go: "plan" } };
     const short = weak.filter((key) => usual(key) / k.plan[key] < CLOSE_SHARE);
-    if (short.length && !(wifi?.kind === "same" && wifi.cable)) return {
+    const got = `That's ${short.map((key) => `${Math.round((usual(key) / k.plan[key]) * 100)}% of the ${key}`).join(" and ")} you pay for.`;
+    if (short.length && !wired && !cleared(wifi, usual(short[0]!), short[0]!, k.plan)) return {
       says: "You get most of what you pay for, but not all. Wi-Fi often takes that much.",
-      evidence: [...evidence, `That's ${short.map((key) => `${Math.round((usual(key) / k.plan[key]) * 100)}% of the ${key}`).join(" and ")} you pay for.`, ...checked],
+      evidence: [...evidence, got, ...checked],
       next: wifi?.kind === "lost" ? WALK : WIFI,
     };
     if (slowed) return slowed;
+    if (short.length) return { says: "You get most of what you pay for, but not all.", evidence: [...evidence, `${got} A little less than the plan is common.`, ...checked], next: { text: "See how your tests compare.", button: "See the plan", go: "plan" } };
     if (weak.length) return { says: "Likely the plan itself: you get about what you pay for, and it isn't much.", evidence, next: { text: "Only a faster plan raises that. See how your tests compare.", button: "See the plan", go: "plan" } };
     if (DIRECTIONS.some((key) => usual(key) < COMFORT[key])) return { says: "Your tests show no problem, but this site's server can't deliver enough to show your full speed.", evidence, next: DEVICE };
     return { says: "Your tests look fine, so it may be one device or one site.", evidence: [...evidence, ...checked], next: DEVICE };

@@ -96,6 +96,7 @@ test("a failed test says whose trouble it is, as far as that is known", () => {
   assert.match(text("stall"), /^Data stopped moving.*drop monitor.*\(raw words\)$/);
   assert.equal(text(), "The test couldn't finish (raw words). Check your connection and try again.");
   assert.match(failText(new UploadError("Upload stalled", { ping: lat(12), download: 9, downloadPing: null }, "stall"), true), /^Data stopped moving/);
-  assert.match(failText(new LoadError("x"), false), /reload the page/);
+  assert.match(failText(new LoadError("x"), true), /reload the page/);
+  assert.match(failText(new LoadError("x"), false), /^You're offline/);
   assert.doesNotMatch(failText(new RefusedError({ reason: "hourly", retryAfter: 60 }), true), /connection|error/);
 });

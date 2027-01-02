@@ -57,6 +57,9 @@ export function axisTicks(max: number): number[] {
 
 export const dateTime = (at: number) => new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
+/** Keeps Hebrew, Arabic and the like apart from what follows, or the numbers after it swap places. */
+export const apart = (s: string) => (/[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u.test(s) ? `\u2068${s}\u2069` : s);
+
 /** Local date and time that is safe in a file name: 2026-12-28-0930. */
 export function fileStamp(at: number): string {
   const d = new Date(at);

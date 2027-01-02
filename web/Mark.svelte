@@ -14,4 +14,6 @@
   .Fair circle { fill: var(--fair); }
   .Fair path { stroke: #0b0b0b; }
   .Poor circle { fill: var(--poor); }
+  /* In the dark this red is then a light one, where white wouldn't show. */
+  @media (prefers-contrast: more) { .Poor path { stroke: light-dark(#ffffff, #0b0b0b); } }
 </style>

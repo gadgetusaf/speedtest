@@ -472,6 +472,8 @@
   .mood svg { flex: none; width: 1.125rem; height: 1.125rem; margin-top: 0.2rem; fill: none; stroke: #fff; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
   .fine circle { fill: var(--good); stroke: none; }
   .trouble .fill { fill: var(--poor); stroke: none; }
+  /* As in Mark.svelte. */
+  @media (prefers-contrast: more) { .trouble path:not(.fill) { stroke: light-dark(#ffffff, #0b0b0b); } }
   .unknown .hollow, .unknown .ask-mark { stroke: var(--ink-2); stroke-width: 1.5; }
   .details { margin-top: 0.75rem; min-width: 0; }
   .line { margin-block: 0.4rem; }
