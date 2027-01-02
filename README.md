@@ -50,9 +50,8 @@ To put it on the internet, use [Compose behind a proxy](#running-it-with-docker)
 ## Running it with Docker
 
 Compose is for a server behind a reverse proxy. It needs `compose.yaml` from this folder, and
-settings in a file called `.env` next to it. All but the first are optional:
+settings in a file called `.env` next to it. All of them are optional:
 
-    PROXY_NETWORK=speedtest           # the Docker network your proxy is on
     OPERATOR='Example Co'             # who runs the site, for the privacy policy
     CONTACT=hello@example.com
     DAILY_GB=130                      # stop starting tests after this much data in a day
@@ -65,9 +64,10 @@ Then start it. The same command updates it later, and applies changed settings:
     docker compose pull && docker compose up -d    # the image GitHub built and tested
     docker compose up -d --build                   # or build it here
 
-**The network.** Compose joins the Docker network your proxy is on, and stops if there is none by that
-name. `docker network ls` lists yours. If your proxy isn't in Docker, create one with
-`docker network create speedtest`.
+**The network.** On a first start Compose creates a Docker network named `speedtest`. Put the
+proxy on that network, or set `PROXY_NETWORK` to the network it already uses and
+`PROXY_NETWORK_EXTERNAL=true`. `docker network ls` lists yours. If the network is already
+there and Compose did not create it, set `PROXY_NETWORK_EXTERNAL=true` as well.
 
 **The proxy.** Point it at `http://speedtest:8080`, or at `BIND_IP` and `PORT` if it isn't on that network.
 [What it must do](#before-putting-it-on-the-internet) is listed below.
@@ -161,7 +161,8 @@ running programs. With `docker run`, your pages need a port and a password:
 
 | In `.env` | Option | Default | What it does |
 |---|---|---|---|
-| `PROXY_NETWORK` | none | `speedtest` | The Docker network the proxy is on. |
+| `PROXY_NETWORK` | none | `speedtest` | The Docker network the proxy is on. Compose creates it unless `PROXY_NETWORK_EXTERNAL` is true. |
+| `PROXY_NETWORK_EXTERNAL` | none | false | `true` joins a network that already exists, such as the one the proxy made. |
 | `BIND_IP` | none | `127.0.0.1` | Where the site listens: this computer only, or `0.0.0.0` for all of this machine's IPv4 addresses. |
 | `PORT` | none | 8080 | The port on that address. |
 | `IMAGE` | none | `ghcr.io/gadgetusaf/speedtest:latest` | With a commit's full number instead of `latest`, stays on one version, or [goes back](#security-updates). |
@@ -237,7 +238,7 @@ With `docker run`, restarting isn't enough. Get the new image, remove the contai
 To go back to an older version, set [`IMAGE`](#addresses-and-folders) to `ghcr.io/gadgetusaf/speedtest:` and the number
 you noted, and run `docker compose up -d`. First take settings
 that version doesn't have yet out of `.env`, or it won't start; `docker compose logs` then names the first one. If your
-`compose.yaml` is from before January 2027, get the newest one too, as it passed every setting, also unused ones.
+`compose.yaml` still stops when the Docker network is missing, get the newest one too, as it passed every setting, also unused ones.
 
 GitHub pauses the weekly build after 60 days without a commit; the Actions tab has a
 button to turn it back on. A weekly build without other changes has the same number; only the Go version under

@@ -57,7 +57,8 @@ volumes:
   data:
 
 networks:
-  # The Docker network the reverse proxy is on.
+  # Created on a first start. To join a network that already exists, set
+  # PROXY_NETWORK to its name and PROXY_NETWORK_EXTERNAL=true.
   proxy:
     name: ${PROXY_NETWORK:-speedtest}
-    external: true
+    external: ${PROXY_NETWORK_EXTERNAL:-false}

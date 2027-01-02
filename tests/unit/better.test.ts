@@ -94,3 +94,13 @@ test("every limit can be set in .env, and is the server's own if it isn't", () =
     assert.match(readme, new RegExp(`^    ${name}=`, "m"));
   }
 });
+
+test("Compose creates the proxy network on a first start, and can still join one that exists", () => {
+  const [compose, readme, workflow] = [file("compose.yaml"), file("README.md"), file(".github/workflows/check.yml")];
+  assert.match(compose, /name: \$\{PROXY_NETWORK:-speedtest\}/);
+  assert.match(compose, /external: \$\{PROXY_NETWORK_EXTERNAL:-false\}/);
+  assert.doesNotMatch(compose, /external: true/);
+  assert.match(readme, /PROXY_NETWORK_EXTERNAL/);
+  assert.doesNotMatch(readme, /docker network create/);
+  assert.doesNotMatch(workflow, /docker network create/);
+});
