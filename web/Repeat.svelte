@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { once } from "./twice.ts";
+  import { held, once } from "./twice.ts";
+  import Words from "./Words.svelte";
   import { keepAwake } from "./awake.ts";
   import { alone, atHome, type Crowded } from "./crowded.ts";
   import { askPermission, isSlow, notifySlow, type Permission, suggestLimit } from "./alerts.ts";
@@ -156,21 +157,18 @@
 </script>
 
 <p class="note">
-  {#if active}
-    {awake ? "Keep this page open and in view, and the screen stays on." : "Keep this page open and your device awake."} It stops at {time(ends)}.
-  {:else}
-    See when your connection slows down. Keep this page open and your device awake. It stops after {HOURS} hours.
-  {/if}
+  <Words text={active ? `${awake ? "Keep this page open and in view, and the screen stays on." : "Keep this page open and your device awake."} It stops at ${time(ends)}.`
+    : `See when your connection slows down. Keep this page open and your device awake. It stops after ${HOURS} hours.`} />
 </p>
 <div class="row">
   <label>Every <select bind:value={minutes} disabled={active}>{#each CHOICES as c (c)}<option value={c}>{c} minutes</option>{/each}</select></label>
   <!-- Never off, only faded: after Stop during a test, the keyboard would lose its place. -->
-  <button class="quiet" aria-disabled={blocked && !active} onclick={once(() => { if (active || !blocked) toggle(); })}>{active ? "Stop repeating" : "Start repeating"}</button>
+  <button class="quiet" aria-disabled={blocked && !active} onclick={once(() => { if (active || !blocked) toggle(); })} onkeydown={held}><Words text={active ? "Stop repeating" : "Start repeating"} /></button>
 </div>
-{#if !active && last}<p class="note">{dataText(last, minutes)}</p>{/if}
+{#if !active && last}<p class="note"><Words text={dataText(last, minutes)} /></p>{/if}
 <!-- Always here, so that screen readers hear what appears in it. -->
-<div role="status">{#if slow.length}<div class="slow"><b>Below your limit:</b> {slow.map((e) => `${time(e.at)}, ${speed(e.result.download)} Mbps`).join("; ")}</div>{/if}</div>
-<p class="status" role="status">{status}</p>
+<div role="status">{#if slow.length}<div class="slow"><b>Below your limit:</b> <Words text={slow.map((e) => `${time(e.at)}, ${speed(e.result.download)} Mbps`).join("; ")} /></div>{/if}</div>
+<p class="status" role="status"><Words text={status} /></p>
 {#if done && turns.length > 1}
   <svg class="bars" width={turns.length * 14} height="56" viewBox="0 0 {turns.length * 14} 56" preserveAspectRatio="none" role="img" aria-label="Download speed of the {done} {done === 1 ? 'test' : 'tests'} in this series, oldest first{failed ? `, with a cross for each that couldn't run` : ''}. The list of your tests has every value.">
     {#each turns as t, i}
@@ -178,9 +176,9 @@
       {:else}<rect class={{ shared: crowded.has(t.at), low: slow.includes(t) }} x={i * 14 + 1} y={56 - tall(t.result.download)} width="12" height={tall(t.result.download)} />{/if}
     {/each}
   </svg>
-  <p class="note">{range}{#if others}{" "}Pale bars don't count, as others were testing at the same time.{/if}{#if failed}{" "}A cross marks a test that couldn't run.{/if}</p>
+  <p class="note"><Words text={[range, others && "Pale bars don't count, as others were testing at the same time.", failed && "A cross marks a test that couldn't run."].filter(Boolean).join(" ")} /></p>
 {/if}
-{#if failed}<p class="note">{missedText(gaps, time)}</p>{/if}
+{#if failed}<p class="note"><Words text={missedText(gaps, time)} /></p>{/if}
 <div class="row alerts">
   <label><input type="checkbox" checked={alerting} onchange={(e) => setAlerting(e.currentTarget.checked)} /> Alert me when download is below</label>
   <label><input class="limit" type="number" inputmode="decimal" min="0" step="any" value={limit || null} aria-label="Alert limit, Mbps" onchange={(e) => (chosen = e.currentTarget.valueAsNumber || 0)} /> Mbps</label>

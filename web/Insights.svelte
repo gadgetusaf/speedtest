@@ -14,6 +14,7 @@
   import MonthsChart from "./MonthsChart.svelte";
   import { trend } from "./trends.ts";
   import { median } from "../engine/stats.ts";
+  import Words from "./Words.svelte";
 
   let { entries: every, crowded, unsure = SURE, mobile, plan, watches, found }: { entries: Entry[]; crowded: Crowded; unsure?: Unsure; mobile?: Crowded; plan: Plan; watches: Watch[]; found: Found | null } = $props();
 
@@ -136,15 +137,15 @@
   {/if}
   {#if entries.length}
   <h3 class="part">Time of day</h3>
-  <p>{times.text}</p>
-  {#if progress}<p class="note">{progress}</p>{/if}
+  <p><Words text={times.text} /></p>
+  {#if progress}<p class="note"><Words text={progress} /></p>{/if}
   {#if kept.length}<HoursChart entries={kept} />{/if}
-  <p class="note">This site's server can have slow times too.{left ? ` ${left} ${left === 1 ? "test" : "tests"} made while others were testing ${left === 1 ? "is" : "are"} left out here.` : ""}{away.length ? ` ${awayText(away.length)}` : ""}{mixedNames(picked).length ? " Tests with different names are mixed here; pick one name for a fairer comparison." : ""}</p>
+  <p class="note"><Words text={`This site's server can have slow times too.${left ? ` ${left} ${left === 1 ? "test" : "tests"} made while others were testing ${left === 1 ? "is" : "are"} left out here.` : ""}${away.length ? ` ${awayText(away.length)}` : ""}${mixedNames(picked).length ? " Tests with different names are mixed here; pick one name for a fairer comparison." : ""}`} /></p>
   <h3 class="part">Month by month</h3>
-  <p>{months.text}{months.name && !name && names.length ? ` For tests named “${months.name}”, as ${mostly ? "you have most of those" : "names aren't mixed here"}.` : ""}</p>
+  <p><Words text={`${months.text}${months.name && !name && names.length ? ` For tests named “${months.name}”, as ${mostly ? "you have most of those" : "names aren't mixed here"}.` : ""}`} /></p>
   {#if months.months.length > 1}<MonthsChart months={months.months} />{/if}
   {:else}
-  <p class="note">Run some tests to see when your connection is slow.{away.length ? ` ${awayText(away.length)}` : ""}</p>
+  <p class="note">Run some tests to see when your connection is slow. <Words text={away.length ? awayText(away.length) : ""} /></p>
   {/if}
   {#if !made}<button bind:this={opener} class="quiet" onclick={open}>Make a report for your provider</button>{/if}
 </div>
@@ -157,6 +158,9 @@
   </div>
   <article class="report" aria-labelledby="report">
     <h3 id="report" bind:this={heading} tabindex="-1">Internet speed report</h3>
+    <!-- All of it anew for another period or name, so that a translated one keeps no old numbers.
+      Not for each ping of the drop monitor, or nobody could select the text. -->
+    {#key [inReport, plan, outages]}
     {#if inReport.length}
       <p>
         {inReport.length} {inReport.length === 1 ? "test" : "tests"}{name ? ` named “${name}”` : ""}, {dateTime(inReport.at(-1)!.at)} to {dateTime(inReport[0]!.at)} ({zone}).
@@ -203,6 +207,7 @@
     {:else}
       <p>No tests in this period.{#if awayInReport}{" "}{awayText(awayInReport)}{/if}</p>
     {/if}
+    {/key}
   </article>
 {/if}
 

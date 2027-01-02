@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
-  import { answer, assumesHome, failText, halfAnswer, type Link, linkOf, loadHome, saveHome } from "./answer.ts";
+  import { answer, assumesHome, failText, halfAnswer, type Link, linkOf, loadHome, newer, saveHome } from "./answer.ts";
   import Answer from "./Answer.svelte";
   import { keepAwake } from "./awake.ts";
   import { fromHash as fromHomeTest, type FromHome, toHash as homeTestHash } from "./home/back.ts";
@@ -40,6 +40,8 @@
   import SingleCheck from "./Single.svelte";
   import { singleGB } from "./single.ts";
   import { historyNews, type Layer as LayerId, loadLayers, loadOpen, saveLayer, saveOpen, type State, type Tool, TOOLS } from "./tools.ts";
+  import { held, once } from "./twice.ts";
+  import Words from "./Words.svelte";
   import { type KeptCheck, loadKept, onCable, saveKept, stillCounts } from "./wifi.ts";
 
   /** `onsettled` runs once the tools are here, or couldn't be had. */
@@ -159,7 +161,10 @@
   /** Another tab tests. Both at once would share the line, and over plain HTTP a browser
    * has too few connections for two, so neither would finish. */
   let elsewhere = false;
-  $effect(() => hearTests((on) => (elsewhere = on)));
+  $effect(() => hearTests((on) => {
+    elsewhere = on;
+    if (!on && message === ELSEWHERE) message = ""; // it isn't true any more
+  }));
   $effect(() => (filling ? tellTest() : undefined));
 
   /** The tools come after the page itself: most visitors only want the test, and a slow line would
@@ -222,11 +227,12 @@
   const link = $derived<Link | null>(onMobile ? "mobile" : (opened || seenLink === "mobile" ? null : seenLink ?? saidLink) ?? (named ? "cable" : null));
   // Nor does one on mobile data.
   const planFor = $derived(!ours || onMobile ? NO_PLAN : plan);
-  const diagnosis = $derived(result && diagnose(result, planFor, link));
   const wifiSays = $derived(stillCounts(kept, marks.mobile));
   /** With the name it has now, as that says which tests it is compared with. Only for one's own new result: others say nothing about this connection now. */
-  const judged = (link: Link | null) => (shown && !opened ? answer(saved ?? shown, { entries: history, crowded, unsure, mobile: marks.mobile, plan, watches, found, wifi: wifiSays, home: inside ?? homeTest, hidden: wasHidden, shared, link }, Date.now()) : null);
+  const judged = (link: Link | null) => (shown && !opened ? answer(saved ?? shown, { entries: history, crowded, unsure, mobile: marks.mobile, plan, watches, found, wifi: wifiSays, home: newer(inside, homeTest), hidden: wasHidden, shared, link }, Date.now()) : null);
   const verdict = $derived(judged(link));
+  const doubtful = $derived(ours && [marks.crowded, marks.hidden, marks.shared].some((m) => m.has(shown!.at)));
+  const diagnosis = $derived(result && diagnose(result, planFor, link, { doubtful, notWifi: verdict?.notWifi }));
   /** Most browsers don't say how the device is connected, and then the answer takes Wi-Fi at home for granted. */
   const askLink = $derived.by(() => {
     if (seenLink || opened || !shown) return false;
@@ -255,6 +261,8 @@
     : location.hash === "#r=gone" ? "That short link has expired or was deleted."
     : "That link doesn't contain a readable result. It may have been cut off.",
   );
+  /** Why the button did nothing, as the status line speaks of the result on screen then. */
+  const refused = $derived(message === ELSEWHERE && (shown || broken) ? message : "");
   const status = $derived(
     readying ? "Getting ready…"
     : phase === "ping" ? "Measuring ping…"
@@ -300,7 +308,8 @@
   function takeInside() {
     const h = fromHomeTest(location.hash);
     if (h !== undefined) window.history.replaceState(null, "", location.pathname + location.search);
-    if (h) stored(() => saveHome(localStorage, homeTestHash(h)), undefined);
+    // An older link, opened again, doesn't replace a newer test.
+    if (h && h === newer(h, stored(() => loadHome(localStorage), null))) stored(() => saveHome(localStorage, homeTestHash(h)), undefined);
     return h;
   }
   function takeSignal() {
@@ -503,10 +512,7 @@
     if (has("finder")) setFound(found, false);
     if (has("data")) data = readData(data);
     if (has("wifi-result") && !keptUnsaved) kept = stored(() => loadKept(localStorage), kept);
-    if (has("home-result")) {
-      const h = stored(() => loadHome(localStorage), null);
-      if (h && h.at > (homeTest?.at ?? 0)) homeTest = h; // the finder's link opens in a new tab
-    }
+    if (has("home-result")) homeTest = newer(stored(() => loadHome(localStorage), null), homeTest); // the finder's link opens in a new tab
   }
   function setData(d: DataUse) {
     data = d;
@@ -566,10 +572,6 @@
     linked = undefined;
   }
 
-  /** The second click of a double click would stop the test that the first one started. */
-  const press = (e: MouseEvent) => { if (e.detail < 2) toggle(); };
-  /** So would holding Enter, which presses a button again and again. */
-  const held = (e: KeyboardEvent) => { if (e.repeat && e.key === "Enter") e.preventDefault(); };
   function toggle() {
     if (!abort) return void allowed(1).then((yes) => {
       if (!yes || abort) return;
@@ -608,6 +610,7 @@
   let round: { last?: number } = {};
   $effect(() => { if (!repeating) round = {}; });
 
+  const linkNow = () => linkOf((navigator as { connection?: unknown }).connection);
   /** Runs a test and says whether it finished. */
   async function run(name?: string): Promise<boolean> {
     if (elsewhere && (await testsElsewhere())) {
@@ -634,6 +637,7 @@
     let done = 0;
     try {
       await ready(controller.signal);
+      const before = linkNow();
       const r = await runSpeedTest({
         warmup: WARMUP,
         duration: DURATION,
@@ -653,7 +657,8 @@
       clearLink(); // a history link may have been clicked meanwhile
       shared = r.shared ?? false;
       half = null;
-      seenLink = linkOf((navigator as { connection?: unknown }).connection);
+      // A phone may join the Wi-Fi midway, and then a part was still measured on mobile data.
+      seenLink = before === "mobile" ? before : linkNow();
       latest = settle({ at: Date.now(), result: fair(r), ...(name && { name }) });
       const { at } = latest;
       done = at;
@@ -665,7 +670,10 @@
       live = { ping: 0, download: 0, upload: 0 };
       failure = e;
       message = controller.signal.aborted ? STOPPED : failText(e, navigator.onLine);
-      if (!controller.signal.aborted) half = e instanceof UploadError ? { got: e.half, why: e.message, message, again: half !== null } : null;
+      if (!controller.signal.aborted) {
+        clearLink(); // as above, or that result would hide why this one failed
+        half = e instanceof UploadError ? { got: e.half, why: e.message, message, again: half !== null } : null;
+      }
       return false;
     } finally {
       // One that was stopped moved data too.
@@ -780,12 +788,12 @@
   <!-- Before the dial, as they say whose numbers those are. -->
   {#if opened && shown}
     <section class="card" aria-labelledby="opened">
-      <h2 id="opened" tabindex="-1" bind:this={heading}>{mine ? "Saved result" : "Shared result"}</h2>
-      <p>{dateTime(shown.at)}</p>
+      <h2 id="opened" tabindex="-1" bind:this={heading}><Words text={mine ? "Saved result" : "Shared result"} /></h2>
+      <p><Words text={dateTime(shown.at)} /></p>
       <p class="fine">
-        {mine
+        <Words text={mine
           ? [comparison ?? "This is one of your earlier tests.", crowded.has(shown.at) && CROWDED, unsure.hidden.has(shown.at) && HIDDEN, unsure.shared.has(shown.at) && `${SHARED}.`, onMobile && MOBILE].filter(Boolean).join(" ")
-          : "Someone sent you this result. It describes their connection, not yours, and links can be edited, so it isn't proof."}
+          : "Someone sent you this result. It describes their connection, not yours, and links can be edited, so it isn't proof."} />
       </p>
       <div class="ways">
         {#if mine}<button class="quiet" aria-pressed={onMobile} onclick={() => setMobile(shown.at, !onMobile)}>On mobile data</button>{/if}
@@ -795,7 +803,7 @@
   {/if}
   {#if broken && result}
     <section class="card" aria-label="Broken link">
-      <p role="status">{broken} Below is the last test you ran here.</p>
+      <p role="status"><Words text={`${broken} Below is the last test you ran here.`} /></p>
       <button class="quiet" onclick={() => { clearLink(); main?.focus(); }}>Close</button>
     </section>
   {/if}
@@ -803,17 +811,18 @@
     <section class="card" aria-labelledby="inside">
       <h2 id="inside">Test inside your home</h2>
       <div role="status">
-        <p>{insideSays ? insideSays.headline : "That link from the problem finder can't be read. It may have been cut off."}</p>
+        <p><Words text={insideSays ? insideSays.headline : "That link from the problem finder can't be read. It may have been cut off."} /></p>
         {#if inside && insideSays}{#each [...homeNumbers(inside), ...insideSays.notes] as n (n)}<p class="fine">{n}</p>{/each}{/if}
       </div>
-      <button class="quiet" onclick={() => { homeTest = inside ?? homeTest; inside = undefined; main?.focus(); }}>Close</button>
+      <button class="quiet" onclick={() => { homeTest = newer(inside, homeTest); inside = undefined; main?.focus(); }}>Close</button>
     </section>
   {/if}
   <section bind:this={meter} class={{ meter: true, idle }} aria-label="Test">
     <Gauge download={speeds.download} upload={speeds.upload} {top} {idle} {...gauge} />
-    <button bind:this={main} class={{ running: filling }} onclick={press} onkeydown={held}>{filling ? "Stop" : opened ? "Test my connection" : result || message ? "Run again" : "Start test"}</button>
+    <button bind:this={main} class={{ running: filling }} onclick={once(toggle)} onkeydown={held}><Words text={filling ? "Stop" : opened ? "Test my connection" : result || message ? "Run again" : "Start test"} /></button>
     <!-- The answer below says it in fewer words. Screen readers get both. -->
-    <p class={{ status: true, trouble, sr: verdict !== null || halfway !== null }} role="status">{status}</p>
+    <p class={{ status: true, trouble, sr: verdict !== null || halfway !== null }} role="status"><Words text={status} /></p>
+    {#if refused}<p class="refused" role="alert">{refused}</p>{/if}
     {#if phase}<Score {phase} values={live} {download} {upload} {pings} length={WARMUP + DURATION} />
     {:else if result && shown}
       <Score phase={null} values={{ download: result.download, upload: result.upload, ping: result.ping.median }}
@@ -821,11 +830,11 @@
     {/if}
     <p class="fine">
       {#if result && !opened}
-        {#if shown && crowded.has(shown.at)}{CROWDED}{/if}
-        {#if shared}{SHARED}{site.busyPing ? " and busy ping high." : "."}{/if}
-        {#if wasHidden}{HIDDEN}{/if}
+        {#if shown && crowded.has(shown.at)}<span>{CROWDED}</span>{/if}
+        {#if shared}<span>{SHARED}{site.busyPing ? " and busy ping high." : "."}</span>{/if}
+        {#if wasHidden}<span>{HIDDEN}</span>{/if}
       {:else if !running && !result && each === null}
-        Fast connections can use several GB of data per test.
+        <span>Fast connections can use several GB of data per test.</span>
       {/if}
     </p>
     {#if verdict}
@@ -839,13 +848,13 @@
     {:else if halfway}<Answer {...halfway} busy={repeating} ongo={follow} />{/if}
     {#if result && diagnosis}
       <ul class="uses" aria-label="Good enough for">
-        {#each diagnosis.ratings as r (r.name)}<li><Mark level={r.level} />{r.name}: {r.level.toLowerCase()}</li>{/each}
+        {#each diagnosis.ratings as r (r.name)}<li><Mark level={r.level} /><Words text={`${r.name}: ${r.level.toLowerCase()}`} /></li>{/each}
       </ul>
     {/if}
     {#if result}<Everyday {result} mine={!opened || mine} />{/if}
-    {#if last}<a class="last" href={toHash(last)} onclick={(e) => { if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) void showPicked(toHash(last)); }}>
+    {#if last}{#key toHash(last)}<a class="last" href={toHash(last)} onclick={(e) => { if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) void showPicked(toHash(last)); }}>
       <span>Last test</span> <span><b>{least(last.result.download, "download")}</b> Mbps down, <b>{least(last.result.upload, "upload")}</b> up</span> <span>{dateTime(last.at)}</span>
-    </a>{/if}
+    </a>{/key}{/if}
     {#if saveFailed && !layers.tools}<p class="fine">{UNSAVED.replace("these", "your tests")}</p>{/if}
     {#if site.log}<p class="fine">{logNotice(site.log)} <a href="/privacy">Privacy policy</a></p>{/if}
     {#if !running && (each !== null || data.used || data.limit)}<DataForm {data} {each} onchange={setData} />{/if}
@@ -854,7 +863,7 @@
   <div class="first">
     {#if active.length && !layers.tools}
       <ul class="active" aria-label="Running">
-        {#each active as t (t)}<li><button class="quiet" onclick={() => openTool(t)}><i></i>{TOOLS[t]}: {states[t]!.on}</button></li>{/each}
+        {#each active as t (t)}<li><button class="quiet" onclick={() => openTool(t)}><i></i><Words text={`${TOOLS[t]}: ${states[t]!.on}`} /></button></li>{/each}
       </ul>
     {/if}
   </div>
@@ -873,20 +882,20 @@
     {/if}
   <section class="results" aria-labelledby="results">
     <h2 id="results">Results</h2>
-    {#if comparison && !opened}<p class="compare">{comparison}</p>{/if}
-    {#if reached}<p class="compare">{reached}</p>{/if}
+    {#if comparison && !opened}<p class="compare"><Words text={comparison} /></p>{/if}
+    {#if reached}<p class="compare"><Words text={reached} /></p>{/if}
     <dl>
       {#each rows as r (r.name)}
         <div>
           <dt>{#if r.key}<i class={r.key}></i>{/if}{r.name}</dt>
-          <dd class="value">{r.value}</dd>
-          <dd class="note">{r.note}</dd>
+          <dd class="value"><Words text={r.value} /></dd>
+          <dd class="note"><Words text={r.note} /></dd>
         </div>
       {/each}
     </dl>
     {#if site.log && saved && numbers.has(saved.at)}{#key saved.at}<RecordNumber number={numbers.get(saved.at)!} />{/key}{/if}
     {#if !opened || mine}<PlanForm {plan} onchange={setPlan} />{/if}
-    {#if latest && !running && !opened && !shared}<SingleCheck download={latest.result.download} found={single} hidden={singleHidden} step={singleStep} value={singleNow} problem={singleProblem} busy={repeating} run={runCompare} stop={() => abort?.abort()} />{/if}
+    {#if latest && !running && !opened && !shared}<SingleCheck download={latest.result.download} found={single} hidden={singleHidden} step={singleStep} value={singleNow} problem={singleProblem} busy={repeating || borrowed} run={runCompare} stop={() => abort?.abort()} />{/if}
   </section>
   </Layer>
   <Layer title="Tools" news={`${historyNews(history)}. Find what is wrong, watch for dropouts, or help someone`} bind:open={layers.tools} onchoose={(now) => chooseLayer("tools", now)}>
@@ -896,18 +905,18 @@
       check={runCheck} {allowed} stop={() => abort?.abort()} {borrow} {repeat} bind:repeating bind:heldBack {setHistory} setWatches={showWatches} {setFound} {keepCheck} onpick={showPicked} {everything} {keep} />
   {:else}
     <div class="coming" tabindex="-1" bind:this={wait}>
-      <p role="status">{lacking === "reload" ? "The tools couldn't be loaded. The site may have been updated since you opened this page, and opening it again should help."
+      <p role="status"><Words text={lacking === "reload" ? "The tools couldn't be loaded. The site may have been updated since you opened this page, and opening it again should help."
         : lacking ? "The tools couldn't be loaded. Check your connection, then try again."
-        : filling ? "The tools load when the test is done." : "Loading the tools…"}</p>
+        : filling ? "The tools load when the test is done." : "Loading the tools…"} /></p>
       {#if lacking === "reload"}<button class="quiet" disabled={filling} onclick={() => location.reload()}>Reload the page</button>
       {:else if lacking}<button class="quiet" onclick={() => { wait?.focus(); lacking = null; }}>Try again</button>{/if}
     </div>
   {/if}
   </Layer>
-  <div><p class="sr" role="status">{said}</p></div>
+  <div><p class="sr" role="status"><Words text={said} /></p></div>
   {#if asking}
     <dialog bind:this={dialog} aria-labelledby="ask" onclose={() => asking?.answer(dialog?.returnValue === "yes")}>
-      <p id="ask">{asking.text}</p>
+      <p id="ask"><Words text={asking.text} /></p>
       <div>
         <button class="quiet" onclick={() => dialog?.close("yes")}>Test anyway</button>
         <button class="quiet" onclick={() => dialog?.close("no")}>Don't test</button>
@@ -965,6 +974,7 @@
   .idle .status { margin-top: 0.25rem; min-height: 0; font-size: 1.0625rem; }
   .idle .trouble { margin: 0.5rem 0; padding: 0.75rem 1rem; font-size: 1rem; background: color-mix(in srgb, var(--fair) 12%, var(--surface)); border: 1px solid color-mix(in srgb, var(--fair) 55%, var(--grid)); border-radius: 0.875rem; overflow-wrap: anywhere; }
   .status.sr { margin: 0; min-height: 0; }
+  .refused { max-width: 30rem; margin: 0.5rem auto 1rem; text-wrap: balance; }
   .meter > .fine { margin-top: 0.5rem; }
   .meter > .fine:empty { display: none; }
   .meter:not(.idle) > button { margin-bottom: 1rem; }

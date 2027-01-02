@@ -2,6 +2,7 @@
   import { tick } from "svelte";
   import { type Found, merge, openFinderFile } from "./finder.ts";
   import FinderView from "./FinderView.svelte";
+  import Words from "./Words.svelte";
 
   interface Props {
     found: Found | null;
@@ -83,13 +84,13 @@
   A small free program for a computer at home that is always on. It checks your router, your provider and the internet every 2 seconds and tells which one failed. <a href={GUIDE}>How to get it</a>
 </p>
 <div class="row">
-  <button bind:this={opener} class="quiet" onclick={() => input?.click()}>{found ? "Open newer results" : "Open its results"}</button>
+  <button bind:this={opener} class="quiet" onclick={() => input?.click()}><Words text={found ? "Open newer results" : "Open its results"} /></button>
   <input bind:this={input} type="file" accept=".json,application/json" hidden onchange={(e) => pick(e.currentTarget)} />
   {#if found}
     <label>Period <select bind:value={days}>{#each PERIODS as p (p.days)}<option value={p.days}>{p.name}</option>{/each}</select></label>
     <button class="quiet" onclick={remove}>Remove results</button>
   {/if}
-  <span class="note" role="status">{#if about === found}{message}{#if before}{" "}<button bind:this={undoButton} class="undo" onclick={undo}>Undo</button>{/if}{/if}</span>
+  <span class="note" role="status">{#if about === found}<Words text={message} />{#if before}{" "}<button bind:this={undoButton} class="undo" onclick={undo}>Undo</button>{/if}{/if}</span>
 </div>
 
 {#if old > 1}<p class="note">These results are {old} days old. If the finder is still running, open a newer file to see what happened since.</p>{/if}

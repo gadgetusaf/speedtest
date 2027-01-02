@@ -32,7 +32,8 @@
   })));
 </script>
 
-<!-- The status line and results list say all of this in words. -->
+<!-- The status line and results list say all of this in words. A browser that translates the page
+  leaves the number alone, and what else changes is made anew, as in Words.svelte. -->
 <svg viewBox="0 0 320 240" aria-hidden="true">
   {#each [{ r: 122, v: download, c: "download" }, { r: 106, v: upload, c: "upload" }] as ring (ring.c)}
     <path class="track" d={arc(ring.r)} />
@@ -48,9 +49,9 @@
   {#each ticks as t (t.text)}
     <text class="tick" x={t.at[0]} y={t.at[1]} dy="4">{t.text}</text>
   {/each}
-  <text class={{ label: true, idle }} x="160" y="112">{label}</text>
-  <text class={{ value: true, idle, long: value.length > 7 }} x="160" y="165">{value}</text>
-  <text class={{ label: true, idle }} x="160" y="190">{unit}</text>
+  {#key label}<text class={{ label: true, idle }} x="160" y="112">{label}</text>{/key}
+  <text class={{ notranslate: true, value: true, idle, long: value.length > 7 }} x="160" y="165">{value}</text>
+  {#key unit}<text class={{ label: true, idle }} x="160" y="190">{unit}</text>{/key}
 </svg>
 
 <style>

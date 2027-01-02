@@ -109,9 +109,9 @@
   <!-- Always here, so that screen readers hear what appears in it. -->
   <div class={{ tip: readable }} role="status" bind:offsetWidth={tip} style:left="{Math.max(tip / 2 + 1, Math.min(width - tip / 2 - 1, x(at ?? 0)))}px">
     {#if at !== null && readable}
-      <span>{at.toFixed(1)} s</span>
+      <span translate="no">{at.toFixed(1)} s</span>
       {#each readout as r (r.key)}
-        {#if r.point}<span><i class={r.key}></i><b>{speed(r.point.mbps)}</b> {r.name}</span>{/if}
+        {#if r.point}<span><i class={r.key}></i><b translate="no">{speed(r.point.mbps)}</b> {r.name}</span>{/if}
       {/each}
     {/if}
   </div>
@@ -126,7 +126,7 @@
           <tr>
             <th scope="row">{s}</th>
             {#each series as r (r.key)}
-              <td>{cell(r.points, s)}</td>
+              <td translate="no">{cell(r.points, s)}</td>
             {/each}
           </tr>
         {/each}

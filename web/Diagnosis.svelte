@@ -4,6 +4,7 @@
   import { LIMITED } from "./limit.ts";
   import Mark from "./Mark.svelte";
   import { site } from "./site.ts";
+  import Words from "./Words.svelte";
 
   let { busy, ratings, advice }: Omit<Diagnosis, "headline"> = $props();
 
@@ -15,10 +16,10 @@
   {#if site.busyPing}<div class="grade">
     <h3>Busy-ping grade</h3>
     {#if busy}
-      <p class="letter">{busy.grade}</p>
+      <p class="letter" translate="no">{busy.grade}</p>
       <p class="added">
         <Mark level={GRADE_LEVEL[busy.grade]} />
-        {busy.added < 1 ? "No delay added" : `+${ms(busy.added)} ms ${busy.during === "busy" ? "when" : "while"} ${busy.during}`}
+        <Words text={busy.added < 1 ? "No delay added" : `+${ms(busy.added)} ms ${busy.during === "busy" ? "when" : "while"} ${busy.during}`} />
       </p>
       <ol aria-hidden="true">
         {#each GRADES as [grade] (grade)}<li class={{ on: grade === busy.grade }}>{grade}</li>{/each}
@@ -35,8 +36,8 @@
       {#each ratings as r (r.name)}
         <li>
           <span class="name">{r.name}</span>
-          <span class="level"><Mark level={r.level} />{r.level}</span>
-          <span class="note">{r.why}</span>
+          <span class="level"><Mark level={r.level} /><Words text={r.level} /></span>
+          <span class="note"><Words text={r.why} /></span>
         </li>
       {/each}
     </ul>
@@ -47,15 +48,15 @@
     {#if advice.length > 0}
       <ol class="advice">
         {#each advice as a (a.title)}
-          <li><b>{a.title}</b><span class="note">{a.detail}</span></li>
+          <li><b>{a.title}</b><span class="note"><Words text={a.detail} /></span></li>
         {/each}
       </ol>
     {:else}
       <!-- A slow download without any advice is one that this site's server held back. -->
       <p class="note">
-        {#if ratings[0]?.level !== "Good"}This test found nothing to fix. {LIMITED}
-        {:else if busy}Nothing to fix. Your connection is fast, steady and holds up when busy.
-        {:else}This test found nothing to fix. Your connection is fast and steady.{/if}
+        <Words text={ratings[0]?.level !== "Good" ? `This test found nothing to fix. ${LIMITED}`
+          : busy ? "Nothing to fix. Your connection is fast, steady and holds up when busy."
+          : "This test found nothing to fix. Your connection is fast and steady."} />
       </p>
     {/if}
   </div>

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { type Choice, CHOICES, type Go, guide, type Known } from "./guide.ts";
+  import Words from "./Words.svelte";
 
   let { known, ongo, busy }: { known: Omit<Known, "now">; ongo: (go: Go) => void; /** A test is running. */ busy: boolean } = $props();
 
@@ -23,12 +24,12 @@
 <div bind:this={box} class={{ verdict: answer !== null }}>
   <div role="status">
     {#if answer}
-      <h3>{answer.says}</h3>
+      <h3><Words text={answer.says} /></h3>
       {#if answer.evidence.length}<ul>{#each answer.evidence as e (e)}<li>{e}</li>{/each}</ul>{/if}
-      <p>{answer.next.text}</p>
+      <p><Words text={answer.next.text} /></p>
     {/if}
   </div>
-  {#if answer}<button class="quiet go" disabled={busy && answer.next.go === "run"} onclick={() => ongo(answer.next.go)}>{answer.next.button}</button>{/if}
+  {#if answer}<button class="quiet go" disabled={busy && answer.next.go === "run"} onclick={() => ongo(answer.next.go)}><Words text={answer.next.button} /></button>{/if}
 </div>
 
 <style>

@@ -3,6 +3,7 @@
   import { ms, speed } from "./format.ts";
   import { atLimit } from "./limit.ts";
   import type { Point } from "./SpeedChart.svelte";
+  import Words from "./Words.svelte";
 
   interface Props {
     /** What is being measured now; null once there is a result. */
@@ -46,8 +47,8 @@
   {#each tiles as t (t.key)}
     <li class={[t.key, { now: phase === t.key }]} aria-current={phase === t.key ? "step" : undefined}>
       <span class="name"><i></i>{t.name}</span>
-      <span class="value"><b>{phase === null || done(t.key) || (phase === t.key && values[t.key] > 0) ? t.value : "–"}</b> {t.unit}</span>
-      {#if t.key === "ping" && range}<span class="range">usually <span>{range}</span></span>{/if}
+      <span class="value"><b translate="no">{phase === null || done(t.key) || (phase === t.key && values[t.key] > 0) ? t.value : "–"}</b> <Words text={t.unit} /></span>
+      {#if t.key === "ping" && range}<span class="range">usually <span translate="no">{range}</span></span>{/if}
       {#if drawn}
         <svg viewBox="0 0 {W} {H}" preserveAspectRatio="none" aria-hidden="true">
           <path class="base" d="M0 {H - 0.5}H{W}" />

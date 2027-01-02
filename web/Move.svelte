@@ -6,6 +6,7 @@
   import Qr from "./Qr.svelte";
   import { site } from "./site.ts";
   import type { State } from "./tools.ts";
+  import Words from "./Words.svelte";
 
   interface Props {
     /** A code from the address; null if it was broken. */
@@ -163,7 +164,7 @@
     {#if step.at === "start"}
       <p class="note">
         Copies your tests, names, plan, drop monitor sessions and problem finder results. They stay here too.
-        {#if any}Start on the device that has them.{:else}There are none on this device yet, so it can only receive.{/if}
+        <Words text={any ? "Start on the device that has them." : "There are none on this device yet, so it can only receive."} />
       </p>
       {@render leftOut()}
       <p class="note">They're encrypted in this browser and pass through our server without being kept.</p>
@@ -202,7 +203,7 @@
       <div class="row"><button class="quiet" onclick={() => cancel("Stopped.")}>Cancel</button></div>
     {/if}
   {/if}
-  <p role="status">{message}</p>
+  <p role="status"><Words text={message} /></p>
 </div>
 
 <style>

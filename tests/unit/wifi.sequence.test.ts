@@ -262,13 +262,15 @@ test("tests too small to count still add up over the hours", () => {
 // ---- What the page shows after a reload. Rendered by Svelte without a browser.
 
 const base = new URL("../../web/", import.meta.url);
-async function component(name: string) {
+/** As the address of a module, with the components that it uses. */
+function address(name: string): string {
   const { js } = compile(readFileSync(new URL(name, base), "utf8"), { generate: "server", filename: name });
   // A data: module has no folder, so its imports need whole addresses.
   const code = js.code.replace(/(from\s+|import\s+)(['"])([^'"]+)\2/g, (_, how: string, q: string, to: string) =>
-    `${how}${q}${to.startsWith(".") ? new URL(to, base).href : import.meta.resolve(to)}${q}`);
-  return (await import(`data:text/javascript,${encodeURIComponent(code)}`)).default;
+    `${how}${q}${to.endsWith(".svelte") ? address(to) : to.startsWith(".") ? new URL(to, base).href : import.meta.resolve(to)}${q}`);
+  return `data:text/javascript,${encodeURIComponent(code).replaceAll("'", "%27")}`;
 }
+const component = async (name: string) => (await import(address(name))).default;
 const [WifiCheck, Repeat, PlanForm] = await Promise.all(["WifiCheck.svelte", "Repeat.svelte", "PlanForm.svelte"].map(component));
 const html = (what: unknown, props: object) => render(what as Parameters<typeof render>[0], { props }).body.replace(/<!--.*?-->/g, "");
 const plain = (s: string) => s.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();

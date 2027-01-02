@@ -2,18 +2,19 @@
   import type { OneAnswer } from "./answer.ts";
   import type { Go } from "./guide.ts";
   import Mark from "./Mark.svelte";
+  import Words from "./Words.svelte";
 
   let { says, reasons, next, kind, busy, ongo }: OneAnswer & { /** A test is running or being repeated. */ busy: boolean; ongo: (go: Go) => void } = $props();
   const MARKS = { fine: "Good", unclear: "Fair", problem: "Poor" } as const;
 </script>
 
 <section class={["answer", kind]} aria-labelledby="answer">
-  <h2 id="answer"><Mark level={MARKS[kind]} /><span role="status">{says}</span></h2>
+  <h2 id="answer"><Mark level={MARKS[kind]} /><span role="status"><Words text={says} /></span></h2>
   {#each reasons as r (r)}<p>{r}</p>{/each}
   {#if next}
     <div class="next">
-      <p>{next.text}</p>
-      <button class="quiet" disabled={busy && next.go === "run"} onclick={() => ongo(next.go)}>{next.button}</button>
+      <p><Words text={next.text} /></p>
+      <button class="quiet" disabled={busy && next.go === "run"} onclick={() => ongo(next.go)}><Words text={next.button} /></button>
     </div>
   {/if}
 </section>

@@ -2,6 +2,7 @@
   import { axisTicks, speed } from "./format.ts";
   import { type Month, monthName } from "./trends.ts";
   import { across, leave, outside, steer } from "./tap.ts";
+  import Words from "./Words.svelte";
 
   /** Oldest first. */
   let { months }: { months: Month[] } = $props();
@@ -56,10 +57,10 @@
   </svg>
   <!-- Always here, so that screen readers hear what appears in it. -->
   <div class={{ tip: at }} role="status" bind:offsetWidth={tip} style:left="{Math.max(tip / 2 + 1, Math.min(width - tip / 2 - 1, x(hover ?? 0)))}px">
-    {#if at}
+    {#if at}{#key at}
       <span>{monthName(at.month, true)}, {at.count} {at.count === 1 ? "test" : "tests"}</span>
       <span>Down <b>{speed(at.download)}</b>, up <b>{speed(at.upload)}</b></span>
-    {/if}
+    {/key}{/if}
   </div>
 </div>
 <details>
@@ -68,7 +69,7 @@
     <thead><tr><th scope="col">Month</th><th scope="col">Down Mbps</th><th scope="col">Up Mbps</th><th scope="col">Tests</th></tr></thead>
     <tbody>
       {#each months as m (m.month)}
-        <tr><th scope="row">{monthName(m.month, true)}</th><td>{speed(m.download)}</td><td>{speed(m.upload)}</td><td>{m.count}</td></tr>
+        <tr><th scope="row">{monthName(m.month, true)}</th><td translate="no">{speed(m.download)}</td><td translate="no">{speed(m.upload)}</td><td translate="no">{m.count}</td></tr>
       {/each}
     </tbody>
   </table></div>

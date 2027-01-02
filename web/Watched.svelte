@@ -1,6 +1,7 @@
 <script lang="ts">
   import { cutText, type Drop, frozeCount, lasted, tally, type Watch, watchText } from "./drops.ts";
   import { dateTime, ms } from "./format.ts";
+  import Words from "./Words.svelte";
 
   interface Props {
     watch: Watch;
@@ -31,14 +32,14 @@
 </script>
 
 <!-- The tiles say the same at a glance; the sentence is for screen readers. -->
-<p class="spoken">{watchText([watch])}{watch.usual ? ` Usual ping ${ms(watch.usual)} ms.` : ""}</p>
+<p class="spoken"><Words text={`${watchText([watch])}${watch.usual ? ` Usual ping ${ms(watch.usual)} ms.` : ""}`} /></p>
 <div class="tiles" aria-hidden="true">
-  <div><span>Dropouts</span><b class={{ bad: sum.dropouts > 0 || since !== undefined }}>{count(sum.dropouts)}</b><span>{since !== undefined ? "and one right now" : sum.dropouts ? `${lasted(sum.time)} in total` : ""}</span></div>
-  <div><span>Lag spikes</span><b>{count(sum.spikes)}</b><span>{sum.worst ? `up to ${ms(sum.worst)} ms` : ""}</span></div>
-  <div><span>Usual ping</span><b>{watch.usual ? `${ms(watch.usual)} ms` : "–"}</b></div>
-  <div><span>Time watched</span><b>{lasted(Math.max(0, watch.end - watch.start - watch.paused))}</b></div>
+  <div><span>Dropouts</span><b translate="no" class={{ bad: sum.dropouts > 0 || since !== undefined }}>{count(sum.dropouts)}</b><span><Words text={since !== undefined ? "and one right now" : sum.dropouts ? `${lasted(sum.time)} in total` : ""} /></span></div>
+  <div><span>Lag spikes</span><b translate="no">{count(sum.spikes)}</b><span><Words text={sum.worst ? `up to ${ms(sum.worst)} ms` : ""} /></span></div>
+  <div><span>Usual ping</span><b translate="no">{watch.usual ? `${ms(watch.usual)} ms` : "–"}</b></div>
+  <div><span>Time watched</span><b><Words text={lasted(Math.max(0, watch.end - watch.start - watch.paused))} /></b></div>
 </div>
-{#if matched}<p>{matched}</p>{/if}
+{#if matched}<p><Words text={matched} /></p>{/if}
 <div class="plot" bind:clientWidth={width}>
   <svg {width} height="44" role="img" aria-label="Timeline of dropouts and lag spikes. The list below has each one.">
     <rect class="base" x={known} y="14" width={width - known} height="4" rx="2" />
