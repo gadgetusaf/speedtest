@@ -678,7 +678,7 @@ func TestAskedTestsArentUsual(t *testing.T) {
 		tests = append(tests, speedTest{At: at(now.Add(time.Duration(i-10) * time.Hour)), Down: 5, Up: 1, Ping: 90, Data: 1e6, Asked: true})
 	}
 	x.b.past.add(tests...)
-	if down, up, n := x.typical(now); down != 100 || up != 20 || n != 6 {
+	if down, up, n := x.typical(now, false); down != 100 || up != 20 || n != 6 {
 		t.Errorf("usual: %v %v of %d", down, up, n)
 	}
 	text := testsText(tests)

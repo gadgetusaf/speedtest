@@ -79,6 +79,7 @@ func (t *tester) askedTest(ctx context.Context, wasBusy bool) (r speedTest, a as
 func (t *tester) keepAsked(ctx context.Context, r speedTest, a asked) {
 	r.At, r.Asked = at(a.from), true
 	r.made(t.how())
+	r.VPN = t.b.online.tunneled(a.from)
 	t.compare(ctx, &r, a.from, a.to, a.down, a.up, a.quiet)
 	t.save(r)
 	t.b.past.add(r)

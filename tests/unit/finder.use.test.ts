@@ -96,7 +96,7 @@ test("low tests over Wi-Fi or a full port aren't put down to the provider", () =
   assert.deepEqual(lowTests(fairTests(mixed).found).map((t) => t.how), ["cable"]);
   assert.match(providerTests(mixed), /^The finder ran 6 speed tests\..* Once the speed was under 80% .* later\. 1 more test ran over Wi-Fi at home and is left out here\.$/);
   const all = read(...usual({ how: "wifi" }));
-  assert.ok(fairTests(all).wifi && /All of them ran over Wi-Fi at home, which may have been the limit/.test(providerTests(all)));
+  assert.ok(fairTests(all).unfair && /All of them ran over Wi-Fi at home, which may have been the limit/.test(providerTests(all)));
   assert.equal(providerTests(read(...usual({}))), testsText(read(...usual({}))));
   // The port got slower, as with a bad cable. It explains a slow download, and not a slow upload.
   const port = { how: "cable", port: 100 } as const;

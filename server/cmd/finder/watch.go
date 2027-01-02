@@ -241,6 +241,7 @@ type watcher struct {
 	hasSix      atomic.Bool   // the last check of IPv6 beside IPv4 found an address for it
 	beside      *beside       // the speed tests and the router's counter; nil without
 	use         use           // in this hour so far
+	taken       []interval    // what the last news from the router's counter was
 }
 
 // slowCheck is a lookup, a visit to the owner's site or a check of IPv6. These may take seconds,
@@ -447,6 +448,9 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 	w.turn++
 
 	s := w.look(w.down != nil)
+	if w.beside != nil {
+		w.beside.online.through(s.net.vpn, clock())
+	}
 	if w.down != nil && s.public && clock().Sub(start) > asleep {
 		return // it slept while it looked. The next round sees the gap, which was no outage
 	}
@@ -544,7 +548,7 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 	if s.public && w.down == nil && !ours {
 		w.time(one)
 		if w.beside != nil && w.beside.meter != nil && one.public {
-			w.times.marks = append(w.times.marks, mark{way: w.times.way(one), rtt: millis(one.rtt), at: start, share: -1})
+			w.mark(mark{way: w.times.way(one), rtt: millis(one.rtt), at: start, share: -1})
 		}
 	}
 	if ours && !s.public {

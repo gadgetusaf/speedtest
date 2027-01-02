@@ -170,7 +170,18 @@ func (f *fakeSite) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// madeUpTime makes stopwatches go by the made-up clock. Windows' own doesn't know it.
+func madeUpTime(t *testing.T) {
+	was := stopwatch
+	t.Cleanup(func() { stopwatch = was })
+	stopwatch = func() func() time.Duration {
+		begun := time.Now()
+		return func() time.Duration { return time.Since(begun) }
+	}
+}
+
 func (f *fakeSite) dial(t *testing.T) dial {
+	madeUpTime(t)
 	return httptest.NewTestServer(t, f).Client().Transport.(*http.Transport).DialContext
 }
 
