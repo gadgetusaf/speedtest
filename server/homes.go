@@ -962,14 +962,26 @@ func (h *homes) device(id, endpoint string, on bool) error {
 }
 
 // run goes on until the program ends.
-func (h *homes) run() {
+func (h *homes) run(stop <-chan struct{}) {
 	go func() {
-		for m := range h.out {
-			h.deliver(m)
+		for {
+			select {
+			case m := <-h.out:
+				h.deliver(m)
+			case <-stop:
+				return
+			}
 		}
 	}()
-	for range time.Tick(homeTick) {
-		h.tick(h.clock())
+	tick := time.NewTicker(homeTick)
+	defer tick.Stop()
+	for {
+		select {
+		case <-tick.C:
+			h.tick(h.clock())
+		case <-stop:
+			return
+		}
 	}
 }
 

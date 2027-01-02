@@ -93,6 +93,7 @@ type registry struct {
 	limits Limits
 
 	sent, received     atomic.Int64
+	extra              atomic.Int64 // see countExtra
 	started, completed atomic.Int64
 
 	long      bool // the test of one minute is offered
@@ -419,6 +420,16 @@ func (g *registry) countReceived(t *speedTest, n int64) {
 	g.moving(t, n)
 }
 
+// countExtra notes what came around the data, such as the heads of WebSocket frames. With tiny
+// frames that is most of it. Only the limits look at it: the page takes its speed from the data,
+// and in the totals it would look like another test.
+func (g *registry) countExtra(t *speedTest, n int64) {
+	g.extra.Add(n)
+	if used := t.used.Load(); used != nil {
+		used.Add(n)
+	}
+}
+
 func (g *registry) moving(t *speedTest, n int64) {
 	if n <= 0 {
 		return
@@ -492,7 +503,7 @@ func (g *registry) active(client string, now time.Time) (all, mine int) {
 
 // today returns the bytes moved since midnight UTC.
 func (g *registry) today(now time.Time) int64 {
-	total := g.sent.Load() + g.received.Load()
+	total := g.sent.Load() + g.received.Load() + g.extra.Load()
 	day, next := now.UTC().Format(time.DateOnly), now.UTC().AddDate(0, 0, 1).Format(time.DateOnly)
 	if g.other.Day != "" {
 		if day == g.other.Day {

@@ -368,14 +368,18 @@ func TestHostile_srvhandlerHostileFlood(t *testing.T) {
 			}()
 		}
 		synctest.Wait()
-		if len(done) != 40-maxTransfers {
-			t.Errorf("%d of 40 were refused, want %d", len(done), 40-maxTransfers)
-		}
-		for range len(done) {
-			s.want("upload while all run", <-done, http.StatusTooManyRequests, "too many transfers in this test\n")
-		}
-		close(finish)
+		close(finish) // also for those that are refused, as the server hears them out
 		synctest.Wait()
+		refused := 0
+		for range 40 {
+			if w := <-done; w.status != http.StatusNoContent {
+				refused++
+				s.want("upload while all run", w, http.StatusTooManyRequests, "too many transfers in this test\n")
+			}
+		}
+		if refused != 40-maxTransfers {
+			t.Errorf("%d of 40 were refused, want %d", refused, 40-maxTransfers)
+		}
 		s.counted("uploads of a byte", test, 0, maxTransfers)
 	})
 }

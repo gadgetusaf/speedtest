@@ -93,16 +93,20 @@ type saved[V any] struct {
 	disk sync.Mutex // held while the file is written; reading never waits for that
 	mu   sync.RWMutex
 	all  map[string]V // replaced as a whole, never changed
+
+	aside  bool // the file was damaged at this start, and set aside
+	broken bool // it was said that the file can't be written; guarded by disk
 }
 
 func openSaved[V any](dir, name string) (*saved[V], error) {
 	s := &saved[V]{path: filepath.Join(dir, name)}
 	os.Remove(s.path + ".new") // what a crash left may hold what was deleted since
 	err := readWhole(s.path, &s.all)
-	if s.all == nil || errors.Is(err, errDamaged) {
+	s.aside = errors.Is(err, errDamaged)
+	if s.all == nil || s.aside {
 		s.all = map[string]V{}
 	}
-	if err != nil && !errors.Is(err, errDamaged) {
+	if err != nil && !s.aside {
 		return nil, err
 	}
 	return s, nil
@@ -123,9 +127,13 @@ func (s *saved[V]) change(edit func(map[string]V) error) error {
 		return err
 	}
 	if err := writeWhole(s.path, next); err != nil {
-		log.Printf("a change couldn't be saved: %v", err)
+		if !s.broken { // what is over is tried again each minute
+			log.Printf("a change couldn't be saved: %v", err)
+		}
+		s.broken = true
 		return fmt.Errorf("it couldn't be saved: %w", err)
 	}
+	s.broken = false
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.all = next
@@ -197,9 +205,13 @@ func (c clockCheck) odd(now time.Time) bool {
 	return now.Before(c.last.Add(-time.Hour)) || now.After(c.last.Add(longBreak))
 }
 
-// holdsData says if a file of a feature that is off still has something in it.
+// holdsData says if a file of a feature that is off still has something in it, or may have, as it
+// can't be read.
 func holdsData(path string) bool {
 	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrPermission) {
+		return true
+	}
 	b = bytes.TrimSpace(b)
 	return err == nil && len(b) > 0 && !bytes.Equal(b, []byte("{}"))
 }
@@ -277,7 +289,7 @@ func (g *registry) allTotals(now time.Time) totalsFile {
 	all.dayCount = dayCount{g.day, t.today, t.startedToday}
 	all.Other = g.other
 	if g.other.Day != "" { // if the clock is set back to it, all of this moved on that day
-		all.Other.BytesToday += t.sent + t.received
+		all.Other.BytesToday += t.sent + t.received + g.extra.Load()
 		all.Other.StartedToday += t.started
 	}
 	all.LastUsed, all.Waited = now.UTC(), 0

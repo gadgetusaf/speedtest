@@ -929,5 +929,6 @@ func (l *testLog) between(from, to string) []string {
 func leftOver(dir string) bool {
 	l := &testLog{dir: dir}
 	l.dropCopies()
-	return len(l.list()) > 0 || holdsData(filepath.Join(dir, namesFile))
+	named := filepath.Join(dir, namesFile)
+	return len(l.list()) > 0 || holdsData(named) || holdsData(named+".damaged")
 }

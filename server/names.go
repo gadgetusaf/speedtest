@@ -2,8 +2,11 @@ package main
 
 import (
 	"errors"
+	"log"
 	"net/netip"
+	"os"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -17,6 +20,7 @@ const (
 	namePrefix = "address "
 	notePrefix = "note "
 	namesFile  = "names.json"
+	rescueDays = 7 // to save names out of a damaged file
 )
 
 type label struct {
@@ -32,6 +36,25 @@ func openNames(dir string) (*names, error) {
 		return nil, err
 	}
 	return &names{s}, nil
+}
+
+// keepDamaged gives the owner a while to save names out of a file that was just set aside. Names
+// have no end, so unlike with blocks and links, they aren't over because the file is old.
+func (n *names) keepDamaged(now time.Time, days int) {
+	path := n.path + ".damaged"
+	days = max(1, days) // as sweepData counts
+	f, err := os.Stat(path)
+	if err != nil {
+		return
+	}
+	last := f.ModTime()
+	if least := now.UTC().AddDate(0, 0, rescueDays-days); last.Before(least) {
+		if os.Chtimes(path, least, least) != nil {
+			return
+		}
+		last = least
+	}
+	log.Printf("%s may still have names that you gave. It is deleted on %s", path, last.UTC().AddDate(0, 0, days).Format(time.DateOnly))
 }
 
 // set saves a text, or deletes it if it is empty.

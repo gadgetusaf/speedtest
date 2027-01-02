@@ -150,27 +150,11 @@ func main() {
 	if *bench {
 		handler = withBench(handler)
 	}
-	go func() {
-		for now := range time.Tick(time.Minute) {
-			tests.sweep(now)
-			c.sweepData(now)
-		}
-	}()
+	go tidy(tests, &c, keeping)
 	if c.Homes != nil {
-		go c.Homes.run()
+		go c.Homes.run(keeping)
 	}
-
-	// HTTP/1.1 only: HTTP/2 would multiplex the "parallel" streams onto a
-	// single TCP connection and understate the result.
-	protocols := new(http.Protocols)
-	protocols.SetHTTP1(true)
-	srv := &http.Server{
-		Handler:           handler,
-		Protocols:         protocols,
-		ReadHeaderTimeout: 10 * time.Second,
-		IdleTimeout:       60 * time.Second,
-		MaxHeaderBytes:    8 << 10,
-	}
+	srv, guarded := serving(public, handler, c)
 
 	if private != nil {
 		owners := &http.Server{Handler: ownersPages(tests, c, password), ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second}
@@ -191,7 +175,7 @@ func main() {
 	stop, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	failed := make(chan error, 1)
-	go func() { failed <- srv.Serve(newDoor(public, c)) }()
+	go func() { failed <- srv.Serve(guarded) }()
 	log.Printf("listening on %s", siteAt(public.Addr(), ""))
 	select {
 	case err := <-failed:
@@ -216,6 +200,39 @@ func main() {
 	}
 	c.Homes.close()
 	c.Log.close(time.Second)
+}
+
+// tidy forgets what is over, in the memory and on the disk, until the program ends.
+func tidy(tests *registry, c *Config, stop <-chan struct{}) {
+	tick := time.NewTicker(time.Minute)
+	defer tick.Stop()
+	for {
+		select {
+		case now := <-tick.C:
+			tests.sweep(now)
+			c.sweepData(now)
+		case <-stop:
+			return
+		}
+	}
+}
+
+// serving makes the server for visitors, and what it listens on: public, with a door in front.
+func serving(public net.Listener, handler http.Handler, c Config) (*http.Server, net.Listener) {
+	// HTTP/1.1 only: HTTP/2 would multiplex the "parallel" streams onto a
+	// single TCP connection and understate the result.
+	protocols := new(http.Protocols)
+	protocols.SetHTTP1(true)
+	return &http.Server{
+		Handler:           handler,
+		Protocols:         protocols,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    8 << 10,
+		ConnContext: func(ctx context.Context, conn net.Conn) context.Context {
+			return context.WithValue(ctx, guestKey{}, conn)
+		},
+	}, newDoor(public, c)
 }
 
 // listen reads an empty address as port 80, as Go's own server does.
@@ -257,11 +274,22 @@ func (c *Config) openData(dir string, logDays int, logMaxMB int64, logAddresses 
 		}
 		return nil
 	}
+	blocked := filepath.Join(dir, "blocks.json")
 	if err := openFolder(dir); err != nil {
 		if logDays != 0 || linkDays != 0 || c.MaxHomes != 0 {
 			return fmt.Errorf("-data-dir can't be written: %w", err)
 		}
 		log.Printf("nothing will be kept over a restart, as -data-dir can't be written: %v", err)
+		// Blocks that can still be read go on. If some may be there that can't, better not to start
+		// than to let everyone in.
+		if holdsData(blocked) {
+			c.clock = checkClock(dir, time.Now())
+			c.Blocks, err = openBlocks(dir)
+			return err
+		}
+		if owner {
+			log.Print("there is no block list either: it needs that folder")
+		}
 		return nil
 	}
 	now := time.Now()
@@ -278,6 +306,9 @@ func (c *Config) openData(dir string, logDays int, logMaxMB int64, logAddresses 
 		if c.Log, err = openLog(dir, logDays, min(logMaxMB, 1e9)*1e6, logAddresses); err != nil {
 			return err
 		}
+		if c.Names.aside {
+			c.Names.keepDamaged(now, logDays)
+		}
 		log.Printf("each test is logged in %s for up to %s (addresses: %s)", dir, c.Log.period(), logAddresses)
 		if slices.ContainsFunc(c.Names.ranges(), func(n namedRange) bool { return fuller(plainRange(n.Range), logAddresses) }) {
 			log.Printf("warning: -log-addresses is %s, but names.json has names for fuller addresses than that. They stay until you delete them, at /names", logAddresses)
@@ -286,10 +317,11 @@ func (c *Config) openData(dir string, logDays int, logMaxMB int64, logAddresses 
 			log.Print("there is no page to read the test log on: set -metrics-addr for that")
 		}
 	} else if leftOver(dir) {
-		log.Printf("warning: tests are no longer logged, but old records are still in %s (tests-*.jsonl, names.json), and nothing deletes them. Delete them yourself, as the privacy policy says that no tests are kept", dir)
+		log.Printf("warning: tests are no longer logged, but old records are still in %s (tests-*.jsonl, names.json or names.json.damaged), and nothing deletes them. Delete them yourself, as the privacy policy says that no tests are kept", dir)
 	}
-	// Blocks that were made go on to their end, even if the password is taken away.
-	if blocked := filepath.Join(dir, "blocks.json"); owner || holdsData(blocked) {
+	// Blocks that were made go on to their end, even if the password is taken away. A damaged list
+	// has addresses too, and only an open one deletes it.
+	if owner || holdsData(blocked) || holdsData(blocked+".damaged") {
 		if c.Blocks, err = openBlocks(dir); err != nil {
 			return err
 		}
@@ -298,8 +330,14 @@ func (c *Config) openData(dir string, logDays int, logMaxMB int64, logAddresses 
 		if c.Links, err = openLinks(dir, linkDays); err != nil {
 			return err
 		}
-	} else if holdsData(filepath.Join(dir, linksFile)) {
-		log.Printf("warning: short links are off, but old ones are still in %s, and nothing deletes them. Delete that file yourself", filepath.Join(dir, linksFile))
+	} else if old := filepath.Join(dir, linksFile); holdsData(old) || holdsData(old+".damaged") {
+		// Visitors were told when theirs are deleted, and that holds. The longest time leaves each
+		// its own end.
+		if c.OldLinks, err = openLinks(dir, maxLinkDays); err != nil {
+			log.Printf("warning: short links are off, but old ones are still in %s, and nothing deletes them, as it can't be read. Delete that file yourself: %v", old, err)
+		} else {
+			log.Printf("short links are off, so old ones don't open any more. They are deleted from %s when their time is over", old)
+		}
 	}
 	if c.MaxHomes != 0 {
 		if c.Homes, err = openHomes(dir, c.MaxHomes, c.Contact, time.Now()); err != nil {
@@ -318,6 +356,7 @@ func (c *Config) openData(dir string, logDays int, logMaxMB int64, logAddresses 
 // sweepData deletes what is over: blocks, links and notes. The log does its own.
 func (c *Config) sweepData(now time.Time) {
 	c.Links.sweep(now) // looks at the clock itself
+	c.OldLinks.sweep(now)
 	if c.clock.odd(now) {
 		return
 	}

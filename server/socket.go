@@ -48,6 +48,7 @@ func upgrade(w http.ResponseWriter, r *http.Request) (net.Conn, *bufio.Reader) {
 		http.Error(w, "this connection can't be upgraded", http.StatusInternalServerError)
 		return nil, nil
 	}
+	r.ContentLength = 0 // what comes now is no body, and nobody else may read it: see fair
 	accept := sha1.Sum([]byte(r.Header.Get("Sec-WebSocket-Key") + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
 	fmt.Fprintf(conn, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n",
 		base64.StdEncoding.EncodeToString(accept[:]))
@@ -68,7 +69,6 @@ func (a *api) socket(w http.ResponseWriter, r *http.Request) (*speedTest, net.Co
 		release()
 		return nil, nil, nil, nil
 	}
-	t.sockets.Store(true)
 	conn.SetDeadline(t.start.Add(testLife))
 	if t.over.Err() != nil {
 		conn.Close() // the test ended just before that deadline was set
@@ -82,6 +82,7 @@ func (a *api) socketDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer done()
+	t.sockets.Store(true)
 	answers := make(pongs, 1)
 	go func() {
 		// The browser sends no data, only goodbye. Hanging up at once stops the data,
@@ -135,8 +136,21 @@ func (a *api) socketUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer done()
-	in = bufio.NewReaderSize(&batched{from: in, left: -1}, batchBuffer)
-	readFrames(in, conn, func(n int) { a.countReceived(t, int64(n)) })
+	wire := &batched{from: in, left: -1}
+	in = bufio.NewReaderSize(wire, batchBuffer)
+	var data, extra int64
+	count := func(n int) {
+		if n > 0 && data == 0 { // the page also opens one just to see if it can
+			t.sockets.Store(true)
+		}
+		data += int64(n)
+		more := wire.had - int64(in.Buffered()) - data - extra // heads of frames, and pings
+		extra += more
+		a.countExtra(t, more)
+		a.countReceived(t, int64(n))
+	}
+	readFrames(in, conn, count)
+	count(0) // what came after the last data
 	conn.Write(frameHeader(opClose, 0))
 }
 

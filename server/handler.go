@@ -49,6 +49,7 @@ type Config struct {
 	Names                      *names   // with the log
 	Blocks                     *blocks  // nil without a block list
 	Links                      *links   // nil without short links
+	OldLinks                   *links   // made before they were turned off, if any are left; only to delete them in time
 	Homes                      *homes   // nil without homes
 	MaxHomes                   int      // see openData
 	OpenAdmin                  bool     // the owner's pages ask for no password, as a proxy does the signing in
@@ -107,7 +108,12 @@ func newHandler(static fs.FS, c Config) (http.Handler, *registry) {
 	mux.Handle("GET /", assets(static, c))
 
 	// Stops other websites from using up a visitor's allowance.
-	sameSite := http.NewCrossOriginProtection().Handler(mux)
+	own := http.NewCrossOriginProtection()
+	own.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		noteHost(r)
+		http.Error(w, own.Check(r).Error(), http.StatusForbidden)
+	}))
+	site := a.fair(own.Handler(mux))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Go's own panic message includes the visitor's address; this doesn't.
 		defer func() {
@@ -124,7 +130,7 @@ func newHandler(static fs.FS, c Config) (http.Handler, *registry) {
 		// Browsers ignore this unless they came over HTTPS.
 		h.Set("Strict-Transport-Security", "max-age=31536000")
 		setDeadline(w, time.Now().Add(pageTimeout))
-		sameSite.ServeHTTP(w, r)
+		site.ServeHTTP(w, r)
 	}), a.registry
 }
 
@@ -311,12 +317,25 @@ func (a *api) upload(w http.ResponseWriter, r *http.Request) {
 	defer release()
 	buf := make([]byte, batchBuffer)
 	var body io.Reader = r.Body
+	heads := func(int) {}
 	// Without a length it comes in chunks, and each read ends with one, even if more is waiting.
 	if r.ContentLength >= 0 {
 		body = &batched{from: r.Body, left: r.ContentLength}
+	} else if line, ok := r.Context().Value(guestKey{}).(*guest); ok {
+		// Of tiny chunks, most is what comes around the data. This is right to a few KB, as Go
+		// reads ahead.
+		began, data, extra := line.came.Load(), int64(0), int64(0)
+		heads = func(n int) {
+			data += int64(n)
+			if more := line.came.Load() - began - data - extra; more > 0 {
+				extra += more
+				a.countExtra(t, more)
+			}
+		}
 	}
 	for {
 		n, err := body.Read(buf)
+		heads(n)
 		a.countReceived(t, int64(n))
 		if err == io.EOF {
 			w.WriteHeader(http.StatusNoContent)
