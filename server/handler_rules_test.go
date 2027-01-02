@@ -655,7 +655,7 @@ func TestRules_srvhandlerRulesRunning(t *testing.T) {
 	defer client.CloseIdleConnections()
 
 	// The options that compose.yaml passes for this .env. One detail for the policy isn't enough.
-	public, private, stop := srvhandlerRulesRun(t, "-daily-gb=1.5", "-max-tests=10", "-tests-per-hour=30", "-trust-proxy=true", "-hide-busy-ping=false", "-site-name=", "-accent=", "-operator=Example Co", "-contact=", "-hosting=", "-proxy-logs=")
+	public, private, stop := srvhandlerRulesRun(t, "-daily-gb=1.5", "-max-tests=10", "-tests-per-hour=30", "-trust-proxy=false", "-hide-busy-ping=false", "-site-name=", "-accent=", "-operator=Example Co", "-contact=", "-hosting=", "-proxy-logs=")
 	t.Run("status page only on its own address", func(t *testing.T) {
 		if status, _ := srvhandlerRulesFetch(t, client, "GET", public+"/metrics"); status != 404 {
 			t.Errorf("/metrics on the public address: %d", status)

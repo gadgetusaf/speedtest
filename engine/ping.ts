@@ -13,6 +13,9 @@ const RECORD_MS = 30;
 const EVERY_MS = 100;
 /** Enough for a slow link, which would need far longer for all of them. */
 const FEWEST = 10;
+/** The one-minute test still has 60 s of transfer after this. Ten slow pings would
+ * otherwise run past the server's 90 s test lifetime. */
+export const LONG_PING_MS = 15_000;
 
 /** How long an answer may take. */
 const PATIENCE_MS = 10_000;
@@ -57,12 +60,15 @@ export async function report(test: string, stop?: AbortSignal, patience?: number
 /** `heard` gets the protocol of each request, which is empty if the browser doesn't say. */
 export async function measurePing(o: Session, onValue: (ms: number) => void, heard?: (protocol: string) => void): Promise<Latency> {
   const rtts: number[] = [];
+  const opened = performance.now();
   const first = await report(o.test); // opens the connection, so it isn't counted
   heard?.(first.protocol);
   const begun = performance.now();
   while (rtts.length < o.pings) {
     const asked = performance.now();
     if (rtts.length >= FEWEST && asked - begun >= o.pings * EVERY_MS) break;
+    // Counted from the opening request: a high-latency line can spend 10 s there.
+    if (o.long && rtts.length > 0 && asked - opened >= LONG_PING_MS) break;
     // One that had to be sent again took all of that time, so a break shows as a spike.
     const answer = await report(o.test);
     heard?.(answer.protocol);

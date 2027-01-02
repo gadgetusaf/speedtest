@@ -26,7 +26,7 @@ test("a curve has the latest speed of every half second, without holes", () => {
   for (const [t, v] of [[0, 1], [400, 2.04], [500, 3], [2100, 7], [NaN, 9], [-5, 9], [2200, Infinity]] as const) c.add(t, v);
   assert.deepEqual(c.points, [2, 3, 3, 3, 7]);
   c.add(1e9, 1);
-  assert.equal(c.points.length, 100);
+  assert.equal(c.points.length, 200);
 });
 
 test("the result goes to the log, which ends the test", async () => {

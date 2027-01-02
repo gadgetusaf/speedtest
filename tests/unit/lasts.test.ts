@@ -100,7 +100,7 @@ test("it asks for one direction for a minute, and frees its place when stopped",
 });
 
 /** Runs the real worker on a clock that only moves when everything is waiting. */
-async function work(t: TestContext, long: "download" | "upload", said: object = {}) {
+async function work(t: TestContext, long: "download" | "upload", said: object = {}, pingMs = 0) {
   let now = 0;
   let received = 0;
   const calls: string[] = [];
@@ -123,7 +123,10 @@ async function work(t: TestContext, long: "download" | "upload", said: object = 
       received += (o.body as Blob).size;
       return new Response(null, { status: 204 });
     }
-    if (!url.includes("/download")) return Response.json({ t: now, bytes: received, ...said });
+    if (!url.includes("/download")) {
+      if (pingMs) await new Promise((r) => setTimeout(r, pingMs));
+      return Response.json({ t: now, bytes: received, ...said });
+    }
     return new Response(new ReadableStream({
       start(c) {
         const timer = setInterval(() => c.enqueue(new Uint8Array(50_000)), 100);
@@ -158,4 +161,9 @@ describe("the run itself", () => {
     });
   }
   test("others' tests are noticed, also in only a part of it", async (t) => assert.equal((await work(t, "download", { others: true })).last.found.crowded, true));
+  test("slow pings still finish before the server's 90 seconds", async (t) => {
+    const r = await work(t, "download", {}, 3000);
+    assert.deepEqual(r.last, { type: "lasted", found: { crowded: false, shared: false } });
+    assert.ok(r.seconds < 90, `${r.seconds} s`);
+  });
 });

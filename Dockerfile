@@ -1,5 +1,5 @@
 # The build stages run on this machine's own processor and cross-compile.
-FROM --platform=$BUILDPLATFORM node:26-slim AS web
+FROM --platform=$BUILDPLATFORM node:24-slim AS web
 WORKDIR /src
 COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund

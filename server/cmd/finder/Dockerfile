@@ -1,6 +1,6 @@
 # The problem finder for Linux home servers. Build it from the project's folder:
 #   docker build -f server/cmd/finder/Dockerfile .
-FROM --platform=$BUILDPLATFORM node:26-slim AS web
+FROM --platform=$BUILDPLATFORM node:24-slim AS web
 WORKDIR /src
 COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
