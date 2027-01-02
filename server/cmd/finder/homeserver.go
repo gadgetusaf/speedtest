@@ -36,6 +36,7 @@ const (
 	homeConnsEach = 20
 	homeHourly    = 40 // tests of phones, as the finder can't watch the line well meanwhile
 	lineHourly    = 4  // tests of the line, for everybody at home together
+	lineKept      = 20 // of those, for phones that slept through the end
 	homeFollow    = 15 * time.Second
 	homeLate      = 5 * time.Minute // when time is up, what still runs gets this long at most
 )
@@ -97,7 +98,8 @@ type homeServer struct {
 	mu      sync.Mutex
 	base    context.Context // of the time in which it is open
 	cur     *homeTest
-	line    *lineTest // the latest
+	line    *lineTest   // the latest
+	lines   []*lineTest // that one and those before it, see lineKept
 	before  homeUse
 	closing bool
 	last    time.Time // when a test last ended

@@ -289,6 +289,13 @@ func (c homeCommand) run(ctx context.Context) error {
 		return fmt.Errorf("a finder is just starting here, or %s belongs to someone else: %w", c.dir, err)
 	}
 	defer unlock()
+	// A finder with -home may have left its link, which another "finder home" would show
+	// instead of saying that this one is open. It is put back for when that finder runs again.
+	old := loadHome(c.dir)
+	os.Remove(filepath.Join(c.dir, homeName))
+	if old.Always {
+		defer saveHome(c.dir, homeNote{Key: old.Key, Always: true})
+	}
 	ln, err := listenHome(c.port)
 	if err != nil {
 		return err

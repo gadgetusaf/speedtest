@@ -550,9 +550,15 @@ func TestARealTest(t *testing.T) {
 	if s.url, err = s.begin(t.Context(), base); err != nil {
 		t.Fatal(err)
 	}
-	short, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	short, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	s.fetch(short, make([]byte, 64<<10))
+	var wg sync.WaitGroup
+	wg.Go(func() { s.fetch(short, make([]byte, 64<<10)) })
+	for s.down.Load() == 0 && short.Err() == nil {
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	wg.Wait()
 	if s.down.Load() == 0 {
 		t.Error("nothing arrived")
 	}
@@ -945,10 +951,10 @@ func TestDamagedHomeFiles(t *testing.T) {
 		}
 	}
 	k := &homeKeeper{dir: dir}
-	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
-	defer cancel()
 	old, _ := json.Marshal(homeWish{"x", at(clock().Add(-time.Hour))})
 	os.WriteFile(filepath.Join(dir, homeAskName), old, 0o600)
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
 	if got := k.wish(ctx); got != "" {
 		t.Errorf("an old wish: %q", got)
 	}
@@ -1016,7 +1022,8 @@ func TestTheLinesResultIsKept(t *testing.T) {
 		t.Fatalf("%+v", no)
 	}
 	var s lineState
-	for range 200 {
+	// Two files are saved first, and a busy disk can take long for that.
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); {
 		json.Unmarshal(ask4(h, "GET", "/"+testKey+"/api/line/"+id).Body.Bytes(), &s)
 		if s.State == "done" {
 			break

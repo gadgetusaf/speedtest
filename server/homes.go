@@ -100,8 +100,9 @@ import (
 //	DELETE /api/home          X-Home, X-Home-Delete. 204, also if it was gone already.
 //
 // Every route: 403 for other websites' pages and for blocked addresses, 429 and 503 with
-// Retry-After. A finder that keeps getting 404 asks only once an hour: the home was deleted,
-// or its file here was damaged. The first few may come from a proxy while we restart.
+// Retry-After. A finder that keeps getting our own 404 asks only once an hour: the home was
+// deleted, or its file here was damaged. It does the same with 405, which is the answer while
+// HOMES is off. Another 404 is a proxy's, and counts like any error.
 //
 // Test vectors, checked in homes_test.go and tests/unit/homes.keys.test.ts:
 //
