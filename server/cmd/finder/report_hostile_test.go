@@ -134,14 +134,17 @@ func TestHostileExplainfndreport(t *testing.T) {
 			}
 		}
 	})
-	t.Run("a VPN is only blamed after the router", func(t *testing.T) {
-		for _, f := range []fault{atHome, onLine, beyond, unclear, lookups, siteDown} {
+	t.Run("a VPN is only blamed after the router, or where nobody knows", func(t *testing.T) {
+		for _, f := range []fault{atHome, onLine, beyond, lookups, siteDown} {
 			if with, without := explain(f, true), explain(f, false); with != without || strings.Contains(with, "VPN") {
 				t.Errorf("%q: with a VPN %q, without %q", f, with, without)
 			}
 		}
 		if got := explain(pastHome, true); got != "Your router works. The problem is after it, and may be the VPN." {
 			t.Errorf("after the router, with a VPN: %q", got)
+		}
+		if got := explain(unclear, true); got != "It isn't clear where the problem is, and it may be the VPN." {
+			t.Errorf("unclear, with a VPN: %q", got)
 		}
 	})
 	t.Run("no two faults look the same", func(t *testing.T) {

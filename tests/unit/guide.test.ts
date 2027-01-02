@@ -99,7 +99,7 @@ describe("guide", () => {
     assert.match(a.evidence.join(), /80% of the download/);
     assert.equal(a.next.go, "wifi");
     assert.equal(guide("slow", known({ ...k, wifi: check("lost") })).next.go, "walk");
-    assert.match(guide("slow", known({ ...k, wifi: check("same", { cable: true }) })).says, /^Likely the plan itself/);
+    assert.equal(guide("slow", known({ ...k, wifi: check("same", { cable: true }) })).says, "You get most of what you pay for, but not all.");
   });
   test("a watched site that was down is no drop, and unclear drops aren't said to be from several places", () => {
     const only = guide("drops", known({ found: finder(["site", "site"]) }));

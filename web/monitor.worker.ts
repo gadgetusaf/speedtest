@@ -1,15 +1,14 @@
-import { ASK_AGAIN, BLOCKED, isBlocked } from "./blocked.ts";
+import { ASK_AGAIN, askSite, BLOCKED, GOING_AWAY } from "./blocked.ts";
 import { DropLog, EVERY, steady } from "./drops.ts";
 
 // In a worker, because browsers slow down the timers of pages in the background.
 
 export type ToMonitor = "pause" | "resume" | "stop" | "froze";
 /** `failed` means it never connected at all; `waking`, that nothing has answered since the
- * device slept; `restarting`, since the site said that it restarts. `blocked`: the site
- * ended it on purpose, and these are the last words. */
-export type FromMonitor = { watch: DropLog["watch"]; failed?: true; waking?: true; restarting?: true; blocked?: true };
-/** The code a server closes with when it stops in an orderly way. Older ones don't. */
-const GOING_AWAY = 1001;
+ * device slept; `restarting`, since the site said that it restarts; `back`, that the site answers
+ * again, but no connection is open yet. `blocked`: the site ended it on purpose, and these are
+ * the last words. */
+export type FromMonitor = { watch: DropLog["watch"]; failed?: true; waking?: true; restarting?: true; back?: true; blocked?: true };
 
 /** How long a new connection may take before trying another. Short at first, to
  * notice quickly when a brief dropout ends; then long enough for a slow link. */
@@ -23,7 +22,7 @@ const clock = steady();
 let told = 0;
 function report(): void {
   told = clock();
-  send({ watch: log.watch, ...(log.waking && { waking: true }), ...(log.restarting && { restarting: true }) });
+  send({ watch: log.watch, ...(log.waking && { waking: true }), ...(log.restarting && { restarting: true }), ...(log.back && { back: true }) });
 }
 const log = new DropLog(clock());
 let paused = false;
@@ -112,11 +111,19 @@ async function askWhy(): Promise<void> {
   const now = clock();
   if (now - askedWhy < ASK_AGAIN) return;
   askedWhy = now;
-  const blocked = await isBlocked();
+  const said = await askSite();
   if (over || paused) return;
-  if (!blocked) trouble = true;
-  // One that got in meanwhile knows better.
-  else if (!lines.some((l) => l.opened)) refused();
+  if (said === "blocked") {
+    // One that got in meanwhile knows better.
+    if (!lines.some((l) => l.opened)) refused();
+    return;
+  }
+  trouble = true;
+  const then = clock();
+  notice(then);
+  if (said !== "works") return log.unreached(then, now);
+  if (log.reached(then)) hangUp();
+  report();
 }
 /** Every new try would be refused too, and look like a dropout. */
 function refused(): void {
@@ -134,7 +141,7 @@ let next = 0;
 function tick(): void {
   const now = clock();
   notice(now);
-  if (paused) return;
+  if (paused) return log.idle(now);
   if (log.tick(now, navigator.onLine)) hangUp(); // after sleep the old connection is probably dead
   if (!ever && lines.length === 0 && tries >= 3) {
     clearInterval(timer);
@@ -177,8 +184,7 @@ onmessage = (e: MessageEvent<ToMonitor>) => {
     log.resume(now);
   } else if (!paused) {
     paused = true;
-    log.tick(now, true);
-    log.skip(0);
+    log.pause(now);
     hangUp();
   } else if (e.data === "stop") log.resume(now);
   if (e.data === "stop") {

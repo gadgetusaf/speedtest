@@ -429,7 +429,7 @@ func TestHostileSaving_fndstoreHostile(t *testing.T) {
 		fndstoreHostileBlock(t, dir, nowName+".new")
 		s.now(hour{At: h, Watched: 9000, Rounds: 5}, nil)
 		fndstoreHostileCheck(t, "blocked", fndstoreHostileLoad(t, dir), "", []outage{}, []hour{good})
-		if want := "Couldn't save results: open " + filepath.Join(dir, nowName) + ".new: "; len(*said) != 1 || !strings.HasPrefix((*said)[0], want) {
+		if want := "Couldn't save results: removeat " + nowName + ".new: "; len(*said) != 1 || !strings.HasPrefix((*said)[0], want) {
 			t.Errorf("said %q, want one %q...", *said, want)
 		}
 	})

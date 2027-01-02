@@ -42,7 +42,7 @@ class Socket {
   hear(data: string | Bytes) { if (this.readyState === 1) this.onmessage?.({ data: typeof data === "string" ? data : data.slice().buffer }); }
   close() { this.readyState = 3; Socket.relay.gone(this); }
   /** The connection ends from outside. */
-  cut(code: number) { this.readyState = 3; Socket.relay.gone(this); this.onclose?.({ code }); }
+  cut(code: number) { this.readyState = 3; Socket.relay.gone(this); this.onclose?.({ code, wasClean: code !== 1006 }); }
 }
 class Relay {
   down = false;
@@ -60,6 +60,7 @@ class Relay {
       const o = this.lines[this.other(s.role)];
       this.lines = {};
       o?.cut(4006);
+      queueMicrotask(() => s.cut(1000)); // once it has read the goodbye, and for nothing else
     } else if (data !== "tick") {
       s.role = data.split(" ")[0] as Role;
       this.lines[s.role] = s;

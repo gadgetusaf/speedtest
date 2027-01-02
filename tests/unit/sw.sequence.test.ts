@@ -378,14 +378,14 @@ test("two releases written at the same moment leave one whole version, not none"
   assert.deepEqual(store.dump(), [release("v2")]);
 });
 
-test("opening an unchanged site three times checks only the page each time and writes nothing", async () => {
+test("opening an unchanged site three times checks only the page and the policy each time and writes nothing", async () => {
   const w = await installed();
   for (let i = 1; i <= 3; i++) {
     asked.length = 0;
     const { answer, saved } = w.open();
     await answer;
     await saved;
-    assert.deepEqual(asked.toSorted(), ["/", "/"], `visit ${i}`);
+    assert.deepEqual(asked.toSorted(), ["/", "/", "/privacy"], `visit ${i}`);
   }
   assert.deepEqual(store.puts, []);
 });

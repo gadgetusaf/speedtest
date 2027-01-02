@@ -212,7 +212,9 @@ test("the chart stays in its frame and its table true, whatever readings arrive"
       const best = points.toSorted((x, y) => Math.abs(x.t - s * 1000) - Math.abs(y.t - s * 1000))[0]!;
       return Math.abs(best.t - s * 1000) <= 500 ? speed(best.value) : "–";
     };
-    assert.deepEqual(rows, Array.from({ length: 10 }, (_, i) => [`${i + 1}`, nearest(down, i + 1), nearest(up, i + 1)]), `seed ${seed}`);
+    // A test that takes longer than planned makes the chart longer.
+    const seconds = Math.max(10, Math.ceil((Math.max(...[...down, ...up].map((v) => v.t)) / 1000) - 0.25));
+    assert.deepEqual(rows, Array.from({ length: seconds }, (_, i) => [`${i + 1}`, nearest(down, i + 1), nearest(up, i + 1)]), `seed ${seed}`);
     await p.click("Stop", TEST);
   }
   await p.close();

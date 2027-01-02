@@ -86,6 +86,19 @@ func (b *fndstoreSequenceBox) block(name string) (unblock func()) {
 	return func() { b.Helper(); b.must(os.RemoveAll(b.path(name))) }
 }
 
+// cantRemove is what the system says about a file in the folder that is in the way.
+func (b *fndstoreSequenceBox) cantRemove(name string) error {
+	b.Helper()
+	root, err := os.OpenRoot(b.dir)
+	b.must(err)
+	defer root.Close()
+	err = root.Remove(name)
+	if err == nil {
+		b.Fatalf("%s could be removed", name)
+	}
+	return err
+}
+
 func (b *fndstoreSequenceBox) results() results {
 	b.Helper()
 	r, err := load(b.dir, time.Now())
@@ -332,8 +345,9 @@ func TestSequenceDailyPrunefndstore(t *testing.T) {
 		wait time.Duration
 		want int
 	}{
-		{"not after exactly a day", 24 * time.Hour, 3},
-		{"a moment later", 24*time.Hour + time.Millisecond, 2},
+		// The first time comes an hour after the start, and after that it is once a day.
+		{"not after exactly an hour", time.Hour, 3},
+		{"a moment later", time.Hour + time.Millisecond, 2},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			fndstoreSequenceIn(t, func(b *fndstoreSequenceBox) {
@@ -379,7 +393,7 @@ func TestSequenceDailyPrunefndstore(t *testing.T) {
 		fndstoreSequenceIn(t, func(b *fndstoreSequenceBox) {
 			s, _ := b.open()
 			unblock := b.block(logName + ".new")
-			_, cause := os.OpenFile(b.path(logName+".new"), os.O_WRONLY, 0)
+			cause := b.cantRemove(logName + ".new")
 			time.Sleep(25 * time.Hour)
 			s.hour(hour{At: b.base, Rounds: 1})
 			b.wantSaid("Couldn't save results: " + cause.Error())
@@ -526,7 +540,7 @@ func TestSequenceNotesfndstore(t *testing.T) {
 			s, _ := b.open()
 			s.now(hour{At: b.base, Rounds: 30}, nil)
 			b.block(nowName + ".new")
-			_, cause := os.OpenFile(b.path(nowName+".new"), os.O_WRONLY, 0)
+			cause := b.cantRemove(nowName + ".new")
 			s.now(hour{At: b.base, Rounds: 60}, nil)
 			b.wantSaid("Couldn't save results: " + cause.Error())
 			b.wantHours(hour{At: b.base, Rounds: 30})

@@ -56,6 +56,10 @@ export function steady(): () => number {
   };
 }
 
+/** Why silence doesn't count: the device woke, the site restarted, or the site answers
+ * again and only the browser still holds new connections back. */
+type Why = "sleep" | "restart" | "back";
+
 /** Turns pings and silences into events. Knows nothing about networks, so it can be tested. */
 export class DropLog {
   readonly watch: Watch;
@@ -64,8 +68,12 @@ export class DropLog {
   private heard = 0; // last reply
   private ticked = 0;
   private offline = false;
-  private woke = 0; // when the device woke or the site restarted, until the first reply after it
-  private restart = false; // it was the site
+  private woke = 0; // when silence stopped counting, until the first reply after it
+  private until = 0; // from here on it counts again
+  private why: Why = "sleep";
+  private kept: { until: number; why: Why } | null = null; // the same, for after a pause
+  private idled = 0; // in a pause, when it was last known to be awake
+  private reachable = false; // the site answered a plain request since the last reply
   private excused = false; // a question is asked anew only once
 
   constructor(now: number) {
@@ -91,6 +99,7 @@ export class DropLog {
     const w = this.watch;
     if (!this.sent) return false;
     if (this.slept(now)) return true;
+    this.reachable = false;
     if (this.woke) {
       w.end = now;
       this.skip(0);
@@ -126,7 +135,7 @@ export class DropLog {
     if (this.slept(now)) return true;
     this.ticked = w.end = now;
     if (this.woke) {
-      if (now - this.woke < WAKING) return false;
+      if (now < this.until) return false;
       this.skip(0);
       this.sent = now; // still nothing, so from here on it counts
     }
@@ -142,8 +151,14 @@ export class DropLog {
     if (gap <= ASLEEP) return false;
     this.ticked = this.watch.end = now;
     this.skip(gap);
-    this.woke = now;
+    this.excuse(now, "sleep");
     return true;
+  }
+  private excuse(now: number, why: Why, until = now + WAKING): void {
+    this.woke = now;
+    this.why = why;
+    this.until = until;
+    this.reachable = false;
   }
   /** The server said that it stops, as it does for an update. Silence until the next answer
    * isn't the connection's fault, unless it lasts as long as after sleep. Returns true if
@@ -156,9 +171,29 @@ export class DropLog {
     // What was silent until now was a dropout.
     if (this.sent && now - this.sent >= LOST) w.since = this.began();
     this.skip(0);
-    this.woke = now;
-    this.restart = true;
+    this.excuse(now, "restart");
     return false;
+  }
+  /** The site answered a plain request, so the silence is over, even if no connection is open
+   * yet: Firefox holds new ones back for up to a minute after many were refused. Only once
+   * until the next reply, or a network that lets no connection through would look fine.
+   * Returns true if the device slept, like tick(). */
+  reached(now: number): boolean {
+    const w = this.watch;
+    if (this.slept(now)) return true;
+    this.ticked = w.end = now;
+    if (this.reachable || (w.since === undefined && !this.woke)) return false;
+    const why = this.woke ? this.why : "back";
+    this.skip(0);
+    this.excuse(now, why);
+    this.reachable = true;
+    return false;
+  }
+  /** A plain request sent at `asked` failed too, so the site is gone again. */
+  unreached(now: number, asked: number): void {
+    if (!this.woke || this.why !== "back" || asked < this.woke) return;
+    this.until = now;
+    this.reachable = false;
   }
   /** The person pressed "It just froze". Two quick presses are one. */
   froze(now: number): void {
@@ -171,11 +206,15 @@ export class DropLog {
   }
   /** Awake again, but nothing has answered since, which doesn't count yet. */
   get waking(): boolean {
-    return this.woke > 0 && !this.restart;
+    return this.woke > 0 && this.why === "sleep";
   }
   /** The same after the site restarted. */
   get restarting(): boolean {
-    return this.woke > 0 && this.restart;
+    return this.woke > 0 && this.why === "restart";
+  }
+  /** The same while the browser holds new connections back. */
+  get back(): boolean {
+    return this.woke > 0 && this.why === "back";
   }
   /** Time that wasn't watched. An open dropout ends where it was last seen. */
   skip(ms: number): void {
@@ -187,13 +226,30 @@ export class DropLog {
     if (this.woke) w.paused += Math.max(0, w.end - ms - this.woke);
     this.woke = 0;
     this.sent = this.heard = 0;
-    this.excused = this.offline = this.restart = false;
+    this.excused = this.offline = false;
   }
-  /** Back from a pause, during which nothing ticked. */
+  /** Nothing ticks until resume(). If the Wi-Fi or the site is still on its way back, it will be after that too. */
+  pause(now: number): void {
+    this.tick(now, true);
+    this.kept = this.woke ? { until: this.until, why: this.why } : null;
+    this.skip(0);
+    this.reachable = false;
+    this.idled = now;
+  }
+  /** Call often during a pause, to notice sleep. */
+  idle(now: number): void {
+    if (this.idled && now - this.idled > ASLEEP) this.kept = { until: now + WAKING, why: "sleep" };
+    this.idled = now;
+  }
+  /** Back from a pause. */
   resume(now: number): void {
     const gap = now - this.ticked;
     this.ticked = this.watch.end = now;
     this.skip(gap);
+    // From now and not from before the pause, or that time would be left out twice.
+    if (this.kept && now < this.kept.until) this.excuse(now, this.kept.why, this.kept.until);
+    this.kept = null;
+    this.idled = 0;
   }
   /** The silence until now was no dropout. */
   forgive(): void {

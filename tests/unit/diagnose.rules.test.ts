@@ -192,7 +192,7 @@ rule("headline: 15 Mbps is 4K and 60 is several streams", () => [
 ]);
 test("headline: warns about load from 60 ms added, together with the advice", () => {
   const at = (busy: number) => diagnose(flat(8, { uploadPing: ping(busy) }));
-  assert.equal(at(68).headline, "Fast enough for several 4K streams at once. When the connection is busy, ping climbs from 8.0 to 68 ms, so calls and games may stutter.");
+  assert.equal(at(68).headline, "Fast enough for several 4K streams at once. When the connection is busy, ping climbs from 8.0 to 68 ms, so games may stutter.");
   assert.deepEqual(at(68).advice.map((a) => a.title), [QUEUE, PAUSE_UP]);
   assert.doesNotMatch(at(67.9).headline, /climbs/);
   assert.deepEqual(at(67.9).advice, []);

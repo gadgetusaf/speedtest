@@ -4,7 +4,9 @@
   import { ms, speed } from "../format.ts";
   import { toHash } from "./back.ts";
   import { about, HomeError, keyFrom, phoneRefusal, testLine, type About } from "./finder.ts";
-  import { addRoom, freshLine, loadVisit, saveVisit, type Room, type Visit } from "./rooms.ts";
+  import { addRoom, freshLine, loadVisit, oldLine, saveVisit, type Room, type Visit } from "./rooms.ts";
+  import { held, once } from "../twice.ts";
+  import Words from "../Words.svelte";
   import { howText, judge, short, tooSlow, unsure, verdict, type Seen } from "./verdict.ts";
 
   const KEY = "speedtest.home-key";
@@ -25,7 +27,7 @@
   let visit = $state.raw<Visit>(kept(() => loadVisit(sessionStorage), { rooms: [], line: null }));
   let info = $state.raw<About | null>(null);
   /** Such as "14:20", or "" if it stays open. */
-  const closes = $derived(info?.left ? clock(Date.now() + info.left * 1000) : "");
+  let closes = $state("");
   let problem = $state("");
   /** Not a problem, as it was asked for. */
   let stopped = $state("");
@@ -97,13 +99,19 @@
     return "The test broke off. Stay near the router and try again.";
   };
 
+  /** The time it closes is worked out now, as `left` counts from the answer. */
+  function learn(a: About) {
+    info = a;
+    closes = a.left ? clock(Date.now() + a.left * 1000) : "";
+  }
+
   async function look() {
     if (!key) return;
     const nth = ++looks;
     problem = "";
     try {
       const a = await about(base);
-      if (nth === looks) info = a;
+      if (nth === looks) learn(a);
     } catch (e) {
       if (nth === looks) problem = say(e);
     }
@@ -143,8 +151,9 @@
     go?.focus(); // the field for the place goes away
     live = { ping: 0, download: 0, upload: 0 };
     try {
-      info = await about(at, signal);
-      const { pace, site } = info;
+      const a = await about(at, signal);
+      learn(a);
+      const { pace, site } = a;
       const result = await runSpeedTest({
         server: at, signal,
         leave: true, // so that the finder hears at once when this stops
@@ -154,7 +163,8 @@
       keep(addRoom(visit, { at: Date.now(), name: place, phone, slow: tooSlow(phone, pace) }));
       place = "";
       if (!site || freshLine(visit, Date.now())) return;
-      if (visit.line) keep({ ...visit, line: null }); // too old to compare with
+      // A newer one that others slowed still tells something, in case there is no other.
+      if (oldLine(visit, Date.now())) keep({ ...visit, line: null });
       step = "line";
       const line = await testLine(at, signal, (waiting) => (step = waiting ? "wait" : "line"));
       keep({ ...visit, line: { ...line, at: Date.now() } });
@@ -184,7 +194,7 @@
 {/snippet}
 
 {#snippet leg(name: string, state: Leg)}
-  <span class={["leg", state]}><span>{name}</span><i></i><span class="said">{said(state)}</span></span>
+  <span class={["leg", state]}><span>{name}</span><i></i><span class="said"><Words text={said(state)} /></span></span>
 {/snippet}
 
 <!-- What changes how much a test here can tell, so it comes before the first one. -->
@@ -212,9 +222,9 @@
       </div>
     {/if}
     {#if step === "ping" || step === "download" || step === "upload"}<Gauge download={live.download} upload={live.upload} {...gauge} />{/if}
-    <p class={["status", { answer: answer && !step && !stopped }]} role="status">{status}</p>
+    <p class={["status", { answer: answer && !step && !stopped }]} role="status"><Words text={status} /></p>
     {#if step === "line"}<div class="passing" aria-hidden="true"><i></i></div>{/if}
-    {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
+    {#if problem}<p class="problem" role="alert"><Words text={problem} /></p>{/if}
 
     {#if last && !step}
       <section class="card" aria-labelledby="latest">
@@ -237,7 +247,7 @@
           onkeydown={(e) => { if (e.key === "Enter" && !e.isComposing && !e.repeat) { e.preventDefault(); void run(); } }} />
       </label>
     {/if}
-    <button class={["go", { halt: step }]} bind:this={go} onclick={run}>{step ? "Stop" : last ? "Test again in another room" : "Start the test"}</button>
+    <button class={["go", { halt: step }]} bind:this={go} onclick={once(run)} onkeydown={held}><Words text={step ? "Stop" : last ? "Test again in another room" : "Start the test"} /></button>
 
     {#if visit.rooms.length > 1 && info && !step}
       <section class="card" aria-labelledby="rooms">

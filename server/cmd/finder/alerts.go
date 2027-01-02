@@ -35,6 +35,8 @@ type alertEvent struct {
 	// Cut means the finder stopped looking before it ended.
 	Cut  bool `json:"cut,omitempty"`
 	Wait int  `json:"wait,omitempty"`
+	// Before is the part from before the finder stopped looking, if it went on after that.
+	Before *outage `json:"before,omitempty"`
 }
 
 func (e *alertEvent) is(o outage) bool {
@@ -143,15 +145,32 @@ func (q *alertQueue) resume(o outage) *alertEvent {
 		return &alertEvent{Outage: o, Key: o.Start}
 	}
 	e := q.Held[i]
+	before := e.Outage
+	e.Before = &before
 	q.Held = slices.Delete(q.Held, i, i+1)
 	e.Key, e.Cut, e.Wait = o.Start, false, 0
 	return e
 }
 
-// update takes over what is known now, but not an earlier start.
+// update takes over what is known now, but not an earlier start. After a restart the finder can't
+// know yet which steps usually answer, so what it found before that counts, if it says more.
 func (e *alertEvent) update(o outage) {
 	o.Start = min(o.Start, e.Outage.Start)
+	if b := e.Before; b != nil && !b.Offline && o.Fault.vaguer(b.Fault) {
+		o.Fault, o.VPN = b.Fault, b.VPN
+	}
 	e.Outage = o
+}
+
+// vaguer means that it fits the other fault, and only says less.
+func (f fault) vaguer(than fault) bool {
+	switch f {
+	case unclear:
+		return than == atHome || than == onLine || than == beyond || than == pastHome
+	case pastHome:
+		return than == onLine || than == beyond
+	}
+	return false
 }
 
 func (q *alertQueue) find(o outage) *alertEvent {
@@ -177,17 +196,33 @@ func (a *alerts) now(open []*outage) {
 		}
 	}
 	a.q.Going = going
-	if len(going) == 0 {
-		a.q.Held = slices.DeleteFunc(a.q.Held, func(e *alertEvent) bool {
-			e.Wait--
-			if e.Wait > 0 {
-				return false
-			}
-			a.ready(e)
-			return true
-		})
+	on := func(f fault) bool {
+		return slices.ContainsFunc(going, func(e *alertEvent) bool { return e.Outage.Fault.check() == f })
 	}
+	a.q.Held = slices.DeleteFunc(a.q.Held, func(e *alertEvent) bool {
+		kind := e.Outage.Fault.check()
+		if on("") || kind == siteDown && on(lookups) {
+			return false // it can't be seen now
+		}
+		// A single check without the internet would be in `open`, so that is over. The others need
+		// some time to fail again.
+		if e.Wait--; kind != "" && e.Wait > 0 {
+			return false
+		}
+		a.ready(e)
+		return true
+	})
 	a.save()
+}
+
+// takeBack drops what was going on, as it was no outage. That doesn't show that the internet works.
+func (a *alerts) takeBack() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.on {
+		a.q.Going = nil
+		a.save()
+	}
 }
 
 // over is told when an outage ended, or was cut off.
@@ -409,5 +444,9 @@ func (j *alerting) outage(o outage) {
 
 func (j *alerting) now(h hour, open ...*outage) {
 	j.journal.now(h, open...)
+	if j.w.cut {
+		j.alerts.takeBack()
+		return
+	}
 	j.alerts.now(slices.DeleteFunc(slices.Clone(open), func(o *outage) bool { return o != nil && o.Fault == noSix }))
 }

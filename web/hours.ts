@@ -64,11 +64,13 @@ export function soFar(entries: Entry[], crowded: Crowded, unsure?: Unsure): stri
 }
 
 export const NO_SLOW = "No slow time of day stands out";
-/** Says when the connection is slow, or what is missing to tell. */
-export function slowTimes(entries: Entry[], crowded: Crowded, unsure?: Unsure): Times {
-  const [sure, rest] = kinds(alone(entries, crowded), unsure).map(timesOf) as [Times, Times];
-  return !sure.enough && rest.enough ? rest : sure;
+/** The tests that `slowTimes` goes by: the sure ones, unless only the others can tell. */
+export function timedTests(entries: Entry[], crowded: Crowded, unsure?: Unsure): Entry[] {
+  const [sure, rest] = kinds(alone(entries, crowded), unsure) as [Entry[], Entry[]];
+  return comparable(sure).length < 2 && comparable(rest).length >= 2 ? rest : sure;
 }
+/** Says when the connection is slow, or what is missing to tell. */
+export const slowTimes = (entries: Entry[], crowded: Crowded, unsure?: Unsure): Times => timesOf(timedTests(entries, crowded, unsure));
 /** The same for the name with the most tests that can tell. Another room is slower at any
  * time of day, so tests of several names say nothing about the hours. */
 export function slowTimesHere(entries: Entry[], crowded: Crowded, unsure?: Unsure): Times {
@@ -76,9 +78,11 @@ export function slowTimesHere(entries: Entry[], crowded: Crowded, unsure?: Unsur
   return all.find((t) => t.enough) ?? all[0] ?? slowTimes([], crowded, unsure);
 }
 interface Times { enough: boolean; text: string; /** In a few words. */ brief: string }
+/** The parts of the day with enough tests. */
+const comparable = (entries: Entry[]) =>
+  [...groupBy(entries, (e) => partOf(e.at))].map(([name, es]) => ({ name, es })).filter((p) => p.es.length >= MIN_TESTS && days(p.es) >= MIN_DAYS);
 function timesOf(entries: Entry[]): Times {
-  const groups = groupBy(entries, (e) => partOf(e.at));
-  const parts = [...groups].map(([name, es]) => ({ name, es })).filter((p) => p.es.length >= MIN_TESTS && days(p.es) >= MIN_DAYS);
+  const parts = comparable(entries);
   if (parts.length < 2)
     return { enough: false, brief: "", text: `Not enough tests to compare times of day yet. It takes ${MIN_TESTS} tests on at least ${MIN_DAYS} days in two parts of the day, such as mornings and evenings.` };
   const [down, up] = [verdict(parts, "download"), verdict(parts, "upload")];

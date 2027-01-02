@@ -114,6 +114,9 @@ func readSmall(path string) (b []byte, err error) {
 	return b, err
 }
 
+// giveAway is giveToOwner. Tests replace it, as only root can give files away.
+var giveAway = giveToOwner
+
 // savePrivately writes a file for the owner of the folder and nobody else. On Linux the
 // installed finder is a user of its own, who couldn't read a file that is root's.
 // Links in the folder are never followed, as root may be writing in someone else's.
@@ -131,10 +134,10 @@ func savePrivately(dir, name string, b []byte) error {
 	if err != nil {
 		return err
 	}
-	err = giveToOwner(f, root)
-	if err == nil {
-		_, err = f.Write(b)
-	}
+	// This fails where root has few rights, as in Docker, and on some network drives. The finder
+	// that writes there is then also the one that reads it, so it goes on.
+	giveAway(f, root)
+	_, err = f.Write(b)
 	if err == nil {
 		err = settle(f)
 	}
@@ -370,12 +373,23 @@ func when(t, now time.Time) string {
 	return t.Format("Jan 2 15:04")
 }
 
+// whenIn also names the zone: the finder keeps to the one that the computer had when it started.
+func whenIn(t, now time.Time) string { return when(t, now) + t.Format(" MST") }
+
+// fromTo names two times, and the zone once unless the clocks were changed between them.
+func fromTo(a, b, now time.Time) (from, to string) {
+	if a.Format("MST") != b.Format("MST") {
+		return whenIn(a, now), whenIn(b, now)
+	}
+	return when(a, now), whenIn(b, now)
+}
+
 // tell puts one outage in words. `going` means it hasn't ended.
 func (e *alertEvent) tell(now time.Time, going bool) string {
 	o := e.Outage
-	from, to := when(o.Start.time(), now), when(o.End.time(), now)
+	from, to := fromTo(o.Start.time(), o.End.time(), now)
 	if going { // only the site is reported while it is down
-		return fmt.Sprintf("Your site has been down since %s. The internet itself works.", from)
+		return fmt.Sprintf("Your site has been down since %s. The internet itself works.", whenIn(o.Start.time(), now))
 	}
 	length := o.End - o.Start
 	if length > ms(alertAfter.Milliseconds()) { // seconds don't matter then
@@ -412,6 +426,8 @@ func blame(o outage) string {
 		return "Your router still answered. The problem was after it, and may have been the VPN."
 	case o.Fault == beyond:
 		return "Your line to the provider worked: the problem was in the provider's network or beyond."
+	case o.VPN:
+		return "It isn't clear where the problem was, and it may have been the VPN."
 	}
 	return "Your router doesn't answer pings, so it isn't clear where the problem was."
 }

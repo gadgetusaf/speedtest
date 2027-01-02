@@ -24,6 +24,7 @@ const (
 	maxMove      = 4 << 20          // bytes
 	maxMoves     = 50               // waiting or moving at once, for the whole server
 	maxMovesEach = 3                // and per client
+	maxWaits     = 4                // requests in one room: the page has one, and may have lost some
 	maxRooms     = 1000             // with the abandoned ones, until they are swept
 	movesPerHour = 30               // per client: new rooms, and attempts to receive
 )
@@ -93,6 +94,24 @@ func tooMany(w http.ResponseWriter, status, wait int) {
 	http.Error(w, "too many at once", status)
 }
 
+// count returns how many rooms are live, and if this client or its IPv6 /48 has its share of them
+// already. One room can be left out. v.mu must be held.
+func (v *movers) count(client string, but *room, now time.Time) (all int, full bool) {
+	mine, near, wide := 0, 0, wideOf(client)
+	for _, o := range v.rooms {
+		if o != but && o.live(now) {
+			all++
+			if o.client == client {
+				mine++
+			}
+			if wide != "" && wideOf(o.client) == wide {
+				near++
+			}
+		}
+	}
+	return all, mine >= maxMovesEach || near >= wideTimes*maxMovesEach
+}
+
 // enter opens or returns the sender's room, or says why not.
 func (v *movers) enter(name, client string, now time.Time) (m *room, status, wait int) {
 	v.mu.Lock()
@@ -101,24 +120,22 @@ func (v *movers) enter(name, client string, now time.Time) (m *room, status, wai
 	if m != nil && !m.taken && now.Sub(m.made) >= moveLife {
 		return nil, http.StatusGone, 0
 	}
+	// Those who wait take a connection each, and nothing below holds for a room that is there.
+	if m != nil && m.waiting >= maxWaits {
+		return nil, http.StatusServiceUnavailable, 0
+	}
 	// An abandoned room gave up its place, and needs a free one to go on.
 	if m == nil || !m.live(now) {
-		all, mine, near, wide := 0, 0, 0, wideOf(client)
-		for _, o := range v.rooms {
-			if o.live(now) {
-				all++
-				if o.client == client {
-					mine++
-				}
-				if wide != "" && wideOf(o.client) == wide {
-					near++
-				}
-			}
-		}
+		all, full := v.count(client, nil, now)
 		if all >= maxMoves || m == nil && len(v.rooms) >= maxRooms {
 			return nil, http.StatusServiceUnavailable, 60
 		}
-		if mine >= maxMovesEach || near >= wideTimes*maxMovesEach {
+		if full {
+			return nil, http.StatusTooManyRequests, 60
+		}
+	} else if client != m.client {
+		// It counts for its new address from now on, which must have a place for it too.
+		if _, full := v.count(client, m, now); full {
 			return nil, http.StatusTooManyRequests, 60
 		}
 	}
@@ -144,6 +161,9 @@ func (a *api) moveWait(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case status == http.StatusGone:
 		http.Error(w, "this code is too old", status)
+		return
+	case m == nil && wait == 0: // without a time to wait, the page soon asks again by itself
+		http.Error(w, "too many at once", status)
 		return
 	case m == nil:
 		tooMany(w, status, wait)

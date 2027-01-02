@@ -6,6 +6,7 @@
   import { deleteLink, dropGone, linkFor, LINKS_KEY, makeLink } from "./links.ts";
   import { type Entry, toHash } from "./record.ts";
   import { site } from "./site.ts";
+  import Words from "./Words.svelte";
 
   let { entry }: { entry: Entry } = $props();
 
@@ -137,13 +138,13 @@
   <button class="quiet" onclick={saveImage}>{@render icon(ICONS.image)}Save image</button>
   <!-- One button that is never off, so that the keyboard doesn't lose its place. -->
   {#if short || site.linkDays}
-    <button class="quiet" aria-disabled={busy} onclick={once(() => { if (!busy) void (short ? drop() : shorten()); })}>{@render icon(short ? ICONS.drop : ICONS.short)}{short ? "Delete short link" : "Make a short link"}</button>
+    <button class="quiet" aria-disabled={busy} onclick={once(() => { if (!busy) void (short ? drop() : shorten()); })}>{@render icon(short ? ICONS.drop : ICONS.short)}<Words text={short ? "Delete short link" : "Make a short link"} /></button>
   {/if}
 </div>
 {#if showLink}
   <input readonly value={link} aria-label="Link to this result" onfocus={(e) => e.currentTarget.select()} />
 {/if}
-<p role="status">{message}</p>
+<p role="status"><Words text={message} /></p>
 
 <style>
   .actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5rem; margin-top: 1rem; }

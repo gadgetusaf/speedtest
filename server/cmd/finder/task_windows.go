@@ -20,7 +20,6 @@ const asAdmin = "open PowerShell as administrator"
 
 // Accounts by their numbers, as their names differ by language.
 const (
-	theSystem    = "*S-1-5-18"
 	theAdmins    = "*S-1-5-32-544"
 	localService = "S-1-5-19" // has few rights, and can use the network
 )
@@ -181,7 +180,9 @@ func beginTask(program, site string, more ...string) error {
 		}
 		fmt.Println("Windows' firewall now lets devices in your home reach the finder, in networks that Windows counts as private.")
 	}
-	path := filepath.Join(dir, "task.xml")
+	// Not in the folder for the results: whoever could change this file before it is read would
+	// decide what runs, and as whom. Only administrators can write next to the program.
+	path := program + ".xml"
 	var b bytes.Buffer
 	b.Write([]byte{0xff, 0xfe}) // the tool wants UTF-16
 	binary.Write(&b, binary.LittleEndian, utf16.Encode([]rune(string(task(program, args)))))
@@ -221,18 +222,30 @@ func closeOff(dir string) error {
 	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
 		return err
 	}
-	info, err := os.Lstat(dir)
-	if err != nil {
+	ordinary := func() error {
+		info, err := os.Lstat(dir)
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() || info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
+			return fmt.Errorf("%s isn't an ordinary folder, so remove it first", dir)
+		}
+		return nil
+	}
+	if err := ordinary(); err != nil {
 		return err
 	}
-	if !info.IsDir() || info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
-		return fmt.Errorf("%s isn't an ordinary folder, so remove it first", dir)
+	if err := command("icacls", dir, "/setowner", theAdmins, "/l", "/q"); err != nil {
+		return err
 	}
+	if err := onlyOurs(dir); err != nil {
+		return fmt.Errorf("closing %s to others: %w", dir, err)
+	}
+	// Only now can nobody else add anything. The owner of a file can always change its rights.
 	if err := command("icacls", dir, "/setowner", theAdmins, "/t", "/l", "/q"); err != nil {
 		return err
 	}
-	const inside = ":(OI)(CI)" // also for everything in it
-	if err := command("icacls", dir, "/inheritance:r", "/grant:r", theSystem+inside+"F", theAdmins+inside+"F", "*"+localService+inside+"M", "/q"); err != nil {
+	if err := ordinary(); err != nil { // it could still be swapped for a link until now
 		return err
 	}
 	files, err := os.ReadDir(dir)
@@ -243,6 +256,45 @@ func closeOff(dir string) error {
 		if err := command("icacls", filepath.Join(dir, f.Name()), "/reset", "/t", "/l", "/q"); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// Full rights for the system and administrators, and for the service all but changing rights,
+// also in everything inside. "P": nothing comes from the folder above.
+const closed = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;LS)"
+
+var (
+	advapi32  = syscall.NewLazyDLL("advapi32.dll")
+	readList  = advapi32.NewProc("ConvertStringSecurityDescriptorToSecurityDescriptorW")
+	setRights = advapi32.NewProc("SetKernelObjectSecurity")
+)
+
+// onlyOurs replaces all rights on the folder at once. With icacls that takes two steps, between
+// which the folder would be open to everyone who may add files to ProgramData.
+func onlyOurs(dir string) error {
+	name, err := syscall.UTF16PtrFromString(dir)
+	if err != nil {
+		return err
+	}
+	const writeRights, backup, linkItself = 0x40000, 0x02000000, 0x00200000 // a folder needs "backup" to be opened
+	h, err := syscall.CreateFile(name, writeRights, syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE|syscall.FILE_SHARE_DELETE, nil, syscall.OPEN_EXISTING, backup|linkItself, 0)
+	if err != nil {
+		return err
+	}
+	defer syscall.CloseHandle(h)
+	text, err := syscall.UTF16PtrFromString(closed)
+	if err != nil {
+		return err
+	}
+	var list *byte
+	if ok, _, err := readList.Call(uintptr(unsafe.Pointer(text)), 1, uintptr(unsafe.Pointer(&list)), 0); ok == 0 {
+		return err
+	}
+	defer syscall.LocalFree(syscall.Handle(unsafe.Pointer(list)))
+	const rights, apart = 0x4, 0x80000000
+	if ok, _, err := setRights.Call(uintptr(h), rights|apart, uintptr(unsafe.Pointer(list))); ok == 0 {
+		return err
 	}
 	return nil
 }

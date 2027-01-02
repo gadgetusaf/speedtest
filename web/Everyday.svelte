@@ -2,19 +2,20 @@
   import type { Result } from "../engine/index.ts";
   import { everyday } from "./everyday.ts";
   import { bytesNote } from "./limit.ts";
+  import Words from "./Words.svelte";
 
   let { result, mine }: { result: Result; mine: boolean } = $props();
   const bytes = $derived(bytesNote("this download speed", result.download));
 </script>
 
 <section aria-labelledby="everyday">
-  <h2 id="everyday">What {mine ? "your" : "this"} speed gets done</h2>
+  <h2 id="everyday"><Words text={`What ${mine ? "your" : "this"} speed gets done`} /></h2>
   <ul>
     {#each everyday(result) as e (e.what)}
-      <li><span>{e.what}</span><b>{e.takes}</b><small>{e.size}</small></li>
+      <li><span>{e.what}</span><b><Words text={e.takes} /></b><small>{e.size}</small></li>
     {/each}
   </ul>
-  {#if bytes}<p>{bytes}</p>{/if}
+  {#if bytes}<p><Words text={bytes} /></p>{/if}
 </section>
 
 <style>

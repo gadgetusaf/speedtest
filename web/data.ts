@@ -53,8 +53,9 @@ export function saveData(store: Store, d: DataUse): void {
   store.setItem(KEY, JSON.stringify(d));
   unsaved = null;
 }
-/** Another day to begin keeps the count: what was used isn't known by day. */
-export const startOn = (d: DataUse, day: number, now = Date.now()): DataUse => ({ ...d, day, from: start(now, day) });
+/** Another day to begin keeps the count: what was used isn't known by day. Unless its month is
+ * over, as on a page that stayed open. */
+export const startOn = (d: DataUse, day: number, now = Date.now()): DataUse => ({ ...loadData({ getItem: () => JSON.stringify(d) }, now), day, from: start(now, day) });
 
 /** GB moved in one direction, from the speeds a test showed on the way. */
 export function movedGB(points: Point[]): number {

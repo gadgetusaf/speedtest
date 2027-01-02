@@ -2,6 +2,7 @@
   import { axisTicks, dateTime, speed } from "./format.ts";
   import type { Entry } from "./record.ts";
   import { across, leave, outside, steer } from "./tap.ts";
+  import Words from "./Words.svelte";
 
   /** Newest first, as stored. */
   let { entries }: { entries: Entry[] } = $props();
@@ -38,7 +39,7 @@
 </script>
 
 <div class="legend">
-  <span>Last {shown.length} tests, Mbps</span>
+  <span><Words text={`Last ${shown.length} tests, Mbps`} /></span>
   {#each SERIES as s (s.key)}<span><i class={s.key}></i>{s.name}</span>{/each}
 </div>
 <div class="plot" bind:clientWidth={width} {@attach outside(() => (hover = null))}>
@@ -52,8 +53,8 @@
       <line class={t === 0 ? "axis" : "grid"} x1={M.left} x2={width - M.right} y1={y(t)} y2={y(t)} />
       <text class="ytick" x={M.left - 8} y={y(t)} dy="4">{t >= 10000 ? `${t / 1000}K` : t.toLocaleString("en-US")}</text>
     {/each}
-    <text x={M.left} y={HEIGHT - 5}>{ends[0]}</text>
-    <text class="end" x={width - M.right} y={HEIGHT - 5}>{ends[1]}</text>
+    {#key ends.join()}<text x={M.left} y={HEIGHT - 5}>{ends[0]}</text>
+    <text class="end" x={width - M.right} y={HEIGHT - 5}>{ends[1]}</text>{/key}
     {#if at && hover !== null}<line class="axis" x1={x(hover)} x2={x(hover)} y1={M.top} y2={y(0)} />{/if}
     {#each SERIES as s (s.key)}
       <path class={s.key} d={path(s.key)} />
@@ -62,11 +63,11 @@
   </svg>
   <!-- Always here, so that screen readers hear what appears in it. -->
   <div class={{ tip: at }} role="status" bind:offsetWidth={tip} style:left="{Math.max(tip / 2 + 1, Math.min(width - tip / 2 - 1, x(hover ?? 0)))}px">
-    {#if at}
+    {#if at}{#key at}
       <span>{dateTime(at.at)}</span>
       {#if at.name}<span class="name">{at.name}</span>{/if}
       {#each SERIES as s (s.key)}<span><i class={s.key}></i><b>{speed(at.result[s.key])}</b> {s.name}</span>{/each}
-    {/if}
+    {/key}{/if}
   </div>
 </div>
 

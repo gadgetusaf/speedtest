@@ -173,7 +173,12 @@ func (a *admin) trends(w http.ResponseWriter, r *http.Request) {
 	if a.zone != nil && strings.TrimSpace(q.Get("zone")) == "" {
 		where, local = a.zone, a.zone.String() // knows when the clocks change
 	}
-	for _, day := range a.log.between(f.From, f.To) {
+	kept, err := a.log.between(f.From, f.To)
+	if err != nil {
+		a.problem(w, http.StatusInternalServerError, "The log couldn't be read: "+err.Error())
+		return
+	}
+	for _, day := range kept {
 		if err := a.read(r, day, func(x record) bool {
 			if !f.match(x) || x.Result == nil {
 				return true

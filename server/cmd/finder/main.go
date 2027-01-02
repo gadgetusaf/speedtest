@@ -343,11 +343,7 @@ func run(dir, site string, tests int, monthly int64, router, homeOn bool, port i
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	b := &beside{}
-	var lines []time.Time
-	if r, err := load(dir, time.Now()); err == nil {
-		b.past.add(r.Tests...)
-		lines = lately(r.Tests, time.Now())
-	}
+	t := newTester(dir, site, monthly, b, nil)
 	var jobs []func(context.Context)
 	if router {
 		b.meter = &meter{b: b, find: findCounter, say: s.say}
@@ -356,12 +352,8 @@ func run(dir, site string, tests int, monthly int64, router, homeOn bool, port i
 	sender := newPairSender(dir, site, b, s.say, rand.Float64)
 	jobs = append(jobs, sender.run)
 	told := openAlerts(dir, s.say)
-	t := &tester{
-		perDay: tests, most: monthly, lines: lines, dir: dir, b: b, say: s.say, alerts: told, save: func(r speedTest) { s.speed(r); sender.more(false) }, luck: rand.Float64, how: ownConnection,
-		test: func(ctx context.Context, most int64) (speedTest, int64, int64, error) {
-			return measure(ctx, site, most, nil)
-		},
-	}
+	t.perDay, t.say, t.alerts, t.luck = tests, s.say, told, rand.Float64
+	t.save = func(r speedTest) { s.speed(r); sender.more(false) }
 	keeper := &homeKeeper{dir: dir, always: homeOn, port: port, site: site, t: t, say: s.say, files: homeFiles, listen: listenHome}
 	jobs = append(jobs, keeper.run)
 	if tests > 0 {
@@ -442,6 +434,10 @@ func check(p prober, hasSite bool) error {
 	if a, ok := p.(interface{ counts(netip.Addr) bool }); ok && n.router.IsValid() {
 		line("Traffic", a.counts(n.router), "the router counts it, so the finder can tell when your home uses the line", "the router offers no count, so what your home uses stays unknown")
 	}
+	var near [len(publicServices)]bool
+	if x, ok := p.(nearer); ok && !n.vpn {
+		near, _ = x.near()
+	}
 	if n.vpn {
 		line("Provider", false, "", "hidden, because internet traffic goes through a VPN")
 	} else {
@@ -459,8 +455,13 @@ func check(p prober, hasSite bool) error {
 			line("Your address", true, "is probably shared with other homes by your provider, so nobody can connect to yours from outside. For a server or some games, ask the provider for an address of your own, or use IPv6", "")
 		}
 	}
-	answered := 0
+	answered, services := 0, 0
 	for i := range publicServices {
+		if near[i] {
+			line(publicNames[i], true, fmt.Sprintf("something in your home answers for %s itself, so the finder goes by the other services", publicServices[i]), "")
+			continue
+		}
+		services++
 		if _, ok := p.public(i, true); ok {
 			answered++
 		}
@@ -470,7 +471,7 @@ func check(p prober, hasSite bool) error {
 	if both = both && !n.six; both {
 		over = "Over IPv4"
 	}
-	line(over, answered > 0, fmt.Sprintf("%d of %d services answer", answered, len(publicServices)), "doesn't answer")
+	line(over, answered > 0, fmt.Sprintf("%d of %d services answer", answered, services), "doesn't answer")
 	if f, ok := p.(interface{ fullPackets() (lost, size int) }); ok && answered > 1 && !n.six {
 		if lost, size := f.fullPackets(); lost > 1 {
 			line("Large packets", true, fmt.Sprintf("may get lost: %d of %d services answer small pings but none of %d bytes, and nothing says that those are too long. If some sites hang or uploads stall, it may be the router, a VPN or the provider. It may also mean nothing, as some networks block large pings", lost, len(publicServices), size), "")
@@ -488,7 +489,7 @@ func check(p prober, hasSite bool) error {
 		works, known := visitSite(p)
 		no := "doesn't answer"
 		if !known {
-			no = "can't be checked while name lookups don't work"
+			no = "can't be checked while name lookups don't work or a sign-in page is in the way"
 		}
 		line("Your site", works, "answers", no)
 	}

@@ -18,7 +18,8 @@ const runKey = `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
 // Anyone else installs it for themselves, and it runs while they are logged in.
 var afterwards = func() string {
 	if elevated() {
-		return "It also runs while nobody is logged in. See what it found, in a PowerShell opened as administrator, with: finder report"
+		return "It also runs while nobody is logged in. See what it found, in a PowerShell opened as administrator, with: finder report\n" +
+			"A finder that another Windows account installed for itself isn't taken along, and still starts when that account logs in. Uninstall it from there."
 	}
 	return "It runs while you are logged in. To have it always run, install it again in a PowerShell opened as administrator.\nSee what it found with: finder report"
 }()
@@ -42,6 +43,30 @@ func allowed() error {
 		}
 	}
 	return apart(self, program)
+}
+
+// mayRemove is allowed for uninstalling. Someone without admin rights may have installed one
+// for themselves before an administrator did, and nobody else can remove that one.
+func mayRemove() error {
+	if own, err := ownProgram(); err == nil && !elevated() && exists(own) {
+		self, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		return apart(self, own)
+	}
+	return allowed()
+}
+
+// ownToo says if this administrator also has one from before, installed without admin rights.
+func ownToo() bool {
+	own, err := ownProgram()
+	return err == nil && elevated() && exists(own)
+}
+
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }
 
 func turnPath() string { return filepath.Join(os.TempDir(), service+".install") }
@@ -192,6 +217,9 @@ func leftBehind() string {
 func typed(command string) string {
 	if elevated() {
 		return os.Args[0] + " " + command + "   (in a PowerShell opened as administrator, like this one)"
+	}
+	if dir, err := defaultDir(); err == nil && forComputer() {
+		command += " -dir=" + syscall.EscapeArg(dir) // without it, this would be about the administrator's
 	}
 	return os.Args[0] + " " + command
 }

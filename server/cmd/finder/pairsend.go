@@ -34,6 +34,8 @@ const (
 	hourLate     = 5 * time.Minute  // for an hour that the watcher never ended
 	askRarely    = time.Hour        // when the site keeps saying that it doesn't know this home
 	askLess      = 5 * time.Minute  // when it answers with errors
+	askSoon      = 45 * time.Second // when it just began to
+	soonFor      = 4 * time.Minute  // the site calls a home silent after 5 without a state
 	quietFail    = 10 * time.Minute // before a site that can't be reached is worth a line
 	mostUnpacked = 4_900_000        // the page reads up to 5 MB
 )
@@ -102,7 +104,7 @@ type pairSender struct {
 	due, floor                              time.Time // the results: when to send, and not before
 	changed                                 bool
 	left                                    ms // when the hour that was left out is over
-	fails, lost, resultFails, unknown       int
+	lost, resultFails, unknown              int
 	failing                                 time.Time // since then nothing gets through
 	said                                    bool      // and that was logged
 }
@@ -234,14 +236,17 @@ func (p *pairSender) reload() {
 		if p.s.Home != k.id {
 			p.s = pairState{Watched: p.s.Watched, Home: k.id}
 		}
-		p.fails, p.lost, p.resultFails, p.unknown, p.failing, p.said = 0, 0, 0, 0, time.Time{}, false
+		p.lost, p.resultFails, p.unknown, p.failing, p.said = 0, 0, 0, time.Time{}, false
 		p.held, p.nextName, p.floor = time.Time{}, time.Time{}, time.Time{}
 		p.nextState = time.Now().Add(time.Duration(p.luck() * float64(2*pairLook)))
 		p.changed, p.due = true, p.nextState
 		p.say("This home is paired with %s, which gets its results.", c.Site)
 		p.keep()
 	default:
-		p.c = c // the name may be new
+		if c.Name != p.c.Name { // "finder pair" promised it within a minute
+			p.nextName, p.nextState = time.Time{}, time.Now()
+		}
+		p.c = c
 	}
 }
 
@@ -369,7 +374,7 @@ func (p *pairSender) through() {
 	if p.said {
 		p.say("%s hears from this home again.", p.c.Site)
 	}
-	p.fails, p.unknown, p.failing, p.said = 0, 0, time.Time{}, false
+	p.unknown, p.failing, p.said = 0, time.Time{}, false
 }
 
 // failed decides when to try again. A site that can't be reached is no outage.
@@ -381,17 +386,20 @@ func (p *pairSender) failed(ctx context.Context, err error) {
 	if p.failing.IsZero() {
 		p.failing = now
 	}
-	p.fails++
 	var no siteRefusal
 	refused := errors.As(err, &no)
-	// A proxy can say 404 or 403 too, while the site restarts. So only many in a row count.
-	if no.status == http.StatusNotFound || no.status == http.StatusForbidden {
+	// A proxy can say 403 or 405 too, while the site restarts. So only many in a row count.
+	if no.unknown() || no.status == http.StatusForbidden {
 		p.unknown++
 	} else {
 		p.unknown = 0
 	}
 	if refused {
-		wait := min(askLess, time.Minute<<min(p.fails-1, 5))
+		// Often at first: a proxy that is back soon mustn't make this home look silent.
+		wait := askSoon
+		if failing := now.Sub(p.failing); failing >= soonFor {
+			wait = min(askLess, failing/2)
+		}
 		switch {
 		case p.unknown > 0:
 			wait = min(askRarely, time.Minute<<min(p.unknown-1, 6))
@@ -416,7 +424,7 @@ func (p *pairSender) failed(ctx context.Context, err error) {
 		return
 	}
 	p.said = true
-	if no.status == http.StatusNotFound {
+	if no.unknown() {
 		p.say("%s doesn't know this home any more: someone deleted it there, or \"My homes\" is off. Asking again now and then. \"finder unpair -force\" ends that, and \"finder pair\" with a new invitation pairs it again.", p.c.Site)
 		return
 	}

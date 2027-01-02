@@ -84,6 +84,8 @@ type speedTest struct {
 	How string `json:"how,omitempty"`
 	// Port is the speed of this computer's network port in Mbps, if the system tells.
 	Port int `json:"port,omitempty"`
+	// VPN means that the traffic went through one, which has a speed of its own.
+	VPN bool `json:"vpn,omitempty"`
 	// Counter says if the router's counter noticed the test: "ok" or "missed".
 	Counter string `json:"counter,omitempty"`
 }
@@ -490,17 +492,17 @@ func (t *siteTest) ask(ctx context.Context, patience time.Duration) (rtt float64
 	ctx, cancel := context.WithTimeout(ctx, patience)
 	defer cancel()
 	var mu sync.Mutex
-	var sent, back time.Time // of the request alone, without opening the connection
-	note := func(to *time.Time) {
+	elapsed := stopwatch()
+	sent, back := time.Duration(-1), time.Duration(-1) // of the request alone, without opening the connection
+	note := func(to *time.Duration) {
 		mu.Lock()
 		defer mu.Unlock()
-		*to = time.Now()
+		*to = elapsed()
 	}
 	traced := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
 		WroteRequest:         func(httptrace.WroteRequestInfo) { note(&sent) },
 		GotFirstResponseByte: func() { note(&back) },
 	})
-	begun := time.Now()
 	res, err := t.send(traced, t.pings, http.MethodGet, t.url, nil)
 	if err != nil {
 		return 0, s, err
@@ -513,14 +515,14 @@ func (t *siteTest) ask(ctx context.Context, patience time.Duration) (rtt float64
 	if err != nil {
 		return 0, s, err
 	}
-	whole := time.Since(begun)
+	whole := elapsed()
 	if json.Unmarshal(b, &s) != nil {
 		return 0, s, errDamaged
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if !sent.IsZero() && back.After(sent) {
-		whole = back.Sub(sent)
+	if sent >= 0 && back > sent {
+		whole = back - sent
 	}
 	return float64(whole.Microseconds()) / 1000, s, nil
 }
@@ -716,7 +718,8 @@ func (t *siteTest) push(ctx context.Context, size int) (status int, err error) {
 // upload is measured by the site: what has left here may still be in a buffer on the way.
 // Each ping brings back how much has arrived. `idle` is the usual ping.
 func (t *siteTest) upload(ctx context.Context, idle float64) (mbps float64, pings []float64, crowded bool, err error) {
-	first, start, err := t.ask(ctx, stalled)
+	// The download's queue may take long to empty, so this waits as long as the counts after it.
+	first, start, err := t.report(ctx)
 	if err != nil {
 		return 0, nil, false, err
 	}

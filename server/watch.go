@@ -53,13 +53,20 @@ func fromOwnPage(r *http.Request) bool {
 	if err != nil || u.Host == "" {
 		return false
 	}
-	// Some proxies put their own name for this server into Host, which then fits no page.
-	if u.Host != r.Host && r.Header.Get("X-Forwarded-For") != "" {
-		warnHost.Do(func() {
-			log.Print("warning: a connection for the drop monitor, My homes or helping someone was refused, as its page's address (Origin) isn't the one it asked for (Host). If these don't work on your site, your proxy changes the Host header: it must pass it on as it is. If they do, another website tried to use them")
-		})
-	}
+	noteHost(r)
 	return u.Host == r.Host
+}
+
+// noteHost tells the owner, once, if a request is refused because its page seems to be another
+// website's. Some proxies put their own name for this server into Host, which then fits no page.
+func noteHost(r *http.Request) {
+	u, err := url.Parse(r.Header.Get("Origin"))
+	if err != nil || u.Host == "" || u.Host == r.Host || r.Header.Get("Sec-Fetch-Site") != "" || r.Header.Get("X-Forwarded-For") == "" {
+		return
+	}
+	warnHost.Do(func() {
+		log.Print("warning: a request for the speed test itself, the drop monitor, My homes or helping someone was refused, as its page's address (Origin) isn't the one it asked for (Host). If these don't work on your site, in some browsers or in all, your proxy changes the Host header: it must pass it on as it is. If they do, another website tried to use them")
+	})
 }
 
 var warnHost sync.Once // not in api, as fromOwnPage is used without one

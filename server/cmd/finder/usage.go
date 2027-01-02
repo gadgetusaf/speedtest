@@ -90,6 +90,7 @@ type online struct {
 	last   time.Time // when it looked
 	since  time.Time // zero while something is wrong
 	router netip.Addr
+	vpn    time.Time // when traffic last went through one
 }
 
 func (o *online) set(now time.Time, ok bool, router netip.Addr) {
@@ -107,6 +108,24 @@ func (o *online) calm(now time.Time, long time.Duration) bool {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return now.Sub(o.last).Abs() < pollGap && !o.since.IsZero() && now.Sub(o.since) >= long
+}
+
+// through notes if traffic goes through a VPN.
+func (o *online) through(vpn bool, now time.Time) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if vpn {
+		o.vpn = now
+	} else if o.vpn.After(now) { // the clock was set back
+		o.vpn = time.Time{}
+	}
+}
+
+// tunneled says if it did at any time since then, or just before.
+func (o *online) tunneled(since time.Time) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.vpn.After(since.Add(-pollGap))
 }
 
 func (o *online) home() netip.Addr {
@@ -334,6 +353,12 @@ func (m *meter) take(r reading) {
 	lineDown, lineUp, counted := m.b.past.line(i.to)
 	if lineDown > 0 && lineUp > 0 {
 		if speed(i.down) > mostShare*lineDown || speed(i.up) > mostShare*lineUp {
+			// Or this computer's own port or Wi-Fi is slower than the line, and so are its tests. The
+			// amount isn't believed, but a test shouldn't begin now.
+			if counted {
+				i.share = 1
+				m.recall(i)
+			}
 			return
 		}
 		// A counter that didn't notice our own test misses others' traffic too, as in routers
@@ -344,10 +369,15 @@ func (m *meter) take(r reading) {
 	} else if over && max(speed(i.down), speed(i.up)) > wrapMost {
 		return
 	}
-	m.last = append(m.last, i)
-	m.last = m.last[max(0, len(m.last)-10):]
+	m.recall(i)
 	m.fresh = append(m.fresh, i)
 	m.fresh = m.fresh[max(0, len(m.fresh)-1000):]
+}
+
+// recall keeps an interval for inUse. The caller holds mu.
+func (m *meter) recall(i interval) {
+	m.last = append(m.last, i)
+	m.last = m.last[max(0, len(m.last)-10):]
 }
 
 // news returns what is new for the watcher.
@@ -377,6 +407,19 @@ func (m *meter) inUse(now time.Time) (share float64, ok bool) {
 		}
 	}
 	return share, n >= 2
+}
+
+// knew says if the share was known for some time lately. Then a reading may just have been missed.
+func (m *meter) knew(now time.Time) bool {
+	if m == nil {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.ContainsFunc(m.last, func(i interval) bool {
+		age := now.Sub(i.to)
+		return age >= 0 && age < missWait && i.share >= 0
+	})
 }
 
 // across is everything the router counted from before one moment until after another.
@@ -428,7 +471,11 @@ func (w *watcher) used() {
 	if w.beside == nil {
 		return
 	}
-	for _, i := range w.beside.meter.news() {
+	news := w.beside.meter.news()
+	if len(news) > 0 {
+		w.taken = news
+	}
+	for _, i := range news {
 		seconds := i.to.Sub(i.from).Seconds()
 		w.use[useKnown] += seconds
 		w.use[useDown] += i.down / 1e6
@@ -445,6 +492,17 @@ func (w *watcher) used() {
 			}
 		}
 	}
+}
+
+// mark notes a ping. What the router counted meanwhile may be in the hour already, as a slow round
+// can take seconds.
+func (w *watcher) mark(m mark) {
+	for _, i := range w.taken {
+		if !m.at.Before(i.from) && m.at.Before(i.to) {
+			m.share, m.done = i.share, true
+		}
+	}
+	w.times.marks = append(w.times.marks, m)
 }
 
 // slowUse counts the slow pings of the hour by what the home was doing.

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Words from "./Words.svelte";
+
   let { number }: { number: string } = $props();
 
   let message = $state("");
@@ -16,10 +18,10 @@
 </script>
 
 <div class="record">
-  <p>Record number: <code bind:this={shown}>{number}</code></p>
+  <p>Record number: <code translate="no" bind:this={shown}>{number}</code></p>
   <button class="quiet" onclick={copy}>Copy number</button>
   <p class="note">If you ask this site's owner about this test, or want its record deleted, this tells them which one you mean.</p>
-  <p class="note" role="status">{message}</p>
+  <p class="note" role="status">{#if message}<Words text={message} />{/if}</p>
 </div>
 
 <style>

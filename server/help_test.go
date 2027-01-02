@@ -143,8 +143,12 @@ func TestHelpPassesFramesBothWaysAndKeepsNothing(t *testing.T) {
 		t.Errorf("logged %s", &logged)
 	}
 	c.reg.sweep(time.Now().Add(helpLife))
-	if v := c.reg.helps; len(v.rooms) != 0 || len(v.buckets) != 0 {
-		t.Errorf("after an hour: %d rooms, %d buckets", len(v.rooms), len(v.buckets))
+	if v := c.reg.helps; v.rooms[helpRoomName].client != "" || len(v.buckets) != 0 {
+		t.Errorf("after an hour: %q, %d buckets", v.rooms[helpRoomName].client, len(v.buckets))
+	}
+	c.reg.sweep(time.Now().Add(2 * helpLife)) // until then, pages that were away can learn that it is over
+	if v := c.reg.helps; len(v.rooms) != 0 {
+		t.Errorf("after two hours: %d rooms", len(v.rooms))
 	}
 }
 
@@ -456,16 +460,20 @@ func TestHelpAndMoveRoomsAreApart(t *testing.T) {
 	}
 }
 
-// Browsers wait for the server to hang up, so it does as soon as they answered its goodbye.
+// Browsers wait for the server to hang up, so it does as soon as they answered its goodbye. On a
+// clock that only moves while everything sleeps, so that a slow machine can't look like waiting.
 func TestHelpHangsUpAtOnceWhenAnswered(t *testing.T) {
-	c := serve(t, Config{}, nil)
-	p := c.join("helped " + helpSecretB)
-	p.wants("close:4001")
-	start := time.Now()
-	p.conn.Write(append(helpFrame(0x80|opBinary, "late"), helpFrame(0x80|opClose, "\x0f\xa1")...))
-	if _, err := p.r.ReadByte(); err != io.EOF || time.Since(start) > 500*time.Millisecond {
-		t.Errorf("%v after %v", err, time.Since(start))
-	}
+	srvsocketHostileRun(t, func(t *testing.T, s srvsocketHostileSite) {
+		conn, r := s.open("/api/help")
+		p := helpPage{t, conn, r}
+		p.text("helped " + helpSecretB + " " + helpRoomName)
+		p.wants("close:4001")
+		start := time.Now()
+		p.conn.Write(append(helpFrame(0x80|opBinary, "late"), helpFrame(0x80|opClose, "\x0f\xa1")...))
+		if _, err := p.r.ReadByte(); err != io.EOF || time.Since(start) != 0 {
+			t.Errorf("%v after %v", err, time.Since(start))
+		}
+	})
 }
 
 // Each return makes the other page start anew.

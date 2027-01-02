@@ -116,7 +116,8 @@ esac
     powershell: "echo LOCAL SERVICE",
     pgrep: `if [ -e "$HOME/removed" ]; then ${left ? "echo 123" : "exit 1"}; else echo 123; fi`,
     tasklist: `echo "explorer.exe 7"; echo "${left}"`,
-    pkill: "", sleep: "",
+    systemctl: "echo active",
+    pkill: "", sleep: "", timeout: "", chown: "",
   };
   for (const [name, does] of Object.entries(programs)) {
     writeFileSync(join(dir, "bin", name), `#!/bin/sh\n${does}\n`);

@@ -76,6 +76,8 @@ export interface SpeedTest {
   how?: "cable" | "wifi" | "unknown";
   /** Mbps of the computer's network port. */
   port?: number;
+  /** The traffic went through a VPN, which has a speed of its own. */
+  vpn?: boolean;
 }
 export interface Found {
   /** Of the finder, so its next file adds to this one. */
@@ -108,7 +110,7 @@ const FAULTS: Record<Fault, string> = {
   ipv6: "IPv6 only: IPv4 still worked",
 };
 export const faultText = (o: Outage) =>
-  o.offline ? "At home: the computer had no network" : o.fault === "outside" && o.vpn ? "After your router, perhaps the VPN" : FAULTS[o.fault];
+  o.offline ? "At home: the computer had no network" : o.fault === "outside" && o.vpn ? "After your router, perhaps the VPN" : o.fault === "unclear" && o.vpn ? "Unclear, perhaps the VPN" : FAULTS[o.fault];
 
 export type Side = "home" | "provider" | "other";
 export const SIDES: { side: Side; name: string }[] = [
@@ -149,7 +151,7 @@ function cleanTest(from: unknown): SpeedTest[] {
   const { at, down, up, ping, jitter, data } = t as SpeedTest;
   const some = (key: "downPing" | "upPing" | "port", max: number) => (num(t[key], max) && t[key] > 0 ? { [key]: t[key] } : {});
   const home = t.home === "quiet" || t.home === "busy" ? t.home : "unknown";
-  return [{ at, down, up, ping, jitter, ...some("downPing", 1e5), ...some("upPing", 1e5), data, home, ...(t.low === true && { low: true }), ...(t.again === true && { again: true }), ...(t.after === true && { after: true }), ...(t.crowded === true && { crowded: true }), ...(t.asked === true && { asked: true }), ...((t.how === "cable" || t.how === "wifi" || t.how === "unknown") && { how: t.how }), ...some("port", 1e6) }];
+  return [{ at, down, up, ping, jitter, ...some("downPing", 1e5), ...some("upPing", 1e5), data, home, ...(t.low === true && { low: true }), ...(t.again === true && { again: true }), ...(t.after === true && { after: true }), ...(t.crowded === true && { crowded: true }), ...(t.asked === true && { asked: true }), ...((t.how === "cable" || t.how === "wifi" || t.how === "unknown") && { how: t.how }), ...some("port", 1e6), ...(t.vpn === true && { vpn: true }) }];
 }
 
 /** Files and storage can hold anything, so only what makes sense is copied. */
@@ -315,12 +317,12 @@ export interface Trouble { at: number; place: Place; side: Side; /** Of the ping
 const measured = (f: Found) => f.hours.filter((h) => (h.steps?.[2]![0] ?? 0) >= MIN_PINGS);
 /** Hours with much loss or lag. `all` is everything known, which shows which steps to trust. */
 export function troubles(f: Found, kind: Kind, all = f): Trouble[] {
-  const from = f.hours[0]?.at ?? Infinity;
+  const mine = new Set(f.hours.map((h) => h.at)); // `all` may go on after the period, too
   const hours = measured(all);
   const where = places(hours.map((h) => h.steps!), kind);
   return hours.flatMap((h, i) => {
     const place = where[i];
-    return place && h.at >= from ? [{ at: h.at, place, side: placeSide(place, h.vpn > h.rounds / 2), share: rate(h.steps!, 2, kind) }] : [];
+    return place && mine.has(h.at) ? [{ at: h.at, place, side: placeSide(place, h.vpn > h.rounds / 2), share: rate(h.steps!, 2, kind) }] : [];
   });
 }
 
@@ -417,32 +419,39 @@ export const lowTests = (f: Found) => (f.tests ?? []).filter((t) => t.low && t.a
 export const fillsPort = (t: SpeedTest, mbps: number) => !!t.port && mbps >= 0.8 * t.port;
 /** Those that the finder did by itself. People tend to ask for one when something feels slow. */
 export const plannedTests = (f: Found) => (f.tests ?? []).filter((t) => !t.asked);
-/** For the provider: without those over Wi-Fi, which can be slower than the line. If there are
- * no others, `wifi` says so. */
-export function fairTests(f: Found): { found: Found; wifi: boolean; left: number } {
+const isFair = (t: SpeedTest) => t.how !== "wifi" && !t.vpn;
+/** For the provider: without those over Wi-Fi or through a VPN, which can be slower than the line.
+ * If there are no others, `unfair` says so. */
+export function fairTests(f: Found): { found: Found; unfair: boolean } {
   const tests = plannedTests(f);
-  const fair = tests.filter((t) => t.how !== "wifi");
-  const wifi = tests.length > 0 && !fair.length;
-  return { found: wifi ? f : { ...f, tests: (f.tests ?? []).filter((t) => t.asked || t.how !== "wifi") }, wifi, left: wifi ? 0 : tests.length - fair.length };
+  const unfair = tests.length > 0 && !tests.some(isFair);
+  return { found: unfair ? f : { ...f, tests: (f.tests ?? []).filter((t) => t.asked || isFair(t)) }, unfair };
 }
 /** The same in words. */
 export function providerTests(f: Found): string {
-  const { found, wifi, left } = fairTests(f);
+  const { found, unfair } = fairTests(f);
+  const vpn = plannedTests(f).filter((t) => t.vpn).length;
+  const wifi = plannedTests(f).filter((t) => t.how === "wifi" && !t.vpn).length;
+  const where = [wifi && "over Wi-Fi at home", vpn && "through a VPN"].filter(Boolean).join(" or ");
+  const left = (n: number, how: string) => !unfair && n > 0 && `${count(n, "more test")} ran ${how} and ${n === 1 ? "is" : "are"} left out here.`;
   return [
     testsText(found),
-    wifi && "All of them ran over Wi-Fi at home, which may have been the limit, so they aren't compared with the plan.",
-    left && `${count(left, "more test")} ran over Wi-Fi at home and ${left === 1 ? "is" : "are"} left out here.`,
+    unfair && `All of them ran ${where}, which may have been the limit, so they aren't compared with the plan.`,
+    left(wifi, "over Wi-Fi at home"),
+    left(vpn, "through a VPN"),
   ].filter(Boolean).join(" ");
 }
 /** What at home may be the reason for low tests, where something is known to fit. */
 function homeReason(low: SpeedTest[], usual: { down: number; up: number }): string {
-  const wifi = low.filter((t) => t.how === "wifi").length;
+  const vpn = low.filter((t) => t.vpn).length;
+  const wifi = low.filter((t) => t.how === "wifi" && !t.vpn).length;
   const port = low.filter((t) => {
     const slow = [t.down < 0.8 * usual.down && t.down, t.up < 0.8 * usual.up && t.up].filter((x) => x !== false);
-    return t.how !== "wifi" && slow.length > 0 && slow.every((x) => fillsPort(t, x));
+    return isFair(t) && slow.length > 0 && slow.every((x) => fillsPort(t, x));
   }).length;
   const which = (n: number) => (n < low.length ? `${n} of them ${n === 1 ? "was" : "were"}` : n === 1 ? "It was" : "They were");
   return [
+    vpn && `${which(vpn)} through a VPN, which may be the reason.`,
     wifi && `${which(wifi)} over Wi-Fi, which may be the reason.`,
     port && `${which(port)} about as fast as the computer's network port, which may be the reason.`,
   ].filter(Boolean).join(" ");
@@ -454,13 +463,17 @@ export function testsText(f: Found): string {
   const asked = (f.tests ?? []).length - tests.length;
   const more = asked ? `Someone at home asked for ${count(asked, tests.length ? "more test" : "speed test")}, which ${asked === 1 ? "doesn't" : "don't"} count as usual.` : "";
   if (!tests.length) return more;
-  const usual = (key: "down" | "up" | "ping") => median(tests.map((t) => t[key]));
+  // What is typical is about the line, unless all of them went through a VPN.
+  const direct = tests.filter((t) => !t.vpn);
+  const vpn = direct.length ? tests.length - direct.length : 0;
+  const usual = (key: "down" | "up" | "ping") => median((vpn ? direct : tests).map((t) => t[key]));
   const low = lowTests(f).length;
   // As the finder does it: it takes more than five tests to know what is usual.
   const after = tests.length > 5 ? tests.filter((t) => t.after && !t.again).length : 0;
   const slow = lowTests(f).filter((t) => t.after).length;
   return [
     `The finder ran ${count(tests.length, "speed test")}. Typically ${mbps(usual("down"))} down, ${mbps(usual("up"))} up and a ping of ${briefly(usual("ping"))} ms.`,
+    vpn && `Of these, ${vpn} went through a VPN, which can be slower than the line and isn't part of what is typical.`,
     low && `${low === 1 ? "Once" : `${low} times`} the speed was under 80% of usual, and still was 10 minutes later.`,
     homeReason(lowTests(f), { down: usual("down"), up: usual("up") }),
     after && `After outages it tested ${count(after, "time")}, ${slow ? `and ${slow} of them ${slow === 1 ? "was" : "were"} low like that` : "and the speed was never low twice in a row"}.`,
@@ -475,6 +488,7 @@ export const testNote = (t: SpeedTest): string => [
   t.crowded && "Others were testing",
   t.after && "After an outage",
   t.asked && "Someone at home asked for it",
+  t.vpn && "Through a VPN",
   t.how === "wifi" && "Over Wi-Fi",
   fillsPort(t, Math.max(t.down, t.up)) && `About as fast as the computer's port, ${t.port} Mbps`,
 ].filter(Boolean).join(". ");
@@ -536,9 +550,14 @@ export function providerOutages(f: Found): { text: string; longest: Outage[] } |
   const theirs = covered(f).filter((o) => sideOf(o) === "provider");
   const watched = f.hours.reduce((t, h) => t + h.watched, 0);
   if (!watched) return null;
+  // These may have been the provider's too, so the report can't say that there were none.
+  const unplaced = covered(f).filter((o) => o.fault === "unclear" || (o.fault === "outside" && o.vpn));
+  const start = `A program on a computer at home checked the connection every 2 seconds for ${lasted(watched)}`;
   const text = theirs.length
-    ? `A program on a computer at home checked the connection every 2 seconds for ${lasted(watched)}. It found ${count(theirs.length)}, ${lasted(total(theirs))} in total, in which the home router still answered but the internet didn't.`
-    : `A program on a computer at home checked the connection every 2 seconds for ${lasted(watched)} and found no outages beyond the home router.`;
+    ? `${start}. It found ${count(theirs.length)}, ${lasted(total(theirs))} in total, in which the home router still answered but the internet didn't.${unplaced.length ? ` For ${unplaced.length} more, ${lasted(total(unplaced))} in total, it couldn't tell where the problem was.` : ""}`
+    : unplaced.length
+      ? `${start}. It found no outages that were surely beyond the home router, but for ${count(unplaced.length)}, ${lasted(total(unplaced))} in total, it couldn't tell where the problem was.`
+      : `${start} and found no outages beyond the home router.`;
   return { text, longest: theirs.toSorted((a, b) => b.end - b.start - (a.end - a.start)).slice(0, 5) };
 }
 

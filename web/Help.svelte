@@ -10,6 +10,7 @@
   import { qr } from "./qr.ts";
   import Qr from "./Qr.svelte";
   import type { State } from "./tools.ts";
+  import Words from "./Words.svelte";
 
   interface Props {
     /** This person typed a helper's code, to be helped. */
@@ -42,7 +43,7 @@
   const met = $derived(kept !== null && kept.peer !== null);
   const pending = $derived(kept?.step && kept.n > kept.did ? kept.step : null);
   const last = $derived(seen.at(-1));
-  const meaning = $derived(last && diagnose(last.entry.result, undefined, last.mobile ? "mobile" : last.place === "cable" ? "cable" : null));
+  const meaning = $derived(last && diagnose(last.entry.result, undefined, last.mobile ? "mobile" : last.place === "cable" ? "cable" : null, { doubtful: last.crowded || last.hidden || last.shared }));
   const found = $derived(helpVerdict(seen));
   /** The step to point out, while there is one to pick. */
   const next = $derived(kept && link === "connected" && !pending && !live ? nextStep(seen, kept.step) : null);
@@ -184,14 +185,14 @@
     <p class="note">This needs the site's secure address, starting with https://.</p>
   {:else}
     <!-- First, so that a phone shows it above the picture and the steps. -->
-    <p role="status" class={{ now: kept !== null }}>{#if kept}<i class={{ on: link === "connected" }}></i>{/if}<span>{news}</span></p>
+    <p role="status" class={{ now: kept !== null }}>{#if kept}<i class={{ on: link === "connected" }}></i>{/if}<span><Words text={news} /></span></p>
   {/if}
   {#if works && !kept}
     <p class="note">For a call with someone whose internet is slow. They open your link and agree. Then you see their speed tests live and pick what they try next. You can't do anything on their device.</p>
     {#if typing}
       <form onsubmit={(e) => { e.preventDefault(); enter(); }}>
         <label>Code from the person who helps you <input bind:value={typed} placeholder="ABCD-EFGH-JKMN-PQRS" maxlength="300" aria-invalid={!!wrong} aria-describedby="help-wrong" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" /></label>
-        <p id="help-wrong" class="wrong" role="alert">{wrong}</p>
+        <p id="help-wrong" class="wrong" role="alert"><Words text={wrong} /></p>
         <div class="row"><button class="main" type="submit">Go on</button><button class="quiet" type="button" onclick={() => { typing = false; wrong = ""; void focus(); }}>Cancel</button></div>
       </form>
     {:else}
@@ -209,7 +210,7 @@
           <button class={canShare ? "quiet" : "main"} onclick={copy}>Copy link</button>
           <button class="quiet" onclick={() => line?.stop()}>Cancel</button>
         </div>
-        <p class="note" role="status">{message}</p>
+        <p class="note" role="status"><Words text={message} /></p>
         {#if showLink}<input class="link" readonly value={address} aria-label="Link for the person you help" onfocus={(e) => e.currentTarget.select()} />{/if}
         <p class="note">Only to the person you talk to. You can leave this page to send it, then come back.</p>
         <h3>Or read them the code</h3>
@@ -242,12 +243,12 @@
     <!-- Always here, so that screen readers hear what appears in it. -->
     <div role="status">{#if found.verdict}
       <div class="verdict">
-        <h3>{found.verdict.headline}</h3>
+        <h3><Words text={found.verdict.headline} /></h3>
         {#each found.verdict.notes as n (n)}<p>{n}</p>{/each}
         <p class="note">Here, “you” is the person you help.</p>
       </div>
     {/if}</div>
-    {#if !found.verdict}<p class="note">{found.need}</p>{/if}
+    {#if !found.verdict}<p class="note"><Words text={found.need} /></p>{/if}
     {#if meaning}
       <h3>Their tests, newest first</h3>
       <ol class="tests">
@@ -260,7 +261,7 @@
       </ol>
       <p class="note">These aren't saved here. They're gone when you close this page.</p>
       <h3>What their last test means</h3>
-      <p>{meaning.headline}</p>
+      <p><Words text={meaning.headline} /></p>
       <details class="more"><summary>More about it</summary><Diagnosis {...meaning} /></details>
     {/if}
   {/if}

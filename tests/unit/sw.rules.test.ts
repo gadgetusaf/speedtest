@@ -335,7 +335,7 @@ test("the old version is dropped only once all of the new one is saved", async (
 test("opening an unchanged page downloads and saves nothing more", async (t) => {
   const w = await installed(t);
   await w.get("/", { mode: "navigate" }).finished;
-  assert.deepEqual(w.paths().sort(), ["/", "/"]); // the visit, then the check
+  assert.deepEqual(w.paths().sort(), ["/", "/", "/privacy"]); // the visit, then the checks
   assert.deepEqual(w.log, []);
 });
 

@@ -310,8 +310,8 @@ test("the report counts only trouble after the router, and warns of heavy use on
 test("the report gives the provider's outages with their total", () => {
   const f = found({ hours: [hour(0), hour(1)], outages: [out(0, 61_000, "line"), out(H, 9000, "home"), out(H + 10_000, 9000, "outside", { vpn: true })] });
   const start = "A program on a computer at home checked the connection every 2 seconds for 2 h";
-  assert.deepEqual(providerOutages(f), { text: `${start}. It found 1 outage, 1 min 1 s in total, in which the home router still answered but the internet didn't.`, longest: [f.outages[0]] });
-  assert.deepEqual(providerOutages({ ...f, outages: f.outages.slice(1) }), { text: `${start} and found no outages beyond the home router.`, longest: [] });
+  assert.deepEqual(providerOutages(f), { text: `${start}. It found 1 outage, 1 min 1 s in total, in which the home router still answered but the internet didn't. For 1 more, 9 s in total, it couldn't tell where the problem was.`, longest: [f.outages[0]] });
+  assert.deepEqual(providerOutages({ ...f, outages: f.outages.slice(1, 2) }), { text: `${start} and found no outages beyond the home router.`, longest: [] });
 });
 
 test("the report lists the five longest outages, longest first", () => {

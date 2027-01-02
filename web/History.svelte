@@ -2,7 +2,7 @@
   import { once } from "./twice.ts";
   import { tick } from "svelte";
   import { download } from "./card.ts";
-  import { alone, atHome, type Crowded } from "./crowded.ts";
+  import { alone, atHome, type Crowded, SURE, surest, type Unsure } from "./crowded.ts";
   import Compare from "./Compare.svelte";
   import { diagnose } from "./diagnose.ts";
   import { MAX_FILE } from "./backup.ts";
@@ -11,13 +11,17 @@
   import { byName, type Entry, toCsv, toHash } from "./record.ts";
   import { site } from "./site.ts";
   import TrendChart from "./TrendChart.svelte";
+  import { groupBy } from "../engine/compat.ts";
   import { median } from "../engine/stats.ts";
+  import Words from "./Words.svelte";
 
   interface Props {
     entries: Entry[];
     /** `at` of the entry on screen, if it is in the list. */
     current: number | null;
     crowded: Crowded;
+    /** Tests that may read low for other reasons. */
+    unsure?: Unsure;
     /** Tests on mobile data. */
     mobile?: Crowded;
     onchange: (entries: Entry[]) => void;
@@ -28,7 +32,7 @@
     /** Someone picked this test from the list. */
     onpick: (hash: string) => void;
   }
-  let { entries, current, crowded, mobile = new Set<number>(), onchange, backup, onrestore, onpick }: Props = $props();
+  let { entries, current, crowded, unsure = SURE, mobile = new Set<number>(), onchange, backup, onrestore, onpick }: Props = $props();
 
   const FIRST = 10;
   const MORE = 100;
@@ -36,17 +40,29 @@
   let removed = $state.raw<Entry[]>([]);
   const rows = $derived(entries.slice(0, shown).map((e) => ({ ...e, busy: diagnose(e.result).busy })));
 
+  const named = $derived(entries.filter((e) => e.name));
   // A place tested while the server was busy isn't a slow place, and neither is one on mobile data.
-  const groups = $derived(byName(atHome(alone(entries, crowded), mobile)));
-  const left = $derived(groups.length ? entries.filter((e) => e.name && (crowded.has(e.at) || mobile.has(e.at))).length : 0);
+  // Nor is one that was in a background tab now and then.
+  const counted = $derived([...groupBy(atHome(alone(named, crowded), mobile), (e) => e.name!).values()].flatMap((es) => surest(es, unsure)));
+  const groups = $derived(byName(counted));
+  const left = $derived.by(() => {
+    const here = new Set(counted);
+    return groups.length ? named.filter((e) => !here.has(e)) : [];
+  });
   /** Why, as far as it is so. */
-  const why = $derived([entries.some((e) => e.name && crowded.has(e.at)) && "while others were testing", entries.some((e) => e.name && mobile.has(e.at)) && "on mobile data"].filter(Boolean).join(" or "));
+  const why = $derived.by(() => {
+    const plain = left.filter((e) => !crowded.has(e.at) && !mobile.has(e.at));
+    return [
+      left.some((e) => crowded.has(e.at)) && "while others were testing", left.some((e) => mobile.has(e.at)) && "on mobile data",
+      plain.some((e) => unsure.hidden.has(e.at)) && "with the page in the background", plain.some((e) => unsure.shared.has(e.at)) && "over a single connection",
+    ].filter(Boolean).join(" or ");
+  });
   /** What is usual here, without tests slowed by others on the server, and without those on
-   * mobile data unless there are no others. */
+   * mobile data or that may read low unless there are no others. */
   const usual = $derived.by(() => {
     const all = alone(entries, crowded);
     const home = atHome(all, mobile);
-    const es = home.length ? home : all;
+    const es = surest(home.length ? home : all, unsure);
     if (es.length < 2) return [];
     const line = (name: string, unit: string, v: number[], show: (n: number) => string, plain = show) =>
       ({ name, unit, value: show(median(v)), range: `${plain(Math.min(...v))} to ${plain(Math.max(...v))}` });
@@ -122,7 +138,7 @@
 
 {#if usual.length > 0}
   <dl>
-    {#each usual as u (u.name)}<div><dt>{u.name}</dt><dd class="value">{u.value} <span>{u.unit}</span></dd><dd>{u.range}</dd></div>{/each}
+    {#each usual as u (u.name)}<div><dt>{u.name}</dt><dd class="value"><Words text={u.value} /> <span>{u.unit}</span></dd><dd><Words text={u.range} /></dd></div>{/each}
   </dl>
 {/if}
 {#if entries.length > 1}<TrendChart {entries} />{/if}
@@ -138,11 +154,11 @@
     </thead>
     <tbody>
       {#each groups as g (g.name)}
-        <tr><th scope="row">{g.name}</th><td>{speed(g.download)}</td><td>{speed(g.upload)}</td>{#if site.busyPing}<td>{g.busy === null ? "–" : ms(g.busy)}</td>{/if}<td>{g.count}</td></tr>
+        <tr translate="no"><th scope="row">{g.name}</th><td>{speed(g.download)}</td><td>{speed(g.upload)}</td>{#if site.busyPing}<td>{g.busy === null ? "–" : ms(g.busy)}</td>{/if}<td>{g.count}</td></tr>
       {/each}
     </tbody>
   </table></div>
-  {#if left}<p class="note">{left} {left === 1 ? "test" : "tests"} made {why} {left === 1 ? "is" : "are"} left out here.</p>{/if}
+  {#if left.length}<p class="note"><Words text={`${left.length} ${left.length === 1 ? "test" : "tests"} made ${why} ${left.length === 1 ? "is" : "are"} left out here.`} /></p>{/if}
   <h3>All tests</h3>
 {/if}
 
@@ -158,7 +174,7 @@
     <tbody>
       {#each rows as e (e.at)}
         <tr class={{ current: e.at === current }}>
-          <th scope="row"><a data-at={e.at} href={toHash(e)} onclick={(c) => { if (!c.metaKey && !c.ctrlKey && !c.shiftKey && !c.altKey) onpick(toHash(e)); }} aria-current={e.at === current ? "true" : undefined}>{dateTime(e.at)}</a>{#if e.name}<span class="name">{e.name}</span>{/if}{#if crowded.has(e.at)}<span class="name">Other tests were running</span>{/if}{#if mobile.has(e.at)}<span class="name">On mobile data</span>{/if}</th>
+          <th scope="row"><a data-at={e.at} href={toHash(e)} onclick={(c) => { if (!c.metaKey && !c.ctrlKey && !c.shiftKey && !c.altKey) onpick(toHash(e)); }} aria-current={e.at === current ? "true" : undefined}>{dateTime(e.at)}</a>{#if e.name}<span class="name" translate="no">{e.name}</span>{/if}{#if crowded.has(e.at)}<span class="name">Other tests were running</span>{/if}{#if mobile.has(e.at)}<span class="name">On mobile data</span>{/if}</th>
           <td>{speed(e.result.download)}</td>
           <td>{speed(e.result.upload)}</td>
           <td class="wide">{ms(e.result.ping.median)}</td>
@@ -176,13 +192,13 @@
 {/if}
 {#if entries.length > FIRST}
   <div class="actions">
-    {#if shown < entries.length}<button bind:this={moreButton} class="quiet" onclick={() => show(shown + MORE)}>{entries.length - shown > MORE ? `Show ${MORE} more of ${entries.length.toLocaleString("en-US")}` : `Show all ${entries.length.toLocaleString("en-US")}`}</button>{/if}
+    {#if shown < entries.length}<button bind:this={moreButton} class="quiet" onclick={() => show(shown + MORE)}><Words text={entries.length - shown > MORE ? `Show ${MORE} more of ${entries.length.toLocaleString("en-US")}` : `Show all ${entries.length.toLocaleString("en-US")}`} /></button>{/if}
     {#if shown > FIRST}<button class="quiet" onclick={() => show(FIRST)}>Show latest {FIRST}</button>{/if}
   </div>
 {/if}
 <!-- Beside the buttons that act on it. -->
 <p class="note keep">
-  {entries.length > 0 ? "Saved only in this browser. Clearing your browsing data removes them, and Safari may after a week without a visit, so back up any you want to keep." : "Tests you run will be listed here, saved only in this browser."}
+  <Words text={entries.length > 0 ? "Saved only in this browser. Clearing your browsing data removes them, and Safari may after a week without a visit, so back up any you want to keep." : "Tests you run will be listed here, saved only in this browser."} />
 </p>
 <div class="actions">
   {#if entries.length > 0}
@@ -195,11 +211,11 @@
 </div>
 {#if entries.length > 1}<Compare {entries} />{/if}
 <p class={{ note: true, undoable: added !== null || removed.length > 0 }} role="status">
-  {restored}
+  <Words text={restored} />
   {#if added}
-    {added.text} <button class="undo" onclick={takeBack}>Undo</button>
+    <Words text={added.text} /> <button class="undo" onclick={takeBack}>Undo</button>
   {:else if removed.length > 0}
-    Deleted {removed.length === 1 ? "1 test" : `${removed.length} tests`}. <button bind:this={undoButton} class="undo" onclick={undo}>Undo</button>
+    <Words text={`Deleted ${removed.length === 1 ? "1 test" : `${removed.length} tests`}.`} /> <button bind:this={undoButton} class="undo" onclick={undo}>Undo</button>
   {/if}
 </p>
 

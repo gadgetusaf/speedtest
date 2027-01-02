@@ -6,6 +6,8 @@
   import { LIFE, Line, type Link, newMe, stayAwake } from "./helpline.ts";
   import { ms, speed } from "./format.ts";
   import type { Entry } from "./record.ts";
+  import { held, once } from "./twice.ts";
+  import Words from "./Words.svelte";
 
   interface Props {
     /** A helper's code from the address or the tool; null if it was broken. */
@@ -108,8 +110,9 @@
     link = "connecting";
     failed = "";
     unfinished = false;
-    earlier = phase !== null;
-    known = new Set([...(latest ? [latest.at] : []), ...k.tests.map((t) => t.at)]);
+    // After a reload, all that this page has tested came after they agreed.
+    earlier = !back && phase !== null;
+    known = new Set([...(latest && !back ? [latest.at] : []), ...k.tests.map((t) => t.at)]);
     const mine = (line = new Line({
       role: "helped", code: k.code, me: k, peer: k.peer, back, until: k.until,
       onlink: (l) => (link = l),
@@ -271,29 +274,29 @@
     <!-- Always here, so that screen readers hear what appears in it. -->
     <div role="status">
       {#if view.at === "on"}
-        <p class="note">{news}</p>
+        <p class="note"><Words text={news} /></p>
         {#if step}
-          <p class="ask">{step.ask}{#if step.test && kept?.place === "cable" && kept.step !== "test"}{" "}Unplug the network cable first.{/if}</p>
+          <p class="ask"><Words text={step.ask + (step.test && kept?.place === "cable" && kept.step !== "test" ? " Unplug the network cable first." : "")} /></p>
         {:else}
-          <p class="ask">{kept?.did ? "Thank you. Wait for the next step." : "Wait here for the first step."}</p>
+          <p class="ask"><Words text={kept?.did ? "Thank you. Wait for the next step." : "Wait here for the first step."} /></p>
         {/if}
         {#if testing}<p>Testing. Stay where you are.</p>
-        {:else if failed}<p>{failed}</p>{/if}
-      {:else if view.at === "over"}<p>{view.text}</p>{/if}
+        {:else if failed}<p><Words text={failed} /></p>{/if}
+      {:else if view.at === "over"}<p><Words text={view.text} /></p>{/if}
     </div>
     {#if view.at === "on"}
       {#if testing}
         <!-- Said in words above; numbers that change all the time would talk over the call. -->
         <ol aria-hidden="true">
           {#each RUN as r, i (r.phase)}
-            <li class={{ runs: part === i, past: part > i }}>{r.name}<b>{part >= i && live[r.phase] > 0 ? (r.phase === "ping" ? ms(live.ping) : speed(live[r.phase])) : "–"}</b>{r.unit}</li>
+            <li class={{ runs: part === i, past: part > i }}>{r.name}<b translate="no">{part >= i && live[r.phase] > 0 ? (r.phase === "ping" ? ms(live.ping) : speed(live[r.phase])) : "–"}</b>{r.unit}</li>
           {/each}
         </ol>
       {/if}
       {#if step}
         <div class="row">
-          <!-- One button for both, so that it keeps the focus. -->
-          <button class="main" aria-disabled={fresh && !testing} disabled={!testing && busy && step.test} onclick={() => (testing ? stop() : press())}>{testing ? "Stop the test" : failed && step.test ? "Try again" : step.button}</button>
+          <!-- One button for both, so that it keeps the focus. A double click, or holding Enter, would stop the test it just started. -->
+          <button class="main" aria-disabled={fresh && !testing} disabled={!testing && busy && step.test} onclick={once(() => (testing ? stop() : press()))} onkeydown={held}><Words text={testing ? "Stop the test" : failed && step.test ? "Try again" : step.button} /></button>
           {#if !testing && busy && step.test}<span class="note">Another test is running.</span>{/if}
         </div>
       {/if}

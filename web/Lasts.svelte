@@ -4,7 +4,8 @@
   import { type Borrow, costText, longNeed, longVerdict, runLong, SECONDS, WARMUP, type Way } from "./lasts.ts";
   import SpeedChart, { type Point } from "./SpeedChart.svelte";
   import type { State } from "./tools.ts";
-  import { once } from "./twice.ts";
+  import { held, once } from "./twice.ts";
+  import Words from "./Words.svelte";
 
   interface Props {
     /** The latest result, to estimate the data. */
@@ -74,11 +75,11 @@
   <legend class="sr">What to test</legend>
   {#each WAYS as [id, name] (id)}<label><input type="radio" name="lasts" value={id} bind:group={way} /> {name}</label>{/each}
 </fieldset>
-<p class="note cost">{costText(way, last?.[way])}</p>
+<p class="note cost"><Words text={costText(way, last?.[way])} /></p>
 <div class="row">
   <!-- One button for both, so that it keeps the focus. -->
-  <button class={["quiet", { go: !running && !verdict }]} disabled={!running && busy} onclick={once(() => (running ? stop() : void run()))}>{running ? "Stop" : verdict || problem ? "Test again" : `Test for ${SECONDS} seconds`}</button>
-  {#if running && now}<span class="now">{Math.min(SECONDS, Math.floor(now.s))} of {SECONDS} s, {speed(now.mbps)} Mbps</span>{/if}
+  <button class={["quiet", { go: !running && !verdict }]} disabled={!running && busy} onclick={once(() => (running ? stop() : void run()))} onkeydown={held}><Words text={running ? "Stop" : verdict || problem ? "Test again" : `Test for ${SECONDS} seconds`} /></button>
+  {#if running && now}<span class="now"><Words text={`${Math.min(SECONDS, Math.floor(now.s))} of ${SECONDS} s, ${speed(now.mbps)} Mbps`} /></span>{/if}
 </div>
 <!-- Always here, so that screen readers hear what appears in it. -->
 <div role="status">

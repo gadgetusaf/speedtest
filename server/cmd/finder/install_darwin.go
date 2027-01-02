@@ -43,6 +43,10 @@ func installer() (*user.User, error) {
 	return u, nil
 }
 
+func mayRemove() error { return allowed() }
+
+func ownToo() bool { return false }
+
 func turnPath() string { return "/var/run/" + service + ".install" }
 
 func installedDir() (string, error) {
@@ -92,25 +96,6 @@ func plist(program, account, dir, site string, more ...string) []byte {
 </dict>
 </plist>
 `, label, safe(account), list.String(), logPath)
-}
-
-// handOver gives the results to the user the service runs as. If the finder was first run
-// with sudo, they are root's.
-func handOver(dir string, give func(root *os.Root, name string) error) error {
-	root, err := os.OpenRoot(dir) // never leads outside the folder
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-	for _, name := range []string{".", "lock", logName, nowName, alertName, queueName, testsName, homeName, pairName, pairStateName} {
-		if err := give(root, name); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
-	}
-	return nil
 }
 
 func begin(program, site string, more ...string) error {

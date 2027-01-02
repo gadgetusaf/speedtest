@@ -6,14 +6,16 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
 )
 
 // lineTest is a test of the finder's own line that someone at home asked for, as the phone
-// gets to see it. Only the latest is here; `keepAsked` puts its result with the others.
+// gets to see it. Only the last few are here; `keepAsked` puts the result with the others.
 type lineTest struct {
-	id   string
-	stop context.CancelFunc
+	id    string
+	begun time.Time
+	stop  context.CancelFunc
 	lineState
 }
 
@@ -79,6 +81,7 @@ func (t *tester) askedTest(ctx context.Context, wasBusy bool) (r speedTest, a as
 func (t *tester) keepAsked(ctx context.Context, r speedTest, a asked) {
 	r.At, r.Asked = at(a.from), true
 	r.made(t.how())
+	r.VPN = t.b.online.tunneled(a.from)
 	t.compare(ctx, &r, a.from, a.to, a.down, a.up, a.quiet)
 	t.save(r)
 	t.b.past.add(r)
@@ -137,11 +140,16 @@ func (h *homeServer) beginLine(now time.Time) (id string, no *homeRefusal) {
 	wasBusy := h.before.busy && age >= 0 && age < homeLife
 	base := h.base
 	ctx, stop := context.WithCancel(base)
-	l := &lineTest{id: rand.Text(), stop: stop, lineState: lineState{State: "running"}}
+	l := &lineTest{id: rand.Text(), begun: now, stop: stop, lineState: lineState{State: "running"}}
 	h.line = l
+	h.lines = slices.DeleteFunc(h.lines, func(l *lineTest) bool { return now.Sub(l.begun) >= time.Hour })
+	h.lines = append(h.lines[max(0, len(h.lines)-lineKept+1):], l)
 	h.jobs.Go(func() {
 		defer stop()
 		r, a, err := h.t.askedTest(ctx, wasBusy)
+		if n := len(h.t.lines); err != nil && a.down+a.up == 0 && n > 0 {
+			h.t.lines = h.t.lines[:n-1] // it used no data, so it isn't one of the few an hour
+		}
 		h.t.b.turn.Unlock()
 		h.mu.Lock()
 		h.last = time.Now()
@@ -159,13 +167,13 @@ func (h *homeServer) beginLine(now time.Time) (id string, no *homeRefusal) {
 
 func (h *homeServer) seeLine(w http.ResponseWriter, r *http.Request) {
 	h.mu.Lock()
-	l := h.line
-	if l == nil || l.id != r.PathValue("id") {
+	i := slices.IndexFunc(h.lines, func(l *lineTest) bool { return l.id == r.PathValue("id") })
+	if i < 0 {
 		h.mu.Unlock()
 		http.Error(w, "unknown test", http.StatusNotFound)
 		return
 	}
-	state := l.lineState
+	state := h.lines[i].lineState
 	h.mu.Unlock()
 	homeJSON(w, http.StatusOK, state)
 }

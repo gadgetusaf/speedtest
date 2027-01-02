@@ -1,15 +1,18 @@
 <script lang="ts">
   import { hearTests } from "./tabs.ts";
   import { onDestroy, tick, untrack } from "svelte";
-  import { ASK_AGAIN, BLOCKED, blockedText, isBlocked } from "./blocked.ts";
+  import { linkOf } from "./answer.ts";
+  import { ASK_AGAIN, BLOCKED, blockedText, GOING_AWAY, isBlocked } from "./blocked.ts";
   import { lasted, steady } from "./drops.ts";
   import type { Level } from "./diagnose.ts";
-  import { ms } from "./format.ts";
+  import { apart, ms } from "./format.ts";
   import Mark from "./Mark.svelte";
   import { MAX_NAME, tidyName } from "./record.ts";
   import { detailText, type Signal, signalText, signalVerdict } from "./signal.ts";
   import { site } from "./site.ts";
   import type { State } from "./tools.ts";
+  import { held, once } from "./twice.ts";
+  import Words from "./Words.svelte";
   import { answer, checked, ENOUGH, enter, EVERY, GAP, gapText, type KeptWalk, measured, NEW_WALK, packWalk, repliesText, type Room, rooms, unpackWalk, type Walk, WALK_KEY, walkVerdict } from "./walk.ts";
   import { handover } from "./wifi.ts";
 
@@ -31,6 +34,8 @@
   const ROUTER = "By the router";
   const LONGEST = 3_600_000;
   const WAKING = 5000;
+  /** A site that restarts gets longer, as in the drop monitor. */
+  const RESTARTING = 60_000;
   /** A longer gap in our own clock means that the device slept. */
   const ASLEEP = 10_000;
   const BARS = 60;
@@ -62,6 +67,8 @@
   let recent = $state.raw<number[]>([]);
   /** Has this connection answered since the start or the last pause? */
   let live = $state(false);
+  /** The last reply came over mobile data, so it says nothing about the Wi-Fi. */
+  let mobile = $state(false);
 
   let ws: WebSocket | null = null;
   let opened = false;
@@ -95,6 +102,8 @@
   const level = (r: Room): Level | null => (!r.bad.length ? null : !r.bad.includes(true) ? "Good" : r.bad.length > 1 && !r.bad.includes(false) ? "Poor" : "Fair");
   const tint = $derived.by(() => {
     if (!found) return "";
+    // Without the router there is nothing to compare with.
+    if (!found.rooms.find((r) => r.room === walk.visits[0]?.room)?.bad.length) return "";
     const known = found.rooms.map(level).filter((l) => l !== null);
     if (known.length < 2) return "";
     return !known.some((l) => l !== "Good") ? "fine" : found.verdict.worst && known.includes("Poor") ? "problem" : "unclear";
@@ -215,7 +224,7 @@
     if (!s) said = "That signal couldn't be read. The shortcut's text needs the strength, noise, channel and both rates in this order, with commas between them.";
     else if (on && s.rssi !== null) {
       walk = measured(walk, s);
-      said = `Signal in “${here}”: ${signalText(s.rssi)}. ${detailText(s)}`;
+      said = `Signal in “${apart(here)}”: ${signalText(s.rssi)}. ${detailText(s)}`;
       save();
     } else alone = signalVerdict(s);
   }
@@ -257,6 +266,14 @@
       if (s !== ws) return;
       ws = null;
       if (up && e.code === BLOCKED) return refused();
+      if (up && e.code === GOING_AWAY) {
+        // The site restarts. That silence isn't the Wi-Fi's, but a wait from before it is.
+        hold();
+        asked = tries = 0;
+        opened = live = false;
+        resumed = clock() + RESTARTING - WAKING;
+        return;
+      }
       if (!up && opened) void askWhy();
       // Losing the connection is a question without an answer. Before the first one it says nothing.
       if (opened) asked ||= clock();
@@ -280,12 +297,20 @@
   }
   function ask() {
     if (ws?.readyState !== WebSocket.OPEN) return;
+    clearTimeout(next); // a new connection asks at once, and one question at a time is enough
     asked ||= clock(); // after a break, the wait goes on from where it began
     ws.send(new Uint8Array(1));
   }
+  /** Few browsers tell, so the page also asks people to turn it off. */
+  const onMobile = () => linkOf((navigator as { connection?: unknown }).connection) === "mobile";
   function heard() {
     const at = clock();
     if (at - now > ASLEEP) return look();
+    // Where the Wi-Fi ends, a phone goes on over mobile data. The Wi-Fi still hasn't answered.
+    if ((mobile = onMobile())) {
+      next = setTimeout(ask, EVERY);
+      return;
+    }
     walk = answer(walk, asked, at);
     recent = [...recent, at - asked].slice(-BARS);
     next = setTimeout(ask, Math.max(0, EVERY - (at - asked)));
@@ -324,7 +349,7 @@
     const s = ws;
     ws = null;
     s?.close();
-    opened = live = false;
+    opened = live = mobile = false;
     asked = tries = 0;
     turn++;
     void awake?.release();
@@ -344,6 +369,10 @@
   function start() {
     problem = said = "";
     alone = null;
+    if (onMobile()) {
+      problem = "This device is on mobile data. Connect it to the Wi-Fi and turn mobile data off, then start again.";
+      return;
+    }
     recent = [];
     began = clock();
     walk = enter(NEW_WALK, ROUTER, began);
@@ -394,6 +423,7 @@
     : testing ? "Paused during the speed test."
     : elsewhere ? "Paused during a speed test in another tab."
     : hidden ? "Paused while the page is out of sight."
+    : waited >= GAP && mobile ? `On mobile data, so no Wi-Fi for ${lasted(waited)}`
     : waited >= GAP ? `No reply for ${lasted(waited)}`
     : live ? `Reply after ${ms(recent.at(-1)!)} ms` : "Connecting…",
   );
@@ -414,22 +444,22 @@
 
 <div bind:this={box}>
 
-{#if on}<p class="note">Keep this page in front.</p>
+{#if on}<p class="note">Keep this page in front. On a phone, keep mobile data off.</p>
 {:else if !found}
 <p class="note">
-  Find the spots where your Wi-Fi is bad. Start beside the router with this device. Tap each room as you enter it, and stay {ENOUGH / 1000} seconds. The page checks for a reply twice a second, which uses very little data.
+  Find the spots where your Wi-Fi is bad. Start beside the router with this device. Tap each room as you enter it, and stay {ENOUGH / 1000} seconds. The page checks for a reply twice a second, which uses very little data. On a phone, turn mobile data off first, or it takes over where the Wi-Fi ends and that room looks fine.
 </p>
 {/if}
 <div class="row">
-  <button class={["quiet", { go: on ? enough.size > 1 : !found }]} onclick={() => (on ? stop() : away ? resume(read()) : start())}>{on ? "Finish" : away ? "Go on here" : found ? "Walk again" : "I'm beside the router, start"}</button>
+  <button class={["quiet", { go: on ? enough.size > 1 : !found }]} onclick={once(() => (on ? stop() : away ? resume(read()) : start()))} onkeydown={held}><Words text={on ? "Finish" : away ? "Go on here" : found ? "Walk again" : "I'm beside the router, start"} /></button>
   <label class="check"><input type="checkbox" bind:checked={sound} onchange={() => sound && speaker()} /> Tick at each reply</label>
 </div>
-{#if away}<p>A walk is under way in another tab, now in “{here}”.</p>{/if}
+{#if away}<p><Words text={`A walk is under way in another tab, now in “${here}”.`} /></p>{/if}
 {#if site.shortcut}<p class="note">Browsers can't see the Wi-Fi signal, but a shortcut on an iPhone or iPad can. <a href={site.shortcut} target="_blank" rel="noopener">Get the shortcut</a>, then run it in each room. It opens this page and adds the signal to the room you're in.</p>{/if}
 <!-- Always here, so that screen readers hear what appears in it. -->
 <div role="status">
-  {#if problem}<p>{problem}</p>{/if}
-  {#if said}<p>{said}</p>{/if}
+  {#if problem}<p><Words text={problem} /></p>{/if}
+  {#if said}<p><Words text={said} /></p>{/if}
   {#if alone}
     <div class="verdict">
       <h3>{alone.headline}</h3>
@@ -445,11 +475,11 @@
 </div>
 
 <div class={{ live: on }}>
-  <p class="here" role="status">{#if on}Now: {here}. {left ? "Stay here for now." : "That's enough here. Go on to the next room, or visit the worst one again."}{/if}</p>
+  <p class="here" role="status"><Words text={on ? `Now: ${here}. ${left ? "Stay here for now." : "That's enough here. Go on to the next room, or visit the worst one again."}` : ""} /></p>
   {#if on}
     <svg class="stay" viewBox="0 0 100 1" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0H{Math.max(0, 100 - (left * 100_000) / ENOUGH)}V1H0z" /></svg>
-    {#if left}<p class="note">{left} more {left === 1 ? "second" : "seconds"}.</p>{/if}
-    <p class={["now", { bad: waited >= GAP }]}>{status}</p>
+    {#if left}<p class="note"><Words text={`${left} more ${left === 1 ? "second" : "seconds"}.`} /></p>{/if}
+    <p class={["now", { bad: waited >= GAP }]}><Words text={status} /></p>
     <svg class="replies" viewBox="0 0 {BARS * 5} 40" preserveAspectRatio="none" aria-hidden="true">
       {#each recent as v, i (i)}
         <rect class={{ bad: v >= GAP }} x={(BARS - recent.length + i) * 5} width="4" y={40 - Math.min(40, 3 + v / 25)} height={Math.min(40, 3 + v / 25)} />

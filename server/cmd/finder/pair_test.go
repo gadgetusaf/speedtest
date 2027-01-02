@@ -233,8 +233,9 @@ func (w *pairWorld) start() {
 func (w *pairWorld) pass(d time.Duration) {
 	w.site.mu.Lock() // so that the sender sees what the test changed
 	w.site.mu.Unlock()
-	for ; d > 0; d -= time.Minute {
-		time.Sleep(min(d, time.Minute))
+	const step = 10 * time.Second // the finder looks often enough to know that the internet works
+	for ; d > 0; d -= step {
+		time.Sleep(min(d, step))
 		synctest.Wait()
 		w.b.online.set(clock(), true, netip.Addr{})
 	}
@@ -429,7 +430,9 @@ func TestPairRefusals(t *testing.T) {
 		least, most int // states in a day
 		says        string
 	}{
-		{"404 for ever", func() *http.Response { return siteReply(404, "<html>") }, nil, 27, 32, "doesn't know this home"},
+		{"404 for ever", func() *http.Response { return siteReply(404, "no such home\n") }, nil, 27, 32, "doesn't know this home"},
+		{"405 for ever, as without My homes", func() *http.Response { return siteReply(405, "Method Not Allowed\n") }, nil, 27, 32, "doesn't know this home"},
+		{"a proxy's 404", func() *http.Response { return siteReply(404, "<html>s3cret") }, nil, 250, 330, "error (404)"},
 		{"blocked", func() *http.Response { return siteReply(403, "") }, nil, 27, 32, "blocked"},
 		{"429 with a wait", func() *http.Response { return siteReply(429, "", "Retry-After", "1800") }, nil, 45, 50, "asked too often"},
 		{"429 with a huge wait", func() *http.Response { return siteReply(429, "", "Retry-After", "99999999999999999999") }, nil, 23, 26, "asked too often"},

@@ -630,6 +630,8 @@ func TestHostileSite_fndprobe(t *testing.T) {
 		}
 	})
 	t.Run("a certificate nobody vouches for", func(t *testing.T) {
+		provenAt.Store(time.Now().UnixNano()) // so that it asks no public service
+		defer provenAt.Store(0)
 		s := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 		s.Config.ErrorLog = log.New(io.Discard, "", 0)
 		s.StartTLS()
