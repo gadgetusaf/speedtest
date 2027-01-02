@@ -106,12 +106,14 @@ const maxLeftBody = 256 << 10
 // bodyRead counts what a handler read of a body.
 type bodyRead struct {
 	io.ReadCloser
-	n int64
+	n     int64
+	whole bool // read to its end
 }
 
 func (b *bodyRead) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
 	b.n += int64(n)
+	b.whole = b.whole || err == io.EOF
 	return n, err
 }
 
@@ -160,13 +162,15 @@ func (a *api) fair(next http.Handler) http.Handler {
 		}
 		defer q.leave(client)
 		read := &bodyRead{ReadCloser: r.Body}
-		if r.ContentLength > maxLeftBody {
+		if r.ContentLength != 0 {
 			r.Body = read
 		}
 		next.ServeHTTP(w, r)
 		// Go waits for what is left of the body, which may never come. Waiting for it here makes
 		// it count. Reading would tell those who ask first (Expect) to send it, so they get no wait.
-		if r.ContentLength != 0 && r.ContentLength-read.n <= maxLeftBody {
+		// After a whole body, a deadline would spoil the connection for the next request, which
+		// behind a proxy can be another visitor's.
+		if r.ContentLength != 0 && !read.whole && r.ContentLength-read.n <= maxLeftBody {
 			var err error
 			if r.Header.Get("Expect") == "" {
 				_, err = io.CopyN(io.Discard, r.Body, maxLeftBody+1)

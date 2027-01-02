@@ -30,7 +30,9 @@ test("advice doesn't blame the Wi-Fi where the answer ruled it out", () => {
   const most = line({ upload: 3.2 });
   const plan = { download: 300, upload: 4 };
   assert.match(advice(most, {}, plan).join(" "), /Wi-Fi often takes that much/);
-  assert.match(advice(most, { notWifi: true }, plan).join(" "), /You got 80% of the upload you pay for\. A little less than the plan is common\./);
+  const nearly = say(most, { plan, wifi: same });
+  assert.match(nearly.says, /^You get most of what you pay for/);
+  assert.match(advice(most, { notWifi: nearly.notWifi }, plan).join(" "), /You got 80% of the upload you pay for\. A little less than the plan is common\./);
 });
 
 test("only an answer that points away from Wi-Fi says so", () => {

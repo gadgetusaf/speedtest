@@ -220,7 +220,8 @@ type watcher struct {
 
 	routerAddr  netip.Addr
 	router      habit
-	providerAt  int // steps away; 0 if unknown
+	shown       bool // when the internet last worked, a VPN was on and the router could be seen beside it
+	providerAt  int  // steps away; 0 if unknown
 	provider    habit
 	discovered  time.Time
 	discovering chan int
@@ -523,6 +524,7 @@ func (w *watcher) round(ctx context.Context, start time.Time) {
 	}
 	if s.public {
 		w.four, w.six = !s.net.six, s.net.six
+		w.shown = s.net.vpn && s.net.router.IsValid()
 	}
 	// An answer that took over a second came late, and wasn't lost: something fills the line.
 	// Lookups and the site don't get through in time then either, so they aren't judged.
@@ -669,7 +671,7 @@ func (w *watcher) blame(s seen) fault {
 		return onLine
 	case s.router:
 		return pastHome
-	case w.router.reliable() && (s.net.router.IsValid() || !s.net.vpn): // a VPN can hide the router
+	case w.router.reliable() && (s.net.router.IsValid() || !s.net.vpn || w.shown): // a VPN can hide the router, but not one that was seen beside it
 		return atHome
 	default:
 		return unclear

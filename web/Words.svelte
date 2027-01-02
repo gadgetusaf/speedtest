@@ -6,3 +6,8 @@
 </script>
 
 {#key text}<span>{text}</span>{/key}
+
+<style>
+  /* If the text is made anew between pressing and letting go, there would be no click. */
+  :global(:is(button, summary, a)) span { pointer-events: none; }
+</style>

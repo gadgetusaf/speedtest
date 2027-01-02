@@ -115,10 +115,10 @@ func TestUninstallClearsAnInstallCutShort(t *testing.T) {
 // These only run on Windows, with admin rights. Their own tests are in
 // solid_install_windows_test.go; this looks at the order, wherever it runs.
 func TestWindowsFolderIsClosedInASafeOrder(t *testing.T) {
-	// The folder's own rights go first. Until the third step others may still add files, so
+	// The folder's own rights go first, in one step. Until then others may still add files, so
 	// what is in it changes hands only after that.
 	solidInOrder(t, solidBody(t, "task_windows.go", "closeOff"),
-		`{"/setowner", theAdmins},`, `{"/reset"},`, `{"/inheritance:r", "/grant:r",`, `{"/setowner", theAdmins, "/t"},`, "os.ReadDir(dir)", `"/reset", "/t"`)
+		`"/setowner", theAdmins, "/l"`, "onlyOurs(dir)", `"/setowner", theAdmins, "/t"`, "os.ReadDir(dir)", `"/reset", "/t"`)
 	body := solidBody(t, "task_windows.go", "beginTask")
 	solidInOrder(t, body, `path := program + ".xml"`, "replace(path,", "defer os.Remove(path)", `"/xml", path`)
 	if strings.Contains(body, `"task.xml"`) {

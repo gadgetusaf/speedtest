@@ -302,6 +302,34 @@ func TestAVPNThatHidesTheRouterIsntHome(t *testing.T) {
 	}
 }
 
+// besideNet has a VPN from the start, with the router still to be seen. When the router goes, so
+// does the way through it, and only the VPN's is left.
+type besideNet struct{ *fakeNet }
+
+func (v besideNet) network() network {
+	n := v.fakeNet.network()
+	n.vpn = true
+	if v.cut("home") {
+		n.router = netip.Addr{}
+	}
+	return n
+}
+func (v besideNet) router(a netip.Addr, second bool) (time.Duration, bool) {
+	if !a.IsValid() {
+		return 0, false
+	}
+	return v.fakeNet.router(a, second)
+}
+
+func TestARouterThatGoesWhileAVPNStaysIsHome(t *testing.T) {
+	_, n := watchOn(t, 40*time.Minute, func(now time.Time) prober {
+		return besideNet{&fakeNet{start: now, cuts: []cut{{"home", 10 * time.Minute, 30 * time.Minute}}}}
+	}, nil)
+	if len(n.outages) != 1 || n.outages[0].Fault != atHome {
+		t.Fatalf("%+v", n.outages)
+	}
+}
+
 func TestKnowsLinuxVPNsByTheirFiles(t *testing.T) {
 	dir := t.TempDir()
 	for name, files := range map[string]map[string]string{

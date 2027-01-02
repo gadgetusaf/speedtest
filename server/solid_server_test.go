@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -76,6 +77,21 @@ func lastStatusOf(conn net.Conn) int {
 	return res.StatusCode
 }
 
+// uploaded reads the answers to an upload that asked first, and nothing after them.
+func uploaded(conn net.Conn) int {
+	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	var all []byte
+	for one := make([]byte, 1); strings.Count(string(all), "\r\n\r\n") < 2; all = append(all, one[0]) {
+		if _, err := conn.Read(one); err != nil {
+			return 0
+		}
+	}
+	_, last, _ := strings.Cut(string(all), "\r\n\r\n")
+	var status int
+	fmt.Sscanf(last, "HTTP/1.1 %d", &status)
+	return status
+}
+
 func TestOneVisitorBehindAProxyLeavesRoomForOthers(t *testing.T) {
 	c := realSite(t, Config{TrustProxy: true})
 	half := func(from string) net.Conn {
@@ -124,6 +140,21 @@ func TestALongBodyIsntWaitedForTwice(t *testing.T) {
 		if status, _, _ := c.do("POST", test+"/upload", strings.NewReader("data"), "Expect", "100-continue", "X-Forwarded-For", "203.0.113.7"); status != http.StatusNoContent {
 			t.Errorf("uploading after asking: %d", status)
 		}
+	}
+	// What comes next on the connection may be another visitor's, and isn't cut short. Waiting for a
+	// device looks at whether its visitor is still there, unlike an upload.
+	for i := range 40 {
+		conn := c.raw(fmt.Sprintf("POST %s/upload HTTP/1.1\r\nHost: x\r\nX-Forwarded-For: 203.0.113.7\r\nContent-Length: 4\r\nExpect: 100-continue\r\n\r\ndata", test))
+		if status := uploaded(conn); status != http.StatusNoContent {
+			t.Fatalf("uploading after asking: %d", status)
+		}
+		time.Sleep(5 * time.Millisecond) // until the server looks at the connection again
+		fmt.Fprintf(conn, "POST /api/move/%032x/wait HTTP/1.1\r\nHost: x\r\nX-Forwarded-For: 198.51.%d.1\r\nContent-Length: 0\r\n\r\n", i, i)
+		conn.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
+		if n, err := conn.Read(make([]byte, 1)); n > 0 || !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("the next visitor's wait ended at once (%d, %v)", n, err)
+		}
+		conn.Close()
 	}
 	// A body that did come leaves the connection as good as new.
 	conn = c.raw("POST /anything HTTP/1.1\r\nHost: x\r\nX-Forwarded-For: 203.0.113.7\r\nContent-Length: 3\r\n\r\nabcGET /healthz HTTP/1.1\r\nHost: x\r\n\r\n")
@@ -368,9 +399,9 @@ func TestADamagedBlockListGoesWithoutThePassword(t *testing.T) {
 func TestLinksEndInTimeAfterTheyAreTurnedOff(t *testing.T) {
 	dir := t.TempDir()
 	l, _ := openLinks(dir, 30)
-	l.add(packed, time.Now().AddDate(0, 0, -25))
-	l.add(packed, time.Now().AddDate(0, 0, -10))
-	l.add(packed, time.Now().AddDate(0, 0, -29).Add(-23*time.Hour))
+	l.add(packed, time.Now().UTC().AddDate(0, 0, -25))
+	l.add(packed, time.Now().UTC().AddDate(0, 0, -10))
+	l.add(packed, time.Now().UTC().AddDate(0, 0, -29).Add(-23*time.Hour))
 	var c Config
 	if err := c.openData(dir, 0, 500, "full", 0, "", ""); err != nil {
 		t.Fatal(err)
@@ -390,7 +421,7 @@ func TestLinksEndInTimeAfterTheyAreTurnedOff(t *testing.T) {
 		return len(kept)
 	}
 	for _, x := range []struct{ days, left int }{{0, 3}, {1, 2}, {6, 1}, {19, 1}, {21, 0}} {
-		if c.sweepData(time.Now().AddDate(0, 0, x.days)); left() != x.left {
+		if c.sweepData(time.Now().UTC().AddDate(0, 0, x.days)); left() != x.left {
 			t.Errorf("after %d days: %d links, want %d", x.days, left(), x.left)
 		}
 	}
@@ -403,7 +434,7 @@ func TestLinksEndInTimeAfterTheyAreTurnedOff(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, linksFile+".damaged"), []byte(packed), 0o600)
 	c = Config{}
 	c.openData(dir, 0, 500, "full", 0, "", "")
-	c.sweepData(time.Now().AddDate(1, 0, 1))
+	c.sweepData(time.Now().UTC().AddDate(1, 0, 1))
 	if _, err := os.Stat(filepath.Join(dir, linksFile+".damaged")); err == nil {
 		t.Error("damaged links stay for good")
 	}

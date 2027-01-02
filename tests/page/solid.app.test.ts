@@ -277,4 +277,18 @@ test("on the finder's page too, also from the field for the place", { skip: !exi
     server.close();
   }
 });
+
+// A real click is a press and a release, and the press takes the focus from a field, which can
+// change the very text that is pressed.
+test("the first click on the plan's row counts, also right after typing a plan", async () => {
+  await on({ storage: { ...history([entry(NOW - DAY)]), "speedtest.plan": { download: 100, upload: null } } }, async (p) => {
+    await measure(p);
+    const ROW = "details:has(> #plan-wrong)";
+    await p.eval((s) => { const row = document.querySelector<HTMLDetailsElement>(s)!; row.open = true; row.scrollIntoView({ block: "center" }); const field = row.querySelector("input")!; field.focus(); field.select(); }, ROW);
+    await p.send("Input.insertText", { text: "250" });
+    const at = await p.eval((s) => { const r = document.querySelector(`${s} summary span`)!.getBoundingClientRect(); return { x: r.x + 20, y: r.y + r.height / 2 }; }, ROW);
+    for (const type of ["mousePressed", "mouseReleased"]) await p.send("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount: 1 });
+    assert.deepEqual(await p.eval((s) => { const row = document.querySelector<HTMLDetailsElement>(s)!; return [row.querySelector("summary")!.textContent!.trim(), row.open]; }, ROW), ["Your plan: 250 Mbps down", false]);
+  });
+});
 });

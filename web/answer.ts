@@ -144,7 +144,7 @@ function almost(e: Entry, keys: Key[], k: Evidence, home: FromHome | null, wifi:
   const by = culprit(e, k, home, wifi, short[0]!);
   const got = `You got ${parts(r, plan, short)} you pay for.`;
   const line = by?.who === "line" || by?.who === "provider or router" ? [by.why] : [];
-  if (k.link === "cable" || line.length) return { kind: "unclear", says: "You get most of what you pay for, but not all.", reasons: [`${got} A little less than the plan is common.`, ...line], next: null };
+  if (k.link === "cable" || line.length) return { kind: "unclear", says: "You get most of what you pay for, but not all.", reasons: [`${got} A little less than the plan is common.`, ...line], next: null, ...clears(by) };
   return by?.who === "wifi"
     ? { kind: "unclear", says: "You get most of what you pay for. Wi-Fi likely takes the rest.", reasons: [got, by.why], next: WALK }
     : { kind: "unclear", says: "You get most of what you pay for, but not all.", reasons: [`${got} Wi-Fi often takes that much.`], next: WIFI };
