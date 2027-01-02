@@ -1,7 +1,8 @@
 <script lang="ts">
   import { hearTests } from "./tabs.ts";
   import { onDestroy, tick, untrack } from "svelte";
-  import { ASK_AGAIN, BLOCKED, blockedText, isBlocked } from "./blocked.ts";
+  import { linkOf } from "./answer.ts";
+  import { ASK_AGAIN, BLOCKED, blockedText, GOING_AWAY, isBlocked } from "./blocked.ts";
   import { lasted, steady } from "./drops.ts";
   import type { Level } from "./diagnose.ts";
   import { apart, ms } from "./format.ts";
@@ -33,6 +34,8 @@
   const ROUTER = "By the router";
   const LONGEST = 3_600_000;
   const WAKING = 5000;
+  /** A site that restarts gets longer, as in the drop monitor. */
+  const RESTARTING = 60_000;
   /** A longer gap in our own clock means that the device slept. */
   const ASLEEP = 10_000;
   const BARS = 60;
@@ -64,6 +67,8 @@
   let recent = $state.raw<number[]>([]);
   /** Has this connection answered since the start or the last pause? */
   let live = $state(false);
+  /** The last reply came over mobile data, so it says nothing about the Wi-Fi. */
+  let mobile = $state(false);
 
   let ws: WebSocket | null = null;
   let opened = false;
@@ -97,6 +102,8 @@
   const level = (r: Room): Level | null => (!r.bad.length ? null : !r.bad.includes(true) ? "Good" : r.bad.length > 1 && !r.bad.includes(false) ? "Poor" : "Fair");
   const tint = $derived.by(() => {
     if (!found) return "";
+    // Without the router there is nothing to compare with.
+    if (!found.rooms.find((r) => r.room === walk.visits[0]?.room)?.bad.length) return "";
     const known = found.rooms.map(level).filter((l) => l !== null);
     if (known.length < 2) return "";
     return !known.some((l) => l !== "Good") ? "fine" : found.verdict.worst && known.includes("Poor") ? "problem" : "unclear";
@@ -259,6 +266,14 @@
       if (s !== ws) return;
       ws = null;
       if (up && e.code === BLOCKED) return refused();
+      if (up && e.code === GOING_AWAY) {
+        // The site restarts. That silence isn't the Wi-Fi's, but a wait from before it is.
+        hold();
+        asked = tries = 0;
+        opened = live = false;
+        resumed = clock() + RESTARTING - WAKING;
+        return;
+      }
       if (!up && opened) void askWhy();
       // Losing the connection is a question without an answer. Before the first one it says nothing.
       if (opened) asked ||= clock();
@@ -282,12 +297,20 @@
   }
   function ask() {
     if (ws?.readyState !== WebSocket.OPEN) return;
+    clearTimeout(next); // a new connection asks at once, and one question at a time is enough
     asked ||= clock(); // after a break, the wait goes on from where it began
     ws.send(new Uint8Array(1));
   }
+  /** Few browsers tell, so the page also asks people to turn it off. */
+  const onMobile = () => linkOf((navigator as { connection?: unknown }).connection) === "mobile";
   function heard() {
     const at = clock();
     if (at - now > ASLEEP) return look();
+    // Where the Wi-Fi ends, a phone goes on over mobile data. The Wi-Fi still hasn't answered.
+    if ((mobile = onMobile())) {
+      next = setTimeout(ask, EVERY);
+      return;
+    }
     walk = answer(walk, asked, at);
     recent = [...recent, at - asked].slice(-BARS);
     next = setTimeout(ask, Math.max(0, EVERY - (at - asked)));
@@ -326,7 +349,7 @@
     const s = ws;
     ws = null;
     s?.close();
-    opened = live = false;
+    opened = live = mobile = false;
     asked = tries = 0;
     turn++;
     void awake?.release();
@@ -346,6 +369,10 @@
   function start() {
     problem = said = "";
     alone = null;
+    if (onMobile()) {
+      problem = "This device is on mobile data. Connect it to the Wi-Fi and turn mobile data off, then start again.";
+      return;
+    }
     recent = [];
     began = clock();
     walk = enter(NEW_WALK, ROUTER, began);
@@ -396,6 +423,7 @@
     : testing ? "Paused during the speed test."
     : elsewhere ? "Paused during a speed test in another tab."
     : hidden ? "Paused while the page is out of sight."
+    : waited >= GAP && mobile ? `On mobile data, so no Wi-Fi for ${lasted(waited)}`
     : waited >= GAP ? `No reply for ${lasted(waited)}`
     : live ? `Reply after ${ms(recent.at(-1)!)} ms` : "Connecting…",
   );
@@ -416,10 +444,10 @@
 
 <div bind:this={box}>
 
-{#if on}<p class="note">Keep this page in front.</p>
+{#if on}<p class="note">Keep this page in front. On a phone, keep mobile data off.</p>
 {:else if !found}
 <p class="note">
-  Find the spots where your Wi-Fi is bad. Start beside the router with this device. Tap each room as you enter it, and stay {ENOUGH / 1000} seconds. The page checks for a reply twice a second, which uses very little data.
+  Find the spots where your Wi-Fi is bad. Start beside the router with this device. Tap each room as you enter it, and stay {ENOUGH / 1000} seconds. The page checks for a reply twice a second, which uses very little data. On a phone, turn mobile data off first, or it takes over where the Wi-Fi ends and that room looks fine.
 </p>
 {/if}
 <div class="row">

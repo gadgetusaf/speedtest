@@ -130,7 +130,7 @@ export function walkVerdict(w: Walk): WalkVerdict {
   if (sure.length) notes.push(`Every visit there had slow replies or gaps, and beside the router there were none.${sure.every((r) => strong.includes(r)) ? "" : ` Try moving the router closer or into the open, or add a mesh unit or access point near ${sure.some((r) => strong.includes(r)) ? list(sure.filter((r) => !strong.includes(r)).map((r) => r.room)) : "there"}.`}`);
   if (strong.length) notes.push(`The signal in ${list(strong.map((r) => r.room))} was strong, which points away from distance. Suspect a crowded channel, this device or the router.`);
   if (weak.length) notes.push(`The signal in ${list(weak.map((r) => r.room))} was weak, usually from distance or thick walls. Speeds suffer there.`);
-  if (once.length) notes.push(`Visit ${list(once.map((r) => r.room))} once more. A short problem on the internet looks the same as bad Wi-Fi, so one visit isn't proof.`);
+  if (once.length) notes.push(`To be sure, walk again and visit ${list(once.map((r) => r.room))} twice${once.length > 1 ? " each" : ""} in that walk, with another room in between. A short problem on the internet looks the same as bad Wi-Fi, so one visit isn't proof.`);
   if (mixed.length) notes.push(`${list(mixed.map((r) => r.room))} had trouble on one visit but not on another, so that may have been the internet.`);
   if (w.ways.length) notes.push("Gaps on the way between rooms can come from changing to another mesh unit or access point.");
   if (!sure.length && !once.length && !mixed.length) notes.push("Replies came quickly everywhere you stayed long enough. This says nothing about speed.");

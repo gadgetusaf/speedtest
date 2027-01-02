@@ -245,7 +245,7 @@ describe("Wi-Fi walk", () => {
   test("one bad visit is no proof, and trouble at the router proves nothing about rooms", () => {
     const bad = (where: string) => walkVerdict(walked([[R, 25], ["Attic", 25]], (room) => (room === where ? 900 : 10)));
     assert.equal(bad("Attic").headline, "“Attic” may have bad Wi-Fi.");
-    assert.ok(bad("Attic").notes[0]!.startsWith("Visit “Attic” once more."));
+    assert.ok(bad("Attic").notes[0]!.startsWith("To be sure, walk again and visit “Attic” twice in that walk, with another room in between."));
     const w = walked([[R, 25], ["Attic", 25]], (_, t) => (t % 2000 < 500 ? 900 : 10));
     assert.equal(walkVerdict(w).headline, "There was trouble even beside the router.");
     assert.equal(walkVerdict(walked([[R, 25], ["Attic", 25]], () => 10)).headline, "No bad spot found.");
