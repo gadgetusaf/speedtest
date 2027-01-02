@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { browser, type Page, type PageOptions, sleep } from "./browser.ts";
+import { FAST } from "./fast.ts";
 import { entry, history, HOUR, result } from "./samples.ts";
 
 let b: Awaited<ReturnType<typeof browser>>;
@@ -48,20 +49,6 @@ test("a room isn't compared with tests at the router from hours ago", async () =
   });
 });
 
-/** Ten times as fast as real life, with replies that take as long as told. */
-const FAST = `{
-  const [now, later, often] = [Date.now, setTimeout, setInterval], began = now();
-  Date.now = () => began + (now() - began) * 10;
-  window.setTimeout = (f, t = 0, ...a) => later(f, t / 10, ...a);
-  window.setInterval = (f, t = 0, ...a) => often(f, t / 10, ...a);
-  window.__takes = 10;
-  window.WebSocket = class {
-    static OPEN = 1; readyState = 0;
-    constructor() { window.setTimeout(() => { this.readyState = 1; this.onopen?.(); }, 20); }
-    send() { window.setTimeout(() => this.readyState === 1 && this.onmessage?.({}), window.__takes); }
-    close() { this.readyState = 3; this.onclose?.({ code: 1006 }); }
-  };
-}`;
 const START = "I'm beside the router, start";
 const takes = (p: Page, ms: number) => p.eval((ms) => void ((window as any).__takes = ms), ms);
 

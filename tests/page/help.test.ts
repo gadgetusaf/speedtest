@@ -229,6 +229,7 @@ test("tests they start themselves are marked so, one from before stays private, 
   await helped.click("Let them watch", CARD);
   await says(helper, HELP, /Pick the first step/);
   await sleep(200);
+  const began = performance.now();
   const before = await helped.eval<number>("__sent.length");
   await helped.click("Run again", "main");
   await runs(helped, { download: 22 }, async () => {
@@ -240,7 +241,9 @@ test("tests they start themselves are marked so, one from before stays private, 
   await has(helper, 1);
   assert.match((await rows(helper))[0]!, /^Started by themselves Download 22/);
   const sent = (await helped.eval<number[]>("__sent")).slice(before);
-  assert.ok(sent.length >= 4 && sent.length <= 9, `${sent.length} frames`);
+  // One every 600 ms, and a few at the ends. How long it all takes depends on the computer.
+  const most = Math.ceil((performance.now() - began) / 600) + 3;
+  assert.ok(sent.length >= 4 && sent.length <= most, `${sent.length} frames, and ${most} are fine`);
   assert.ok(sent.every((n) => n < 400), `${sent}`);
   // A test that is stopped says so.
   await helped.click("Run again", "main");

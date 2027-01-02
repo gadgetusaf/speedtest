@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { browser, type Page, type PageOptions, sleep } from "./browser.ts";
+import { FAST } from "./fast.ts";
 
 const SHORTCUT = "https://www.icloud.com/shortcuts/0a1b2c3d4e5f";
 let b: Awaited<ReturnType<typeof browser>>;
@@ -16,21 +17,6 @@ async function on(o: PageOptions, use: (p: Page) => Promise<void>, where = b) {
 const WALK = "section[aria-labelledby=walk]";
 const KEY = "speedtest.walk";
 const START = "I'm beside the router, start";
-/** Ten times as fast as real life, with replies after 10 ms. */
-const FAST = `{
-  const [now, later, often] = [Date.now, setTimeout, setInterval], began = now();
-  window.__base = Number(sessionStorage.__clock ?? 0);
-  Date.now = () => { const t = began + window.__base + (now() - began) * 10; return t; };
-  addEventListener("pagehide", () => (sessionStorage.__clock = Date.now() - now()));
-  window.setTimeout = (f, t = 0, ...a) => later(f, t / 10, ...a);
-  window.setInterval = (f, t = 0, ...a) => often(f, t / 10, ...a);
-  window.WebSocket = class {
-    static OPEN = 1; readyState = 0;
-    constructor() { window.setTimeout(() => { this.readyState = 1; this.onopen?.(); }, 20); }
-    send() { window.setTimeout(() => this.readyState === 1 && this.onmessage?.({}), 10); }
-    close() { this.readyState = 3; this.onclose?.({ code: 1006 }); }
-  };
-}`;
 const enough = (p: Page) => p.until((s) => /That's enough here/.test(document.querySelector(s)!.textContent!), WALK);
 const arrive = (p: Page, text: string) => p.eval((t) => void (location.hash = `signal=${t}`), text);
 const said = (p: Page, what: RegExp) => p.until((s, r) => new RegExp(r).test(document.querySelector<HTMLElement>(s)!.innerText), WALK, what.source);
@@ -71,7 +57,7 @@ test("a walk takes the signal into the room, and goes on after a reload without 
   await p.until((s) => document.querySelectorAll(`${s} rect`).length > 3, WALK);
   await p.click("Finish", WALK);
   assert.match(await p.text(`${WALK} thead`), /Signal/);
-  assert.match(await p.text(`${WALK} tbody`), /Den\s+(Steady, \d+ ms|1 in \d+ slow)\s+–\s+-75 dBm, weak/);
+  assert.match(await p.text(`${WALK} tbody`), /Den\s+Steady, 10 ms\s+–\s+-75 dBm, weak/);
   assert.match(await p.text(WALK), /“Den” was weak/);
   await p.reload(); // finished, and still there
   assert.match(await p.text(`${WALK} tbody`), /-75 dBm, weak/);
@@ -88,8 +74,7 @@ test("a new tab from the shortcut goes on with the walk, and the time between is
   assert.notEqual(k.owner, "other");
   assert.equal(k.walk.visits[1].signal.rssi, -55);
   await p.click("Finish", WALK);
-  // On a busy computer a reply can be late, which the fast clock makes ten times as late.
-  assert.match(await p.text(`${WALK} tbody`), /Den\s+(Steady, \d+ ms|1 in \d+ slow)\s+–/);
+  assert.match(await p.text(`${WALK} tbody`), /Den\s+Steady, 10 ms\s+–/);
   assert.doesNotMatch(await p.text(`${WALK} tbody`), /\d+ s\b|minute/);
 }));
 
@@ -150,6 +135,5 @@ test("a site that ends the walk's connection on purpose isn't bad Wi-Fi", () => 
   await p.eval(() => void ((window as any).__block = true));
   await said(p, /ended the connection on purpose/);
   await said(p, /Walk again/);
-  // At this speed a busy computer can make a reply look slow, so only the gap tells.
-  assert.match(await p.text(`${WALK} tbody`), /By the router\s+(Steady, \d+ ms|1 in \d+ slow)\s+–\s*$/);
+  assert.match(await p.text(`${WALK} tbody`), /By the router\s+Steady, 10 ms\s+–\s*$/);
 }));

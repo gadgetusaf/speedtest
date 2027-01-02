@@ -70,12 +70,14 @@ test("a test doesn't wait for them for ever", () => on({ open: null, hold: SCRIP
 }));
 
 test("they never begin to load during a test, even if they are opened", () => on({
-  open: null, before: "window.requestAnimationFrame = () => 0; { const set = window.setTimeout; window.setTimeout = (f, ms, ...a) => set(f, ms === 1000 ? 400 : ms, ...a); }",
+  // The page stops waiting to be painted when this test says so, and not before the other test began.
+  open: null, before: "window.requestAnimationFrame = () => 0; { const set = window.setTimeout; window.setTimeout = (f, ms, ...a) => ms === 1000 ? (window.__painted = f, 0) : set(f, ms, ...a); }",
 }, async (p) => {
   await p.click("Start test");
   await p.eval(() => document.querySelectorAll<HTMLElement>("details.layer > summary")[1]!.click());
+  await p.eval("window.__painted()");
   await says(p, "The tools load when the test is done.");
-  await sleep(600);
+  await sleep(100);
   assert.equal(await asked(p), 0);
   await p.tell("engine", { type: "done", result: result() });
   await here(p);

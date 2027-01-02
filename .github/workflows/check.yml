@@ -120,9 +120,15 @@ jobs:
     needs: test
     runs-on: macos-latest
     timeout-minutes: 20
+    outputs:
+      began: ${{ steps.began.outputs.yes }}
     defaults:
       run: { shell: bash, working-directory: server }
     steps:
+      # For finder-publish: what went wrong after this did so on a Mac. The usual folder isn't there yet.
+      - id: began
+        run: echo yes=1 >>"$GITHUB_OUTPUT"
+        working-directory: .
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -132,10 +138,11 @@ jobs:
 
   finder-publish:
     needs: [finder, finder-mac]
-    # A failure on the Mac stops all of it. If no Mac was free, the job counts as cancelled, and
-    # only the Mac's downloads have to wait: running that job again publishes them too.
+    # A failure on the Mac stops all of it. If no Mac was free, only the Mac's downloads have to wait:
+    # running that job again publishes them too. GitHub shows such a job as cancelled, but seems to
+    # call it failed here, so what counts is that it never began.
     if: >-
-      !cancelled() && needs.finder.result == 'success' && contains(fromJSON('["success", "cancelled"]'), needs.finder-mac.result) &&
+      !cancelled() && needs.finder.result == 'success' && (needs.finder-mac.result == 'success' || needs.finder-mac.outputs.began != '1') &&
       github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -147,6 +154,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
+      - name: An older commit must not replace a newer one
+        if: github.run_attempt > 1
+        run: scripts/still-newest.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: { go-version: 1.27.x, check-latest: true, cache: false }
       # The finder holds a page of its own, for tests at home.
@@ -186,6 +198,7 @@ jobs:
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
       - name: Replace the downloads
+        id: downloads
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -200,6 +213,10 @@ jobs:
       - name: Give this commit's version its number, if an earlier run couldn't
         if: github.event_name == 'schedule'
         run: scripts/image-tag.sh "ghcr.io/${{ github.repository }}-finder" "$GITHUB_SHA" "${{ steps.publish.outputs.digest }}"
+      # After all that could be published. An earlier run lost them, and only one with a Mac has new ones.
+      - name: A download for the Mac is missing, so run the finder's job for macOS again
+        if: steps.downloads.outputs.missing
+        run: exit 1
 
   image:
     needs: test
@@ -262,6 +279,12 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:9090/tests)" = 401
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/tests)" = 404
           docker compose down -v
+      # Only here, so that an older commit can still be checked again.
+      - name: An older commit must not replace a newer one
+        if: github.run_attempt > 1 && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: scripts/still-newest.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
       - name: Sign in to GitHub's image registry
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
