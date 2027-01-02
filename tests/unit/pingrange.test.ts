@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { measurePing } from "../../engine/ping.ts";
+import { LONG_PING_MS, measurePing } from "../../engine/ping.ts";
 import { usual } from "../../engine/stats.ts";
 import type { Session } from "../../engine/types.ts";
 import { usualRange } from "../../web/format.ts";
@@ -44,6 +44,27 @@ test("a slow link gets fewer pings, but never under 10", async (t) => {
   assert.ok(slow.live.length < 20 && slow.took < 5700, `${slow.live.length} in ${slow.took} ms`);
   t.mock.restoreAll();
   assert.equal((await run(t, 50, () => 800)).live.length, 10);
+});
+
+test("the one-minute test stops idle pings in time for a minute of transfer", async (t) => {
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  t.mock.method(performance, "clearResourceTimings", () => {});
+  t.mock.method(performance, "getEntriesByName", () => []);
+  t.mock.method(globalThis, "setTimeout", ((f: () => void, ms = 0) => { now += ms; queueMicrotask(f); return 0; }) as unknown as typeof setTimeout);
+  t.mock.method(AbortSignal, "timeout", () => new AbortController().signal);
+  t.mock.method(globalThis, "fetch", async () => { now += 3000; return new Response("{}"); });
+  const had = Object.getOwnPropertyDescriptor(globalThis, "location");
+  Object.defineProperty(globalThis, "location", { value: { href: "https://speed.test/" }, configurable: true });
+  try {
+    const live: number[] = [];
+    const found = await measurePing({ test: "https://speed.test/api/test/1", pings: 10, long: "download" } as Session, (ms) => live.push(ms));
+    assert.ok(live.length >= 1 && live.length < 10, `${live.length} pings`);
+    assert.ok(now <= LONG_PING_MS + 3000 + 30, `${now} ms`);
+    assert.equal(found.count, live.length);
+  } finally {
+    if (had) Object.defineProperty(globalThis, "location", had); else delete (globalThis as { location?: unknown }).location;
+  }
 });
 
 test("the range leaves out a tenth at each end", () => {

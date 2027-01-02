@@ -58,7 +58,7 @@ settings in a file called `.env` next to it. All but the first are optional:
     DAILY_GB=130                      # stop starting tests after this much data in a day
     MAX_TESTS=10                      # tests at the same time
     TESTS_PER_HOUR=30                 # per visitor
-    TRUST_PROXY=true                  # false only if visitors connect without a proxy
+    TRUST_PROXY=true                  # needed behind a proxy; the default is false
 
 Then start it. The same command updates it later, and applies changed settings:
 
@@ -72,10 +72,10 @@ name. `docker network ls` lists yours. If your proxy isn't in Docker, create one
 **The proxy.** Point it at `http://speedtest:8080`, or at `BIND_IP` and `PORT` if it isn't on that network.
 [What it must do](#before-putting-it-on-the-internet) is listed below.
 
-**Keep others out.** The site listens on all addresses unless you set `BIND_IP`. Anyone who reaches it
-without the proxy can fake their address, and so dodge the limits and the block list. Set
-`BIND_IP=127.0.0.1` if the proxy is on that network, or have your host's firewall let only the proxy in;
-Docker's published ports bypass `ufw`.
+**Keep others out.** The site listens on this computer only unless you set `BIND_IP`. Anyone who reaches it
+without the proxy can fake their address, and so dodge the limits and the block list. Leave
+`BIND_IP=127.0.0.1` if the proxy is on that network, or set `BIND_IP=0.0.0.0` and have your host's firewall
+let only the proxy in; Docker's published ports bypass `ufw`.
 
 **Without Compose**, options go after the image name, as in [Start](#start). To build the image yourself:
 
@@ -97,7 +97,7 @@ server doesn't start, and `docker compose logs` says why.
 | `DAILY_GB` | `-daily-gb` | 0 | Stops starting tests after this much data in a UTC day. Without `-data-dir`, restarting resets the count. |
 | `VISITOR_GB` | `-visitor-gb` | a quarter of `DAILY_GB` | The same for each visitor, so that one can't use up everyone's. An IPv6 /48 counts as one visitor here. `0` lifts it. Restarting resets it. |
 | `LONG_TEST` | `-long-test` | false | Offers "Does the speed last?", which tests one way for 60 seconds. Each run moves about 750 MB at 100 Mbps and 7.5 GB at a gigabit, and holds one of `MAX_TESTS` for over a minute. All limits here count it. Set `DAILY_GB` if your traffic costs money. |
-| `TRUST_PROXY` | `-trust-proxy` | true | Reads visitors' addresses from `X-Forwarded-For`. Use `false` if visitors connect without a proxy, or they can fake their address and dodge the limits. |
+| `TRUST_PROXY` | `-trust-proxy` | false | Reads visitors' addresses from `X-Forwarded-For`. Set `true` behind a proxy. Use `false` if visitors connect without a proxy, or they can fake their address and dodge the limits. |
 | `TRUSTED_PROXIES` | `-trusted-proxies` | whoever connects | Believes `X-Forwarded-For` only from these addresses or ranges, with commas between. See [the proxy's address](#before-putting-it-on-the-internet). |
 
 `0` turns a limit off. Limits apply when a test starts, and one under way may finish. Only a
@@ -161,8 +161,8 @@ running programs. With `docker run`, your pages need a port and a password:
 
 | In `.env` | Option | Default | What it does |
 |---|---|---|---|
-| `PROXY_NETWORK` | none | `artifacts_netbird` | The Docker network the proxy is on. |
-| `BIND_IP` | none | `0.0.0.0` | Where the site listens: all of this machine's IPv4 addresses, or `127.0.0.1` for itself only. |
+| `PROXY_NETWORK` | none | `speedtest` | The Docker network the proxy is on. |
+| `BIND_IP` | none | `127.0.0.1` | Where the site listens: this computer only, or `0.0.0.0` for all of this machine's IPv4 addresses. |
 | `PORT` | none | 8080 | The port on that address. |
 | `IMAGE` | none | `ghcr.io/gadgetusaf/speedtest:latest` | With a commit's full number instead of `latest`, stays on one version, or [goes back](#security-updates). |
 | none | `-addr` | `127.0.0.1:8080`, all addresses in Docker | Where the server listens. Docker's health check follows it. |
@@ -176,12 +176,12 @@ running programs. With `docker run`, your pages need a port and a password:
   `HOSTING`. Have the policy checked if laws such as the GDPR apply to you, above all before you
   turn on the test log.
 - Let visitors reach the server only through the proxy. If it runs on the same machine, publish the port
-  with `-p 127.0.0.1:8080:8080`, or `BIND_IP=127.0.0.1` in Compose.
-- If others can reach the port, set `TRUSTED_PROXIES` to the proxy's address, or they can pretend to be
+  with `-p 127.0.0.1:8080:8080`. Compose already uses `BIND_IP=127.0.0.1`.
+- Set `TRUST_PROXY=true` behind a proxy. If others can reach the port, also set `TRUSTED_PROXIES` to the proxy's address, or they can pretend to be
   anyone and dodge the limits and blocks. Use the proxy's own address, not its network's whole range: Docker
   passes some direct visitors on from an address in it. With Compose that is its address on `PROXY_NETWORK`, which
 
-      docker network inspect artifacts_netbird
+      docker network inspect speedtest
 
   shows. Give the proxy a fixed address there, as Docker may otherwise change it at a restart. If the address
   is wrong, all visitors count as one, and the server's log says so.

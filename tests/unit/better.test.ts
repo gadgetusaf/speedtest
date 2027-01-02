@@ -88,7 +88,9 @@ test("every limit can be set in .env, and is the server's own if it isn't", () =
   for (const [option, name, kind] of [["max-tests", "MAX_TESTS", "IntVar"], ["tests-per-hour", "TESTS_PER_HOUR", "IntVar"], ["trust-proxy", "TRUST_PROXY", "BoolVar"], ["daily-gb", "DAILY_GB", "Float64"]] as const) {
     const [, or] = compose.match(new RegExp(`"-${option}=\\$\\{${name}:-(\\w+)\\}"`))!;
     const [, own] = main.match(new RegExp(`${kind}\\([^"\n]*"${option}", (\\w+),`))!;
-    assert.equal(or, own, option);
+    // Compose is the documented internet path, so it starts without trusting a proxy.
+    assert.equal(or, option === "trust-proxy" ? "false" : own, option);
+    if (option === "trust-proxy") assert.equal(own, "true", option);
     assert.match(readme, new RegExp(`^    ${name}=`, "m"));
   }
 });

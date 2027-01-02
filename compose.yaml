@@ -6,10 +6,10 @@ services:
     build: .
     restart: unless-stopped
     ports:
-      # On all of this machine's addresses. Let a firewall keep others than the proxy out, or set
-      # BIND_IP=127.0.0.1: whoever gets past the proxy can fake their address, unless
-      # TRUSTED_PROXIES says which address the proxy has.
-      - "${BIND_IP:-0.0.0.0}:${PORT:-8080}:8080"
+      # This computer only, so a first start isn't reachable from elsewhere. Set BIND_IP=0.0.0.0
+      # if the proxy is on another machine: whoever gets past the proxy can fake their address,
+      # unless TRUSTED_PROXIES says which address the proxy has.
+      - "${BIND_IP:-127.0.0.1}:${PORT:-8080}:8080"
       # The owner's pages. Without STATUS_ADDR nothing answers on this port. 0.0.0.0:9191 is all
       # addresses, but there is no HTTPS, and the status page has no password. ufw doesn't protect it.
       - "${STATUS_ADDR:-127.0.0.1:0}:9090"
@@ -21,7 +21,7 @@ services:
       - "${VISITOR_GB:+-visitor-gb=}${VISITOR_GB:--bench=false}"
       - "-max-tests=${MAX_TESTS:-10}"
       - "-tests-per-hour=${TESTS_PER_HOUR:-30}"
-      - "-trust-proxy=${TRUST_PROXY:-true}"
+      - "-trust-proxy=${TRUST_PROXY:-false}"
       - "${TRUSTED_PROXIES:+-trusted-proxies=}${TRUSTED_PROXIES:--bench=false}"
       - "-hide-busy-ping=${HIDE_BUSY_PING:-false}"
       - "-metrics-addr=${STATUS_ADDR:+:9090}"
@@ -59,5 +59,5 @@ volumes:
 networks:
   # The Docker network the reverse proxy is on.
   proxy:
-    name: ${PROXY_NETWORK:-artifacts_netbird}
+    name: ${PROXY_NETWORK:-speedtest}
     external: true

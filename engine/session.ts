@@ -36,7 +36,7 @@ export async function openTest(server: string): Promise<string> {
 export class Curve implements Points {
   readonly points: number[] = [];
   add(t: number, mbps: number): void {
-    const at = Math.min(Math.floor(t / 500), 99);
+    const at = Math.min(Math.floor(t / 500), 199);
     if (!(at >= 0) || !Number.isFinite(mbps)) return;
     // Answers can be more than half a second apart.
     while (this.points.length < at) this.points.push(this.points.at(-1) ?? 0);
