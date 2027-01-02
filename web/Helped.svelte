@@ -110,8 +110,9 @@
     link = "connecting";
     failed = "";
     unfinished = false;
-    earlier = phase !== null;
-    known = new Set([...(latest ? [latest.at] : []), ...k.tests.map((t) => t.at)]);
+    // After a reload, all that this page has tested came after they agreed.
+    earlier = !back && phase !== null;
+    known = new Set([...(latest && !back ? [latest.at] : []), ...k.tests.map((t) => t.at)]);
     const mine = (line = new Line({
       role: "helped", code: k.code, me: k, peer: k.peer, back, until: k.until,
       onlink: (l) => (link = l),
@@ -294,7 +295,7 @@
       {/if}
       {#if step}
         <div class="row">
-          <!-- One button for both, so that it keeps the focus. -->
+          <!-- One button for both, so that it keeps the focus. A double click, or holding Enter, would stop the test it just started. -->
           <button class="main" aria-disabled={fresh && !testing} disabled={!testing && busy && step.test} onclick={once(() => (testing ? stop() : press()))} onkeydown={held}><Words text={testing ? "Stop the test" : failed && step.test ? "Try again" : step.button} /></button>
           {#if !testing && busy && step.test}<span class="note">Another test is running.</span>{/if}
         </div>

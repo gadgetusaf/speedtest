@@ -144,7 +144,7 @@ test("what the site answers is checked, and older parts are noticed", async (t) 
     await assert.rejects(look(s, {}), (e: HomeError) => e.why === "unreachable");
   }
   for (const [status, why] of [[404, "gone"], [429, "busy"], [503, "unreachable"], [403, "unreachable"]] as const) {
-    answer = () => new Response("", { status });
+    answer = () => new Response("no such home\n", { status });
     await assert.rejects(look(s, {}), (e: HomeError) => e.why === why);
   }
   answer = () => { throw new TypeError("offline"); };
@@ -161,7 +161,7 @@ test("what the site answers is checked, and older parts are noticed", async (t) 
   assert.equal((await results(new Uint8Array(gzipSync(file)), 10))!.found, null);
   assert.equal((await results(bytes(file)))!.found, null);
   assert.equal((await results(new Uint8Array(gzipSync(Buffer.alloc(60_000_000)))))!.found, null); // tiny, but enormous when unpacked
-  answer = () => new Response("", { status: 404 });
+  answer = () => new Response("no results yet\n", { status: 404 });
   assert.equal(await getResults(s), null);
   assert.deepEqual([...fromBase64("-_8")], [251, 255]);
 });

@@ -68,8 +68,9 @@ const (
 	helpReplaced = 4005 // the same page connected again
 	helpLeft     = 4006 // the other person ended it
 	helpBroke    = 4007 // this page broke the rules
+	helpLost     = 4008 // it went silent, or came back too often; it may try again
 	helpRestart  = closeRestart
-	helpGone     = 1000 // it said goodbye itself, or went silent
+	helpGone     = 1000 // it said goodbye itself; the page relies on this meaning nothing else
 )
 
 const (
@@ -169,7 +170,7 @@ func (v *helpers) join(name, client string, side int, secret string, l *helpLine
 	}
 	if mine && !m.seats[side].back.spend(0, now) {
 		m.seats[side].back.frames = 0 // or tries that were refused would keep it out for good
-		return nil, helpGone          // the page tries again a little later
+		return nil, helpLost          // the page tries again a little later
 	}
 	if m == nil || !m.live(now) {
 		if !v.place(client, m == nil, now) {
@@ -308,7 +309,7 @@ func (l *helpLine) put(op byte, data []byte) {
 	select {
 	case l.out <- append(frameHeader(op, len(data)), data...):
 	default:
-		l.end(helpGone)
+		l.end(helpLost)
 	}
 }
 
@@ -333,7 +334,7 @@ func (l *helpLine) write(stopping <-chan struct{}) {
 		}
 		l.conn.SetWriteDeadline(time.Now().Add(helpWrite))
 		if _, err := l.conn.Write(frame); err != nil {
-			l.end(helpGone)
+			l.end(helpLost)
 		}
 	}
 }
@@ -460,7 +461,7 @@ func (a *api) help(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	defer func() {
-		l.end(helpGone)
+		l.end(helpLost)
 		<-written
 		if l.goodbye {
 			return
@@ -501,6 +502,7 @@ func (a *api) help(w http.ResponseWriter, r *http.Request) {
 		case op == opText && string(data) == "tick":
 		case op == opText && string(data) == "bye":
 			bye = true
+			l.end(helpGone)
 			return
 		case op == opText:
 			l.end(helpBroke)

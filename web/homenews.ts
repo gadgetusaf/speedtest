@@ -94,7 +94,11 @@ export async function renew(home: Home, s: Secrets, v: View): Promise<string | n
     return null;
   }
   const endpoint = await subscribe(v.push);
-  const how = await setPush(s, endpoint, true); // also if it is the same: the site may have lost it
+  let how = await setPush(s, endpoint, true); // also if it is the same: the site may have lost it
+  if (how === "full" && endpoint !== home.push) { // this browser's old address may hold the last place
+    await setPush(s, home.push!, false);
+    how = await setPush(s, endpoint, true);
+  }
   if (how === "ok" && endpoint !== home.push) await setPush(s, home.push!, false).catch(() => {});
   if (how !== "ok") await forget(s.id);
   return how === "ok" ? endpoint : null;

@@ -56,6 +56,9 @@
   let box = $state<HTMLDivElement>();
   /** Homes whose messages were checked since the page was opened. */
   const renewed = new Set<string>();
+  /** Looks can overlap, so each has a number. Here is the last one that got an answer, by home. */
+  const answered = new Map<string, number>();
+  let looks = 0;
 
   function read(): Home[] {
     try {
@@ -82,6 +85,8 @@
 
   async function refresh(home: Home) {
     const { key } = home;
+    const nth = ++looks;
+    const late = () => nth < (answered.get(key) ?? 0); // a later look was faster, and knows more
     try {
       const s = known[key]?.s ?? (await secrets(key));
       if (!known[key]) known = { ...known, [key]: { s } };
@@ -89,7 +94,8 @@
       const was = had.trouble ? null : had.view && moodOf(had.view, had.asked); // as it was then
       const view = await look(s, homes.find((h) => h.key === key)?.seen ?? home.seen);
       const mine = homes.find((h) => h.key === key);
-      if (!mine) return; // removed meanwhile
+      if (!mine || late()) return; // or removed meanwhile
+      answered.set(key, nth);
       const given = view.name && !view.older.includes("name") ? view.name : mine.given;
       learn(key, { view, asked: Date.now(), trouble: undefined });
       change((all) => updateHome(all, key, { seen: view.seen, ...(given && { given }) }));
@@ -104,7 +110,7 @@
         if (!push) message = `Messages about ${nameOf(mine)} have stopped. You can turn them on again.`;
       }
     } catch (e) {
-      learn(key, { trouble: whyNot(e) });
+      if (!late()) learn(key, { trouble: whyNot(e) });
     }
   }
   let asked = 0;
@@ -145,8 +151,9 @@
   function go(next: Step, say = "") {
     step = next;
     message = say;
+    panel = ""; // it was about the home that was open
     if (next.at === "asking") show();
-    void focusOn(next.at === "typing" ? "form input" : next.at === "asking" ? ".ask" : ".add");
+    void focusOn(next.at === "typing" ? ".new input" : next.at === "asking" ? ".ask" : ".add");
   }
   function openPanel(which: Panel, home: Home) {
     panel = panel === which ? "" : which;
@@ -168,7 +175,7 @@
   async function check(key: string | null) {
     if (!key) {
       message = "That isn't a whole link or code. A code has 26 letters and numbers.";
-      return void focusOn("form input");
+      return void focusOn(".new input");
     }
     if (homes.some((h) => h.key === key)) {
       typed = "";
@@ -225,9 +232,14 @@
     if (busy) return;
     busy = true;
     message = "Removing…"; // telling the site can take a while
-    const s = known[home.key]?.s ?? (await secrets(home.key));
-    if (home.push) await turnOff(home, s, lastPush(home.key), true);
-    forget(home, `${nameOf(home)} was removed from this browser. It is still there for others, and its link still works.`);
+    try {
+      const s = known[home.key]?.s ?? (await secrets(home.key));
+      const last = lastPush(home.key); // then none can come any more, even if the site can't be told
+      if (home.push) await turnOff(home, s, last, last);
+      forget(home, `${nameOf(home)} was removed from this browser. It is still there for others, and its link still works.`);
+    } catch (e) {
+      message = `${NO_NEWS[whyNot(e)].text}. The home was not removed, as messages about it would still come. Try again in a while.`;
+    }
     busy = false;
   }
   async function removeForAll(home: Home) {
@@ -366,7 +378,7 @@
     {#if step.at === "list"}
       <button class={homes.length ? "quiet add" : "main add"} onclick={() => go({ at: "typing" })}>Add a home</button>
     {:else if step.at === "typing"}
-      <form onsubmit={(e) => { e.preventDefault(); if (!looking) void check(readKey(typed)); }}>
+      <form class="new" onsubmit={(e) => { e.preventDefault(); if (!looking) void check(readKey(typed)); }}>
         <label>The home's link or code <input bind:value={typed} aria-describedby="homes-says" maxlength="300" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" /></label>
         <div class="row"><button class="main" type="submit">Find the home</button><button class="quiet" type="button" onclick={giveUp}>Cancel</button></div>
       </form>
